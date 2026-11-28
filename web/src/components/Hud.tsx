@@ -258,10 +258,10 @@ export function HudLayer({ status, api, previewFps }: { status: Status | null; a
       <Widget key="mount" id="mount" label="Mount position" w={w('mount')} api={api}
         mini={m != null ? <span className={mer?.tone === 'warn' ? 'bad-text' : ''}>Meridian <b className="cv">{m < 0 ? '\u2212' : ''}{Math.abs(m) >= 90 ? `${(Math.abs(m) / 60).toFixed(1)} h` : `${Math.round(Math.abs(m))} min`}</b></span> : <span>RA <b className="cv">{hms(pt.ra_hours)}</b></span>}>
         <dl className="hud-grid">
-          <dt>RA</dt><dd><b className="cv">{hms(pt.ra_hours)}</b></dd>
-          <dt>Dec</dt><dd><b className="cv">{dms(pt.dec_deg)}</b></dd>
-          {pt.altitude_deg != null && pt.azimuth_deg != null && <><dt>Alt / Az</dt><dd><b className="cv">{pt.altitude_deg.toFixed(0)}°</b> / <b className="cv">{pt.azimuth_deg.toFixed(0)}°</b></dd></>}
-          {m != null && <><dt>Meridian</dt><dd className={mer?.tone === 'warn' ? 'bad-text' : ''}>{m >= 0 ? 'in ' : 'passed '}<b className="cv">{spanText(m)}</b></dd></>}
+          <dt>RA</dt><dd><b>{hms(pt.ra_hours)}</b></dd>
+          <dt>Dec</dt><dd><b>{dms(pt.dec_deg)}</b></dd>
+          {pt.altitude_deg != null && pt.azimuth_deg != null && <><dt>Alt / Az</dt><dd><b>{pt.altitude_deg.toFixed(0)}°</b> / <b>{pt.azimuth_deg.toFixed(0)}°</b></dd></>}
+          {m != null && <><dt>Meridian</dt><dd className={mer?.tone === 'warn' ? 'bad-text' : ''}>{m >= 0 ? 'in ' : 'passed '}<b>{spanText(m)}</b></dd></>}
         </dl>
       </Widget>,
     )

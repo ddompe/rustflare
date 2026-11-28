@@ -63,14 +63,16 @@
      "title": "Brightness",
      "text": "Raise the [[exposure]] until the picture is bright, but keep the [[histogram]] off the right edge: that is [[clipping]]. Use [[gain]] only if exposure alone is not enough.",
      "target": "[data-tour='exposure']",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     },
     {
      "id": "focus",
      "title": "Focus",
      "text": "Focus by eye, or open Focus assist and turn the focuser until the score peaks.",
      "target": "[data-tour='focus']",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     },
     {
      "id": "record",
@@ -105,35 +107,40 @@
      "title": "Read the histogram",
      "text": "Aim for the brightest part about two thirds of the way across. Touching the right edge means [[clipping]].",
      "target": "[data-tour='histogram']",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     },
     {
      "id": "region",
      "title": "Frame size",
      "text": "A smaller [[region]] reads out part of the sensor for a much higher [[fps|frame rate]] and smaller files. Drag a box on the picture to choose it.",
      "target": "[data-tour='frame-size']",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     },
     {
      "id": "depth",
      "title": "8-bit or 16-bit",
      "text": "Under Extra controls: [[bit-depth|16-bit]] keeps faint detail for stacking. Set the [[offset]] so the dark part of the histogram sits just off the left edge.",
      "target": "[data-tour='extra-controls']",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     },
     {
      "id": "usb",
      "title": "USB speed",
      "text": "If the frame rate is far lower than expected, the camera may be on a slow link. A note appears in the status bar; use a blue [[usb3|USB 3]] port and the camera's own cable.",
      "target": ".camname",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     },
     {
      "id": "focus2",
      "title": "Focus assist",
      "text": "It scores the sharpness of the Sun's surface detail or a planet's edges while you turn the focuser. Pass the peak and come back to the dashed best line.",
      "target": "[data-tour='focus']",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     }
    ]
   },
@@ -148,21 +155,24 @@
      "title": "Connect the mount",
      "text": "Choose the mount's type and press Connect (USB or Bluetooth).",
      "target": "[data-tour='connect']",
-     "tab": "aim"
+     "tab": "aim",
+     "needs": "the mount is disconnected"
     },
     {
      "id": "clock",
      "title": "Time and place",
      "text": "Send the mount the time and your place. Some mounts forget the time when switched off, and [[go-to|Go to]] is then wrong.",
      "target": "[data-tour='clock']",
-     "tab": "aim"
+     "tab": "aim",
+     "needs": "a mount is connected"
     },
     {
      "id": "profile",
      "title": "What are you imaging?",
      "text": "The [[profile]] (Sun, Moon, planet, other) sets what the tracker looks for and how files are named.",
      "target": ".profile-pick",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     },
     {
      "id": "optics",
@@ -176,20 +186,23 @@
      "title": "Go to",
      "text": "Pick the Sun, Moon or a planet. The mount slews there and starts [[tracking]].",
      "target": "[data-tour='goto']",
-     "tab": "aim"
+     "tab": "aim",
+     "needs": "a mount is connected"
     },
     {
      "id": "where",
      "title": "Where is it pointing?",
      "text": "This overlay on the picture shows the mount's own coordinates, with altitude and azimuth once your site is saved, and the time until it crosses the [[meridian]]: that is when the flip comes. Tap it to open or minimise, drag it anywhere.",
-     "target": "[aria-label^='Mount position overlay']"
+     "target": "[aria-label^='Mount position overlay']",
+     "needs": "a mount is connected and reports its position"
     },
     {
      "id": "pad",
      "title": "Nudge",
      "text": "The slew pad moves the mount by hand. Hold a direction, release to stop.",
      "target": ".pad",
-     "tab": "aim"
+     "tab": "aim",
+     "needs": "a mount is connected"
     }
    ]
   },
@@ -204,35 +217,40 @@
      "title": "Start tracking",
      "text": "Pick what to follow (the whole disc, a partial disc or a feature) and press Start tracking. Calibrate and Hold position appear once it is running.",
      "target": "[aria-label='Tracking target']",
-     "tab": "track"
+     "tab": "track",
+     "needs": "a mount is connected"
     },
     {
      "id": "calibrate",
      "title": "Calibrate",
      "text": "The mount nudges the picture so the app learns which way each axis moves. Do it once per session and after a [[meridian-flip|meridian flip]].",
      "target": "[data-tour='calibrate']",
-     "tab": "track"
+     "tab": "track",
+     "needs": "tracking is running"
     },
     {
      "id": "hold",
      "title": "Hold position",
      "text": "Now the app corrects slow drift only. It averages out the [[seeing]] and does not chase it ([[guiding]]).",
      "target": "[data-tour='hold']",
-     "tab": "track"
+     "tab": "track",
+     "needs": "tracking is running"
     },
     {
      "id": "deadband",
      "title": "Guiding settings",
      "text": "The [[dead-band|dead band]] and the strength of the pulses are here. The defaults suit most nights.",
      "target": "[data-tour='guiding-settings']",
-     "tab": "track"
+     "tab": "track",
+     "needs": "tracking is running"
     },
     {
      "id": "flip",
      "title": "Meridian flip",
      "text": "At the mount's limit the app can flip it, recalibrate and carry on. The [[meridian]] is where the target crosses from east to west.",
      "target": "[data-tour='flip']",
-     "tab": "aim"
+     "tab": "aim",
+     "needs": "a mount is connected"
     },
     {
      "id": "lost",
@@ -295,7 +313,8 @@
      "title": "Black level",
      "text": "Set the [[offset]] first: a [[dark]] taken at another offset does not fit.",
      "target": "[data-tour='extra-controls']",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     },
     {
      "id": "darks",
@@ -386,7 +405,8 @@
      "title": "H-alpha and white light",
      "text": "The profile ([[h-alpha|H-alpha]] or [[white-light|white light]]) changes the words and what is scored.",
      "target": ".profile-pick",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     }
    ]
   },
@@ -401,21 +421,24 @@
      "title": "Choose the profile",
      "text": "Moon and Planet change the target the tracker finds, the expected size and the rate the mount tracks at.",
      "target": ".profile-pick",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     },
     {
      "id": "p-region",
      "title": "A small region",
      "text": "A planet is a few hundred pixels across: use a small [[region]] for a high [[fps|frame rate]].",
      "target": "[data-tour='frame-size']",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     },
     {
      "id": "p-focus",
      "title": "Focus on a planet",
      "text": "Focus assist scores the planet's edge and bands. Keep it from [[clipping]]: a white planet scores lower than it should.",
      "target": "[data-tour='focus']",
-     "tab": "camera"
+     "tab": "camera",
+     "needs": "a camera is open"
     }
    ]
   }

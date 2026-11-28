@@ -4,7 +4,7 @@ import { Modal } from './Modal'
 import { GLOSSARY, Rich } from './Term'
 import type { TabId } from './StatusStrip'
 
-export interface TourStep { id: string; title: string; text: string; target?: string; tab?: string }
+export interface TourStep { id: string; title: string; text: string; target?: string; tab?: string; /** what has to be true for the control to be on the screen */ needs?: string }
 export interface TourLevel { id: string; title: string; goal: string; needs: string; steps: TourStep[] }
 export interface TourChoice { id: string; label: string; levels: string[] }
 export const LEVELS = tourData.levels as TourLevel[]
@@ -23,6 +23,7 @@ export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLev
   const [i, setI] = useState(0)
   const cur = flat[i]
   const [rect, setRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null)
+  const [missing, setMissing] = useState(false) // the control was looked for and is not on the screen (no camera, no mount, tracking off)
   const next = useRef<HTMLButtonElement>(null)
   const find = () => (cur.step.target ? document.querySelector<HTMLElement>(cur.step.target) : null)
 
@@ -30,6 +31,7 @@ export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLev
   useEffect(() => {
     if (cur.step.tab) setTab(cur.step.tab as TabId)
     setRect(null)
+    setMissing(false)
     let tries = 0
     const look = () => {
       const el = find()
@@ -42,7 +44,7 @@ export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLev
       return false
     }
     if (!cur.step.target || look()) return
-    const t = window.setInterval(() => { if (look() || ++tries > 12) window.clearInterval(t) }, 80)
+    const t = window.setInterval(() => { if (look()) window.clearInterval(t); else if (++tries > 12) { window.clearInterval(t); setMissing(true) } }, 80)
     return () => window.clearInterval(t)
   }, [i]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -55,8 +57,9 @@ export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLev
     }
     window.addEventListener('resize', upd)
     window.addEventListener('scroll', upd, true)
-    return () => { window.removeEventListener('resize', upd); window.removeEventListener('scroll', upd, true) }
-  }, [i]) // eslint-disable-line react-hooks/exhaustive-deps
+    const again = window.setInterval(() => { if (cur.step.target && !missing) upd() }, 300)
+    return () => { window.removeEventListener('resize', upd); window.removeEventListener('scroll', upd, true); window.clearInterval(again) }
+  }, [i, missing]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => { next.current?.focus() }, [i])
 
@@ -83,10 +86,11 @@ export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLev
     <div className="tour" role="dialog" aria-modal="true" aria-label={`${cur.level.title}, step ${cur.step.title}`}>
       <div className={`tour-block ${rect ? '' : 'dim'}`} />
       {rect && <div className="tour-hole" style={{ top: rect.top - pad, left: rect.left - pad, width: rect.width + 2 * pad, height: rect.height + 2 * pad }} />}
-      <div className={`tour-card ${rect ? (lower ? 'at-top' : 'at-bottom') : 'at-mid'}`}>
+      <div className={`tour-card ${rect ? (lower ? 'at-top' : 'at-bottom') : cur.step.target ? 'at-bottom' : 'at-mid'}`}>
         <div className="tour-head"><span>{cur.level.title}</span><span>{i + 1} / {flat.length}</span></div>
         <h2>{cur.step.title}</h2>
         <p aria-live="polite"><Rich text={cur.step.text} /></p>
+        {missing && cur.step.target && <p className="tour-missing">Not on the screen right now{cur.step.needs ? `: it appears once ${cur.step.needs}` : ''}.</p>}
         <div className="tour-btns">
           <button type="button" className="quiet" onClick={onClose}>Skip</button>
           <span className="grow" />
@@ -102,12 +106,14 @@ export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLev
 export function FirstRun({ onPick, onSkip }: { onPick: (levels: TourLevel[]) => void; onSkip: () => void }) {
   return (
     <Modal title="Welcome to RustFlare" onClose={onSkip}>
+      <div className="modal-body">
       <p>{INTRO_TITLE} A short guided tour shows only what you need for it.</p>
       <div className="tour-choices">
         {CHOICES.map((c) => <button type="button" key={c.id} className={c.id === 'record' ? 'primary' : ''} onClick={() => onPick(levelsFor(c.levels))}>{c.label}</button>)}
       </div>
       <p className="hint-text">You can start any guide later from the ? in the header.</p>
       <button type="button" className="quiet" onClick={onSkip}>Not now</button>
+      </div>
     </Modal>
   )
 }
@@ -119,6 +125,7 @@ export function GuidesMenu({ done, onStart, onClose }: { done: string[]; onStart
   const terms = GLOSSARY.filter((g) => !q || (g.term + ' ' + g.short).toLowerCase().includes(q.toLowerCase())).sort((a, b) => a.term.localeCompare(b.term))
   return (
     <Modal title={glossary ? 'Glossary' : 'Guides'} onClose={onClose}>
+      <div className="modal-body">
       {!glossary ? (
         <>
           <p className="hint-text">In order of complexity. Each one needs only the ones it names.</p>
@@ -141,6 +148,7 @@ export function GuidesMenu({ done, onStart, onClose }: { done: string[]; onStart
           <button type="button" onClick={() => setGlossary(false)}>Back to the guides</button>
         </>
       )}
+      </div>
     </Modal>
   )
 }
