@@ -92,6 +92,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/colour", put(colour))
         .route("/api/profile", put(profile))
         .route("/api/focus", put(focus))
+        .route("/api/catalog/refresh", post(catalog_refresh))
         .route("/api/camera/roi", put(camera_roi))
         .route("/api/session-log", put(session_log))
         .route("/api/debug/lost-frames", put(lost_frames))
@@ -608,6 +609,13 @@ struct FocusBody { enabled: bool, #[serde(default)] reset: bool }
 /// Focus assist: a sharpness score and its history while the user turns the focuser by hand.
 async fn focus(s: State<AppState>, Json(b): Json<FocusBody>) -> Res {
     run(s, Command::SetFocus { enabled: b.enabled, reset: b.reset }).await
+}
+
+#[derive(Deserialize, Default)]
+struct CatalogBody { path: Option<String> }
+/// Rebuilds `catalog.json` in the recording folders under `path` (a day or one folder; none: every day), for example after new darks or flats.
+async fn catalog_refresh(s: State<AppState>, body: Option<Json<CatalogBody>>) -> Res {
+    run(s, Command::RefreshCatalog { path: body.and_then(|b| b.0.path) }).await
 }
 
 #[derive(Deserialize)]

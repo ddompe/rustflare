@@ -180,6 +180,8 @@ pub enum Command {
     SetColour { mode: String, r: f64, b: f64 },
     /// Focus assist on or off; `reset` clears the history and the best score.
     SetFocus { enabled: bool, reset: bool },
+    /// Rebuild `catalog.json` in the recording folders under `path` (a day or one folder, relative to the storage folder; none: every day).
+    RefreshCatalog { path: Option<String> },
     /// Guiding tuning; takes effect the next time guiding starts.
     SetGuideParams { window_s: f64, deadband_px: f64, gain: f64, speed: f64, fast_speed: f64, fast_above_px: f64 },
     /// Switch flat-field correction of the live view on or off (a master flat must exist).
@@ -526,6 +528,10 @@ pub struct Engine {
     flat: rustflare_capture::SharedFlat,
     /// Keys read from the notes of masters (by master path), so a master's settings are read once.
     master_keys: std::collections::HashMap<String, crate::calkey::CalKey>,
+    /// When each recording folder's catalog was last written (finished bursts rewrite it at most every 30 s).
+    catalog_written: std::collections::HashMap<PathBuf, Instant>,
+    /// Folders whose catalog is out of date because a burst finished within 30 s of the last write: written when the drive is done or 30 s have passed.
+    catalog_pending: std::collections::HashSet<PathBuf>,
     corona: preview::SharedCorona,
     /// Auto-stretch to the brightest part of the frame instead of the 99.8th percentile (the planet profile: a planet covers well under 0.2 % of the frame).
     peak_stretch: Arc<std::sync::atomic::AtomicBool>,
@@ -679,6 +685,8 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
         peak_stretch,
         flat,
         master_keys: Default::default(),
+        catalog_written: Default::default(),
+        catalog_pending: Default::default(),
         corona,
         colour,
         demand,
@@ -1625,6 +1633,34 @@ impl Engine {
                 self.guide_params = GuideParams { window: Duration::from_secs_f64(window_s), deadband_px, gain, speed, fast_speed, fast_above_px, ..self.guide_params };
                 crate::config::set(self.storage.config_file(), "guide", json!({ "window_s": window_s, "deadband_px": deadband_px, "gain": gain, "speed": speed, "fast_speed": fast_speed, "fast_above_px": fast_above_px }))?;
                 Ok(json!({}))
+            }
+            Command::RefreshCatalog { path } => {
+                let root = self.data_dir();
+                let start = match path.as_deref().filter(|p| !p.is_empty()) {
+                    Some(p) => crate::files::resolve(&root, p)?,
+                    None => root.clone(),
+                };
+                let mut n = 0;
+                let mut stack = vec![start];
+                while let Some(d) = stack.pop() {
+                    let Ok(rd) = std::fs::read_dir(&d) else { continue };
+                    let mut has_ser = false;
+                    for e in rd.flatten() {
+                        let p = e.path();
+                        let name = e.file_name().to_string_lossy().to_string();
+                        if p.is_dir() {
+                            if name != "stacks" && name != "logs" && name != "calibration" && !name.starts_with('.') {
+                                stack.push(p);
+                            }
+                        } else if name.ends_with(".ser") {
+                            has_ser = true;
+                        }
+                    }
+                    if has_ser && self.refresh_catalog(&d, true) {
+                        n += 1;
+                    }
+                }
+                Ok(json!({ "folders": n }))
             }
             Command::SetFocus { enabled, reset } => {
                 if enabled {
@@ -3332,14 +3368,118 @@ impl Engine {
 
     // ------------------------------------------------------------------- jobs
 
+    /// The raw darks and flats of the calibration library with the settings from their notes (those from before the key was written are left out).
+    fn scan_library(&self) -> Vec<crate::catalog::LibFile> {
+        let root = self.data_dir();
+        let mut out = Vec::new();
+        let Ok(cams) = std::fs::read_dir(root.join("calibration")) else { return out };
+        for cam in cams.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+            for (sub, kind) in [("darks", crate::calkey::Kind::Dark), ("flats", crate::calkey::Kind::Flat)] {
+                let Ok(rd) = std::fs::read_dir(cam.join(sub)) else { continue };
+                for e in rd.flatten() {
+                    let p = e.path();
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if !name.ends_with(".ser") || name.contains("_part") || name.starts_with("._") {
+                        continue;
+                    }
+                    let Some(note) = std::fs::read(p.with_extension("json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+                    let Some(key) = crate::calkey::read_from_note(&note) else { continue };
+                    out.push(crate::catalog::LibFile { rel: rel(&root, &p), kind, key, size: e.metadata().map_or(0, |m| m.len()), written: note.get("written_utc").and_then(|v| v.as_str()).unwrap_or("").to_string() });
+                }
+            }
+        }
+        out
+    }
+
+    /// Writes `catalog.json` into the recording folder `dir` (recordings in order, each with the library dark and flat that calibrate it).
+    /// A finished burst rewrites it at most every 30 s unless `force`; the library and folders that hold calibration frames are left alone.
+    /// Returns whether a catalog was written.
+    fn refresh_catalog(&mut self, dir: &std::path::Path, force: bool) -> bool {
+        let root = self.data_dir();
+        let folder = rel(&root, dir);
+        if folder.is_empty() || folder.starts_with("calibration") || folder.starts_with("stacks") || folder.starts_with("logs") {
+            return false;
+        }
+        if !force && self.catalog_written.get(dir).map_or(false, |t| t.elapsed() < Duration::from_secs(30)) {
+            self.catalog_pending.insert(dir.to_path_buf());
+            return false;
+        }
+        let Ok(rd) = std::fs::read_dir(dir) else { return false };
+        let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| {
+            let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            n.ends_with(".ser") && !n.starts_with("dark_") && !n.starts_with("flat_") && !n.contains("_part") && !n.starts_with("._")
+        }).collect();
+        files.sort();
+        let recordings: Vec<crate::catalog::Recording> = files.iter().map(|p| {
+            let note = std::fs::read(p.with_extension("json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+            crate::catalog::Recording {
+                file: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+                start_utc: note.as_ref().and_then(|n| n.get("written_utc")).and_then(|v| v.as_str()).map(String::from),
+                frames: rustflare_stack::ser::Ser::open(p).ok().map(|s| s.frames() as u32),
+                key: note.as_ref().and_then(crate::calkey::read_from_note),
+                profile: note.as_ref().and_then(|n| n.get("details")).and_then(|d| d.get("profile")).and_then(|v| v.as_str()).map(String::from),
+            }
+        }).collect();
+        if recordings.is_empty() {
+            return false;
+        }
+        let first = recordings.iter().find_map(|r| r.key.as_ref());
+        let camera_tag = first.map(|k| self.tag("camera", &k.camera, &crate::layout::camera_tag_base(&k.camera)));
+        let catalog = crate::catalog::build(&folder, first.map(|k| k.camera.as_str()), camera_tag.as_deref(), first.and_then(|k| k.setup.as_deref()), &recordings, &self.scan_library());
+        let path = dir.join("catalog.json");
+        let tmp = dir.join("catalog.json.tmp");
+        let ok = std::fs::write(&tmp, serde_json::to_vec_pretty(&catalog).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &path)).is_ok();
+        if ok {
+            self.catalog_pending.remove(dir);
+            self.catalog_written.insert(dir.to_path_buf(), Instant::now());
+        } else {
+            log::warn!("catalog: cannot write {}", path.display());
+        }
+        ok
+    }
+
+    /// The short tag of a camera or an optical setup (`scope` "camera" or "setup"), stable once given: kept in the settings file (key `tags`),
+    /// with `-2`, `-3` when another name has the same one. Edit the file to rename a tag.
+    fn tag(&self, scope: &str, full: &str, base: &str) -> String {
+        let base = if base.is_empty() { scope } else { base };
+        let file = self.storage.config_file();
+        let mut tags = crate::config::read(file).get("tags").and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let mut book = tags.get(scope).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+        let (tag, changed) = crate::layout::assign(&mut book, full, base);
+        if changed {
+            tags.insert(scope.into(), Value::Object(book));
+            let _ = crate::config::set(file, "tags", Value::Object(tags));
+        }
+        tag
+    }
+
+    /// What the profile images, as a folder word: `sun_ha`, `sun_white`, `moon`, the planet last gone to (`saturn`) or `planet`, `other`.
+    fn target_slug(&self) -> String {
+        match self.status.profile {
+            "planet" => self.planet_target.map_or("planet".to_string(), |b| crate::layout::slug(b.name(), 20).to_lowercase()),
+            p => p.to_string(),
+        }
+    }
+
+    /// Where a new recording or calibration frame goes (ADR 0024): a recording in `<date>/<target>_<camera>_<setup>/`, a dark or flat in the
+    /// camera's library `calibration/<camera>/darks|flats/` with the settings in its name. The path is without extension.
     fn new_stem(&self, kind: &str, name: Option<&str>) -> PathBuf {
         let now = chrono::Utc::now();
-        let dir = self.data_dir().join(now.format("%Y-%m-%d").to_string());
-        let mut file = format!("{kind}_{}", now.format("%H%M%SZ"));
-        if let Some(n) = name.map(sanitize).filter(|n| !n.is_empty()) {
-            file = format!("{file}_{n}");
+        let (date, time) = (now.format("%Y-%m-%d").to_string(), now.format("%H%M%SZ").to_string());
+        let suffix = name.map(sanitize).filter(|n| !n.is_empty()).map(|n| format!("_{n}")).unwrap_or_default();
+        let cam_tag = self.status.camera.as_ref().map(|c| self.tag("camera", &c.name, &crate::layout::camera_tag_base(&c.name)));
+        let setup_tag = self.status.optics.setup.active.as_ref().map(|s| self.tag("setup", s, &crate::layout::slug(s, 24)));
+        if let (Some(ct), Some(key)) = (&cam_tag, self.cal_key()) {
+            let sensor = self.status.roi.as_ref().map(|r| (r.sensor_width, r.sensor_height));
+            let lib = |sub: &str, file: String| self.data_dir().join("calibration").join(ct).join(sub).join(format!("{file}{suffix}"));
+            match kind {
+                "dark" => return lib("darks", crate::layout::dark_name(&key, sensor, &date, &time)),
+                "flat" => return lib("flats", crate::layout::flat_name(&key, setup_tag.as_deref(), sensor, &date, &time)),
+                _ => {}
+            }
         }
-        dir.join(file)
+        let folder = crate::layout::session_folder(&self.target_slug(), cam_tag.as_deref().unwrap_or("camera"), setup_tag.as_deref());
+        self.data_dir().join(date).join(folder).join(format!("{kind}_{time}{suffix}"))
     }
 
     fn set_capture(&mut self, state: &'static str, phase: &str, total: Option<u32>) {
@@ -3363,6 +3503,9 @@ impl Engine {
             c.last_file = file;
         }
         self.job = Job::Idle;
+        if let Some(dir) = self.status.capture.last_file.as_ref().and_then(|f| self.data_dir().join(f).parent().map(|p| p.to_path_buf())) {
+            self.refresh_catalog(&dir, true);
+        }
     }
 
     fn abort_job(&mut self, why: &str) {
@@ -3427,6 +3570,7 @@ impl Engine {
             "cooler_target_c": set_temp_c,
             "kind": kind,
             "written_utc": chrono::Utc::now().to_rfc3339(),
+            "calibration_key": self.cal_key(),
             "camera": cam.map(|c| &c.name),
             "controls": cam.map(|c| c.controls.iter().map(|c| (c.id.clone(), c.value)).collect::<std::collections::BTreeMap<_, _>>()),
             "mount": self.mount.as_ref().map(|m| m.info()),
@@ -3734,9 +3878,19 @@ impl Engine {
             }
             if f.frames > 0 {
                 self.status.capture.last_file = Some(rel(&self.data_dir(), &f.path));
+                if let Some(dir) = f.path.parent() {
+                    self.refresh_catalog(dir, false);
+                }
             }
             if f.parts > 1 {
                 log::info!("{} was split into {} files (filesystem size limit)", f.path.display(), f.parts);
+            }
+        }
+        // folders whose catalog waited: written once the drive has caught up, or when 30 s have passed since the last write
+        let due: Vec<PathBuf> = self.catalog_pending.iter().filter(|d| done || self.catalog_written.get(*d).map_or(true, |t| t.elapsed() >= Duration::from_secs(30))).cloned().collect();
+        for d in due {
+            if !self.refresh_catalog(&d, true) {
+                self.catalog_pending.remove(&d);
             }
         }
         if let Some(e) = err {

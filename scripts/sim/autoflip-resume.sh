@@ -28,4 +28,4 @@ st 'import json; l=s["last_flip"]; print(l.get("result"), l.get("total_s"), l.ge
 grep -i "auto flip\|resum" "$T/log"; cat "$T"/data/logs/*/events.jsonl | python3 -c 'import sys,json
 for l in sys.stdin:
     d=json.loads(l)
-    if d["event"].startswith(("capture","flip","auto_flip")): print(d["t"][11:23], d["event"], json.dumps(d["detail"])[:90])'; ls "$T"/data/*/ | head
+    if d["event"].startswith(("capture","flip","auto_flip")): print(d["t"][11:23], d["event"], json.dumps(d["detail"])[:90])'; ls "$T"/data/*/*/ | head

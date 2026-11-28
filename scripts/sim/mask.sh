@@ -9,7 +9,7 @@ curl -s -X POST -H "$J" -d '{"kind":"prominence","cycles":1,"lanes":[{"name":"di
 for i in $(seq 1 20); do sleep 1; S=$(curl -s $A/status | python3 -c 'import sys,json; print(json.load(sys.stdin)["capture"]["state"])'); [ "$S" = idle ] && break; done; sleep 1
 python3 - <<'PY'
 import glob,struct
-for f in sorted(glob.glob('$R/.local/masksim/data/*/prominence_*/*/*.ser')):
+for f in sorted(glob.glob('$R/.local/masksim/data/*/*/prominence_*/*/*.ser')):
     d=open(f,'rb').read(); w,h,depth,n=struct.unpack('<4I',d[26:42]); bpp=depth//8
     off=178; px=lambda x,y: int.from_bytes(d[off+(y*w+x)*bpp:off+(y*w+x)*bpp+bpp],'little')
     print(f.split('/')[-1], n, 'centre', px(w//2,h//2), 'corner', px(5,5))

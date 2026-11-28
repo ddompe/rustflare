@@ -24,7 +24,13 @@ fn clean_relative(p: &str) -> bool {
 fn calibration_files(root: &Path) -> Vec<Value> {
     let mut dirs = vec![root.to_path_buf()];
     if let Ok(rd) = std::fs::read_dir(root) {
-        dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir() && p.file_name().map_or(false, |n| n != "stacks" && n != "logs")));
+        dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir() && p.file_name().map_or(false, |n| n != "stacks" && n != "logs" && n != "calibration")));
+    }
+    // the calibration library: calibration/<camera>/darks and flats
+    if let Ok(cams) = std::fs::read_dir(root.join("calibration")) {
+        for cam in cams.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
+            dirs.extend(["darks", "flats"].iter().map(|k| cam.join(k)).filter(|p| p.is_dir()));
+        }
     }
     let mut out = Vec::new();
     for d in dirs {

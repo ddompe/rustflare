@@ -11,10 +11,10 @@ ok(){ if [ "$2" = "1" ]; then echo "ok   $1"; else echo "FAIL $1"; FAIL=1; fi; }
 js(){ python3 -c "import json,sys; d=json.load(open('$1')); print($2)" 2>/dev/null; }
 post /camera/open '{"driver":"simulator","id":"sim0"}'; sleep 2
 post /capture/bursts '{"name":"st","frames":24,"interval_s":3,"bursts":3,"format":"ser"}'
-for i in $(seq 1 40); do sleep 1; [ "$(curl -s $A/status | python3 -c "import sys,json; print(json.load(sys.stdin)['capture']['state'])")" = idle ] && [ "$(ls $T/data/*/*.ser 2>/dev/null | wc -l)" = 3 ] && break; done
+for i in $(seq 1 40); do sleep 1; [ "$(curl -s $A/status | python3 -c "import sys,json; print(json.load(sys.stdin)['capture']['state'])")" = idle ] && [ "$(ls $T/data/*/*/*.ser 2>/dev/null | wc -l)" = 3 ] && break; done
 sleep 2
-ok "three recordings, each with a .ready marker" "$([ "$(ls $T/data/*/*.ser.ready 2>/dev/null | wc -l | tr -d ' ')" = 3 ] && echo 1)"
-ok "the markers say how many frames the file holds" "$(grep -q '"frames":24' $(ls $T/data/*/*.ser.ready | head -1) && echo 1)"
+ok "three recordings, each with a .ready marker" "$([ "$(ls $T/data/*/*/*.ser.ready 2>/dev/null | wc -l | tr -d ' ')" = 3 ] && echo 1)"
+ok "the markers say how many frames the file holds" "$(grep -q '"frames":24' $(ls $T/data/*/*/*.ser.ready | head -1) && echo 1)"
 ok "capture.state exists and says idle and where the data is" "$([ "$(js $T/cfg/capture.state "d['state']+'|'+str(d['busy'])")" = "idle|False" ] && echo 1)"
 # a long recording is writing frames: the stacker must not start
 post /capture/sequence '{"name":"long","frames":600,"format":"ser"}'; sleep 3
@@ -23,7 +23,7 @@ ok "paused while a recording writes frames" "$([ "$(js $T/cfg/stack-status.json 
 ok "nothing was stacked while paused" "$([ ! -e $T/data/stacks/manifest.json ] && echo 1)"
 curl -s -X POST $A/capture/stop >/dev/null; for i in $(seq 1 30); do sleep 1; [ "$(js $T/cfg/capture.state "d['state']")" = idle ] && break; done; sleep 12
 "$S" watch --once --state-dir "$T/cfg" >"$T/w2" 2>&1
-N=$(ls $T/data/stacks/*/stack_*.fits 2>/dev/null | wc -l | tr -d ' ')
+N=$(ls $T/data/stacks/*/*/stack_*.fits 2>/dev/null | wc -l | tr -d ' ')
 ok "stacked all the finished recordings once idle ($N)" "$([ "$N" -ge 3 ] && echo 1)"
 ok "the manifest lists them" "$([ "$(js $T/data/stacks/manifest.json 'len(d)')" -ge 3 ] && echo 1)"
 ok "status says idle with nothing left" "$([ "$(js $T/cfg/stack-status.json "d['state']+'|'+str(d['pending'])")" = "idle|0" ] && echo 1)"

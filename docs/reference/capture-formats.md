@@ -6,7 +6,23 @@ How recordings are stored and what is in them. For the controls, see the [Record
 
 Every file format in detail (SER layout, notes file, stack FITS headers, manifest, logs): [File formats](file-formats.md).
 
-`<data-dir>/<UTC date>/<kind>_<UTC time>[_name].<ext>` with a `.json` sidecar (camera controls, mount and tracker state, details).
+Recordings: `<data-dir>/<UTC date>/<target>_<camera tag>_<setup tag>/<kind>_<UTC time>[_name].<ext>` with a `.json` sidecar (camera controls, mount and tracker state, the calibration key, details). The folder is named from what is active when the recording starts: the target is the profile (`sun_ha`, `sun_white`, `moon`, `other`) or the planet last gone to (`saturn`); the camera tag is the camera's name without the maker (`ASI533MC-Pro`); the setup tag is the named optical setup (left out when none is in use). Tags are short ASCII without spaces; two names that give the same tag get `-2`, `-3`. They are kept in the settings file (key `tags`), where one can be edited. Every folder with recordings holds a `catalog.json` (below). Folders from before this layout (ADR 0024: `<date>/<kind>_...` without the inner folder) are still read.
+
+Calibration frames go to a library that is reused across nights: `<data-dir>/calibration/<camera tag>/darks/` and `.../flats/`. The file name carries what decides whether it fits: a dark is `dark_g100_o30_10p3ms_16bit_roi512_m10C_20261128_155306Z.ser` (gain, offset, exposure with `p` for the decimal point, bit depth, `full` or the region's size, sensor temperature with `m` for minus, date and time), a flat is `flat_c11-barlow2x_g100_o30_16bit_full_20261128_155306Z.ser` (the optical setup instead of the exposure). The note beside it has the full key (see [calibration](../guide/camera.md#darks)).
+
+## catalog.json
+
+One per recording folder; it says which library dark and flat calibrate each recording, so a tool on a laptop does not have to guess. It is written after each recording (a finished burst rewrites it at most every 30 s, the end of a job always) and rebuilt from the files and their notes, so `POST /api/catalog/refresh` (`{"path"?}` a day or a folder, none for every day) gives the same result after new darks or flats were taken. Paths are relative to the folder, pointing into the library (nothing is copied).
+
+```json
+{"version": 1, "camera": {"tag": "ASI533MC-Pro", "name": "ZWO ASI533MC Pro"}, "setup": "C11 + Barlow 2x",
+ "recordings": [{"file": "seq_041233Z.ser", "order": 1, "start_utc": "...", "frames": 9000, "profile": null,
+   "settings": {"camera": "...", "roi": [1248, 1248, 512, 512], "exposure_us": 8000, "gain": 100, "offset": 30, "bit16": true, "temp_c": 18.4, "setup": "C11 + Barlow 2x"},
+   "dark": {"file": "../../calibration/ASI533MC-Pro/darks/dark_....ser", "match": "exact", "differs": [], "size": 123456789},
+   "flat": {"file": null, "match": "none", "differs": [], "size": null}}]}
+```
+
+`match` is `exact` (nothing differs), `nearest` (the fewest differences, named in `differs`) or `none`. Of equal matches the closest sensor temperature and then the newest wins. A recording whose note has no settings (made before the key was written) is listed with `none` and a `why`.
 
 | Kind | Files | Notes |
 |---|---|---|
@@ -17,7 +33,7 @@ Every file format in detail (SER layout, notes file, stack FITS headers, manifes
 | `dark_…` | `.ser`, `_master.png` | the raw dark frames (kept since 0.4.1; earlier darks have only the master), and their 16-bit mean |
 | `*.fits` | one file per frame in a folder | header has time, exposure, gain, instrument |
 
-Download from the **Files** screen (see [Record](../guide/record.md#files-file-manager)); a folder can be downloaded as one `.tar` or `/files/<date>/<name>`.
+Download from the **Files** screen (see [Record](../guide/record.md#files-file-manager)); a folder can be downloaded as one `.tar` or `/files/<date>/<folder>/<name>`.
 
 ## Bursts and the RAM buffer
 

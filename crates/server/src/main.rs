@@ -4,12 +4,14 @@ mod api;
 #[cfg(test)]
 mod bench;
 mod calkey;
+mod catalog;
 mod asynclog;
 mod config;
 mod cooler;
 mod engine;
 mod browse;
 mod files;
+mod layout;
 mod logs;
 mod preview;
 mod security;

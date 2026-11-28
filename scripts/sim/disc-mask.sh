@@ -50,19 +50,19 @@ PY
 }
 # the stacker is told to draw the disc (the default)
 record dm1
-SER=$(ls $T/data/*/prominence_*dm1*/lane-prominence/*.ser | head -1); NOTE="${SER%.ser}.json"
+SER=$(ls $T/data/*/*/prominence_*dm1*/lane-prominence/*.ser | head -1); NOTE="${SER%.ser}.json"
 ok "the prominence lane frames are raw: the middle of the disc is not black" "$([ "$(info ser "$SER")" -gt 0 ] && echo 1)"
 ok "the notes file holds one disc position per frame" "$([ "$(python3 -c "import json; d=json.load(open('$NOTE'))['details']['disc_track']; print(len(d) if all(p[2]>0 for p in d) else -1)")" = 16 ] && echo 1)"
-F1=$(ls $T/data/stacks/*/prominence_*dm1*/lane-prominence/stack_*.fits | head -1); I1=$(info fits "$F1")
+F1=$(ls $T/data/stacks/*/*/prominence_*dm1*/lane-prominence/stack_*.fits | head -1); I1=$(info fits "$F1")
 ok "the stack records where the disc is, fitted to its edge" "$(echo "$I1" | grep -q '"DISCHOW": "'"'"'fitted' && echo 1)"
 ok "the stack has the black disc drawn" "$(echo "$I1" | python3 -c "import sys,json; d=json.load(sys.stdin); print(1 if d['DISCMASK']=='T' and d['px']==0 else 0)")"
-FD=$(ls $T/data/stacks/*/prominence_*dm1*/lane-disc/stack_*.fits | head -1)
+FD=$(ls $T/data/stacks/*/*/prominence_*dm1*/lane-disc/stack_*.fits | head -1)
 ok "the disc lane is not touched" "$(info fits "$FD" | grep -q DISCX.*null && echo 1)"
 
 # the same with the black disc switched off in the stacker's settings
 post /stack/config '{"disc_mask":false}' PUT >/dev/null
 record dm2
-F2=$(ls $T/data/stacks/*/prominence_*dm2*/lane-prominence/stack_*.fits | head -1); I2=$(info fits "$F2")
+F2=$(ls $T/data/stacks/*/*/prominence_*dm2*/lane-prominence/stack_*.fits | head -1); I2=$(info fits "$F2")
 ok "with disc_mask off the disc is located but not drawn" "$(echo "$I2" | python3 -c "import sys,json; d=json.load(sys.stdin); print(1 if d['DISCMASK']=='F' and d['px']>0 and d['DISCX'] else 0)")"
 # change the setting and make the stack again from its recording
 post /stack/config '{"disc_mask":true}' PUT >/dev/null

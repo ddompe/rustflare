@@ -6,10 +6,12 @@ import { resetSimulators, stopCapture } from './reset'
 const post = (page: Page, path: string, body: unknown = {}) => page.request.post(`/api${path}`, { data: body })
 const put = (page: Page, path: string, body: unknown) => page.request.put(`/api${path}`, { data: body })
 
-/** Opens the newest day folder in the file manager (the top shows the days, stacks and logs). */
-async function openDay(fm: import('@playwright/test').Locator) {
+/** Opens the newest day folder in the file manager (the top shows the days, stacks and logs) and the folder of a target inside it. */
+async function openDay(fm: import('@playwright/test').Locator, target = 'sun_ha') {
   await fm.locator('.fm-row[data-type="day"]').first().locator('.fm-open').click()
   await expect(fm.locator('.fm-crumbs')).toContainText('›')
+  // recordings are in a folder per target, camera and optical setup inside the day (ADR 0024)
+  await fm.locator('.fm-row[data-type="folder"]', { hasText: target }).first().locator('.fm-open').click()
 }
 
 
@@ -263,6 +265,30 @@ test('a dark names what differs from the camera, and each camera keeps its own d
   await put(page, '/darks/applied', { enabled: false }) // leave the live view as the other tests expect it
 })
 
+test('recordings go to a folder named for target, camera and setup with a catalog, and darks to the camera library', async ({ page }) => {
+  const st = async () => (await page.request.get('/api/status')).json()
+  await post(page, '/capture/sequence', { name: 'layout', frames: 5, format: 'ser' })
+  await expect.poll(async () => (await st()).capture.last_file, { timeout: 30_000 }).toMatch(/^\d{4}-\d\d-\d\d\/sun_ha_[A-Za-z0-9-]+\/seq_\d{6}Z_layout\.ser$/)
+  const file: string = (await st()).capture.last_file
+  const folder = file.slice(0, file.lastIndexOf('/'))
+  // the catalog names the recording
+  await expect.poll(async () => (await page.request.get(`/files/${folder}/catalog.json`)).ok(), { timeout: 20_000 }).toBe(true)
+  let cat = await (await page.request.get(`/files/${folder}/catalog.json`)).json()
+  expect(cat.version).toBe(1)
+  expect(cat.recordings.map((r: { file: string }) => r.file)).toContain(file.slice(file.lastIndexOf('/') + 1))
+  // a dark goes to the camera's library, and refreshing the catalog finds it
+  await post(page, '/capture/darks', { frames: 3 })
+  await expect.poll(async () => (await st()).darks.name, { timeout: 60_000 }).toMatch(/^calibration\/[A-Za-z0-9-]+\/darks\/dark_g\d+_o\d+_.*_\d{8}_\d{6}Z_master\.png$/)
+  await expect.poll(async () => (await st()).capture.state, { timeout: 60_000 }).toBe('idle')
+  const r = await (await post(page, '/catalog/refresh', { path: folder })).json()
+  expect(r.folders).toBeGreaterThan(0)
+  cat = await (await page.request.get(`/files/${folder}/catalog.json`)).json()
+  const mine = cat.recordings.find((x: { file: string }) => x.file === file.slice(file.lastIndexOf('/') + 1))
+  expect(mine.dark.match).toBe('exact')
+  expect(mine.dark.file).toMatch(/^\.\.\/\.\.\/calibration\/.*\.ser$/)
+  await put(page, '/darks/applied', { enabled: false })
+})
+
 test('quick Rec and Snap are on the Camera tab and use the saved recipe', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('radio', { name: 'Sequence' }).count()
@@ -428,6 +454,7 @@ test('Stacking: the stacker, its settings, and the stacks it made are looked at 
   const fm = page.getByRole('dialog', { name: 'Files' })
   await expect(fm.locator('.fm-crumbs')).toContainText('stacks')
   await fm.locator('.fm-row[data-type="folder"] .fm-open, .fm-row[data-type="day"] .fm-open').first().click()
+  await fm.locator('.fm-row[data-type="folder"]', { hasText: 'sun_ha' }).first().locator('.fm-open').click() // the stacker mirrors the recording's folder
   const cell = fm.getByRole('list', { name: 'Stacks' }).locator('li').first()
   await expect(cell).toBeVisible({ timeout: 10_000 })
   await expect.poll(async () => cell.locator('img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0)).toBe(true)

@@ -94,6 +94,7 @@ fn classify(rel: &str, name: &str, is_dir: bool, depth: usize) -> &'static str {
         return match () {
             _ if depth == 0 && name == "stacks" => "stacks",
             _ if depth == 0 && name == "logs" => "logs",
+            _ if depth == 0 && name == "calibration" => "folder",
             _ if name.starts_with("hdr_") => "hdr",
             _ if name.starts_with("prominence_") => "prominence",
             _ if name.starts_with("lane-") => "lane",

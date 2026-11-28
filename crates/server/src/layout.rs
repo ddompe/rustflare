@@ -1,0 +1,180 @@
+//! Where recordings and calibration frames go, and what the folders and files are called (ADR 0024).
+//!
+//! `<date>/<target>_<camera tag>_<setup tag>/` holds a day's recordings of one target with one camera on one optical setup;
+//! `calibration/<camera tag>/darks|flats/` is a library reused across nights, with the settings in the file name. Tags are short,
+//! ASCII, without spaces. Everything here is pure so that it can be tested without a camera.
+
+use crate::calkey::CalKey;
+use serde_json::{Map, Value};
+
+/// ASCII letters and digits, other runs of characters become one `-`, no leading or trailing `-`, at most `max` characters.
+pub fn slug(s: &str, max: usize) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for c in s.chars() {
+        if c.is_ascii_alphanumeric() {
+            if dash && !out.is_empty() {
+                out.push('-');
+            }
+            dash = false;
+            out.push(c);
+        } else {
+            dash = true;
+        }
+    }
+    out.chars().take(max).collect::<String>().trim_end_matches('-').to_string()
+}
+
+/// A camera's short tag from its name: the maker's name is left out (`ZWO ASI533MC Pro` is `ASI533MC-Pro`).
+pub fn camera_tag_base(name: &str) -> String {
+    let mut rest = name.trim();
+    for maker in ["ZWO", "Player One", "PlayerOne", "QHY", "ToupTek", "Touptek", "Altair", "SVBony", "SVBONY"] {
+        if rest.len() > maker.len() && rest[..maker.len()].eq_ignore_ascii_case(maker) {
+            rest = rest[maker.len()..].trim_start();
+            break;
+        }
+    }
+    let t = slug(rest, 24);
+    if t.is_empty() { "camera".into() } else { t }
+}
+
+/// The tag for `full` in `book` (full name to tag): the stored one, or a new one from `base`, with `-2`, `-3` when another name has it.
+/// Returns the tag and whether the book changed.
+pub fn assign(book: &mut Map<String, Value>, full: &str, base: &str) -> (String, bool) {
+    if let Some(t) = book.get(full).and_then(|v| v.as_str()) {
+        return (t.to_string(), false);
+    }
+    let taken = |t: &str| book.values().any(|v| v.as_str() == Some(t));
+    let mut tag = base.to_string();
+    let mut n = 2;
+    while taken(&tag) {
+        tag = format!("{base}-{n}");
+        n += 1;
+    }
+    book.insert(full.to_string(), Value::String(tag.clone()));
+    (tag, true)
+}
+
+/// `saturn_533MC_c11-barlow2x`: the target, the camera tag and, when an optical setup is named, its tag.
+pub fn session_folder(target: &str, camera_tag: &str, setup_tag: Option<&str>) -> String {
+    match setup_tag.filter(|s| !s.is_empty()) {
+        Some(s) => format!("{target}_{camera_tag}_{s}"),
+        None => format!("{target}_{camera_tag}"),
+    }
+}
+
+/// `10ms`, `800us`, `1p5s`: an exposure in a file name (no dots).
+pub fn exposure_label(us: f64) -> String {
+    let trim = |v: f64| format!("{:.1}", v).trim_end_matches('0').trim_end_matches('.').replace('.', "p");
+    if us >= 1_000_000.0 {
+        format!("{}s", trim(us / 1_000_000.0))
+    } else if us >= 1000.0 {
+        format!("{}ms", trim(us / 1000.0))
+    } else {
+        format!("{}us", trim(us))
+    }
+}
+
+fn region_label(key: &CalKey, sensor: Option<(u32, u32)>) -> String {
+    match key.roi {
+        Some([_, _, w, h]) if sensor != Some((w, h)) => if w == h { format!("roi{w}") } else { format!("roi{w}x{h}") },
+        _ => "full".into(),
+    }
+}
+
+fn temp_label(t: f64) -> String {
+    format!("{}{}C", if t < 0.0 { "m" } else { "p" }, t.abs().round() as i64)
+}
+
+/// The name of a master dark: `dark_g100_o30_10ms_16bit_full_m10C_20261128_155306Z`, the settings that decide whether it fits.
+pub fn dark_name(key: &CalKey, sensor: Option<(u32, u32)>, date: &str, time: &str) -> String {
+    let mut p = vec!["dark".to_string()];
+    if let Some(g) = key.gain { p.push(format!("g{}", g.round() as i64)); }
+    if let Some(o) = key.offset { p.push(format!("o{}", o.round() as i64)); }
+    if let Some(e) = key.exposure_us { p.push(exposure_label(e)); }
+    if let Some(b) = key.bit16 { p.push(if b { "16bit" } else { "8bit" }.into()); }
+    p.push(region_label(key, sensor));
+    if let Some(t) = key.temp_c { p.push(temp_label(t)); }
+    p.push(date.replace('-', ""));
+    p.push(time.into());
+    p.join("_")
+}
+
+/// The name of a master flat: the optical setup instead of the exposure (a flat sets its own), `flat_c11-barlow2x_g100_o30_16bit_full_20261128_155306Z`.
+pub fn flat_name(key: &CalKey, setup_tag: Option<&str>, sensor: Option<(u32, u32)>, date: &str, time: &str) -> String {
+    let mut p = vec!["flat".to_string()];
+    if let Some(s) = setup_tag.filter(|s| !s.is_empty()) { p.push(s.into()); }
+    if let Some(g) = key.gain { p.push(format!("g{}", g.round() as i64)); }
+    if let Some(o) = key.offset { p.push(format!("o{}", o.round() as i64)); }
+    if let Some(b) = key.bit16 { p.push(if b { "16bit" } else { "8bit" }.into()); }
+    p.push(region_label(key, sensor));
+    p.push(date.replace('-', ""));
+    p.push(time.into());
+    p.join("_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key() -> CalKey {
+        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(10278.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(-10.2), setup: Some("C11 + Barlow 2x".into()) }
+    }
+
+    #[test]
+    fn slugs_are_short_ascii_without_spaces() {
+        assert_eq!(slug("C11 + Barlow 2x", 24), "C11-Barlow-2x");
+        assert_eq!(slug("  Lunt / LS50  ", 24), "Lunt-LS50");
+        assert_eq!(slug("Straße é", 24), "Stra-e");
+        assert_eq!(slug("a-very-long-name-that-goes-on-and-on", 10), "a-very-lon");
+        assert_eq!(slug("---", 10), "");
+    }
+
+    #[test]
+    fn a_camera_tag_leaves_out_the_maker() {
+        assert_eq!(camera_tag_base("ZWO ASI533MC Pro"), "ASI533MC-Pro");
+        assert_eq!(camera_tag_base("Player One Apollo-M MINI"), "Apollo-M-MINI");
+        assert_eq!(camera_tag_base("Simulator colour"), "Simulator-colour");
+        assert_eq!(camera_tag_base("ZWO"), "ZWO");
+        assert_eq!(camera_tag_base(""), "camera");
+    }
+
+    #[test]
+    fn a_tag_that_is_taken_gets_a_number_and_is_stable() {
+        let mut book = Map::new();
+        assert_eq!(assign(&mut book, "C11 + Barlow", "C11-Barlow"), ("C11-Barlow".into(), true));
+        assert_eq!(assign(&mut book, "C11 Barlow", "C11-Barlow"), ("C11-Barlow-2".into(), true));
+        assert_eq!(assign(&mut book, "C11-Barlow!", "C11-Barlow"), ("C11-Barlow-3".into(), true));
+        // asked again, each keeps its own
+        assert_eq!(assign(&mut book, "C11 Barlow", "C11-Barlow"), ("C11-Barlow-2".into(), false));
+        assert_eq!(assign(&mut book, "C11 + Barlow", "C11-Barlow"), ("C11-Barlow".into(), false));
+    }
+
+    #[test]
+    fn the_session_folder_names_target_camera_and_setup() {
+        assert_eq!(session_folder("saturn", "533MC", Some("c11-barlow2x")), "saturn_533MC_c11-barlow2x");
+        assert_eq!(session_folder("sun_ha", "Apollo-M-MINI", None), "sun_ha_Apollo-M-MINI");
+        assert_eq!(session_folder("moon", "533MC", Some("")), "moon_533MC");
+    }
+
+    #[test]
+    fn exposures_have_no_dots_in_names() {
+        assert_eq!(exposure_label(10278.0), "10p3ms");
+        assert_eq!(exposure_label(10000.0), "10ms");
+        assert_eq!(exposure_label(800.0), "800us");
+        assert_eq!(exposure_label(1_500_000.0), "1p5s");
+        assert_eq!(exposure_label(2_000_000.0), "2s");
+    }
+
+    #[test]
+    fn a_dark_and_a_flat_carry_what_decides_whether_they_fit() {
+        assert_eq!(dark_name(&key(), Some((3008, 3008)), "2026-11-28", "155306Z"), "dark_g100_o30_10p3ms_16bit_roi512_m10C_20261128_155306Z");
+        let mut full = key();
+        full.roi = Some([0, 0, 3008, 3008]);
+        full.temp_c = Some(18.4);
+        full.bit16 = Some(false);
+        assert_eq!(dark_name(&full, Some((3008, 3008)), "2026-11-28", "155306Z"), "dark_g100_o30_10p3ms_8bit_full_p18C_20261128_155306Z");
+        assert_eq!(flat_name(&key(), Some("c11-barlow2x"), Some((3008, 3008)), "2026-11-28", "155306Z"), "flat_c11-barlow2x_g100_o30_16bit_roi512_20261128_155306Z");
+        assert_eq!(flat_name(&full, None, None, "2026-11-28", "155306Z"), "flat_g100_o30_8bit_roi3008_20261128_155306Z");
+    }
+}

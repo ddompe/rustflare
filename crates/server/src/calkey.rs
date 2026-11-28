@@ -27,7 +27,7 @@ pub struct CalKey {
     pub setup: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Dark,
     Flat,
@@ -82,7 +82,8 @@ pub fn differences(taken: &CalKey, now: &CalKey, kind: Kind) -> Vec<&'static str
 
 /// Reads the key from the note beside a master (`<stem>_master.png` has `<stem>.json`, with the key under `details.calibration_key`).
 pub fn read_from_note(note: &Value) -> Option<CalKey> {
-    serde_json::from_value(note.get("details")?.get("calibration_key")?.clone()).ok()
+    let v = note.get("calibration_key").filter(|v| !v.is_null()).or_else(|| note.get("details")?.get("calibration_key"))?;
+    serde_json::from_value(v.clone()).ok()
 }
 
 #[cfg(test)]
