@@ -10,8 +10,10 @@ const put = (page: Page, path: string, body: unknown) => page.request.put(`/api$
 async function openDay(fm: import('@playwright/test').Locator, target = 'sun_ha') {
   await fm.locator('.fm-row[data-type="day"]').first().locator('.fm-open').click()
   await expect(fm.locator('.fm-crumbs')).toContainText('›')
-  // recordings are in a folder per target, camera and optical setup inside the day (ADR 0024)
-  await fm.locator('.fm-row[data-type="folder"]', { hasText: target }).first().locator('.fm-open').click()
+  // recordings are in a folder per target, camera and optical setup inside the day (ADR 0024): the one the last recording went to
+  const last = ((await (await fm.page().request.get('/api/status')).json()).capture.last_file as string | null) ?? ''
+  const folder = last.split('/')[1] || target
+  await fm.locator('.fm-row[data-type="folder"]', { hasText: folder }).first().locator('.fm-open').click()
 }
 
 
