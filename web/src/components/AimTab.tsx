@@ -1,3 +1,4 @@
+import { MountPosition } from './MountPosition'
 import { useEffect, useRef, useState } from 'react'
 import { api, Status, reportError } from '../api'
 import { Disclosure, ErrorLine, Section, Switch, useAction } from './ui'
@@ -119,7 +120,7 @@ function MountConnect() {
           </Disclosure>
         </div>
       )}
-      <button type="button" className="primary wide" disabled={busy || scanning || (driver === 'zwo' && transport === 'ble' && !bleAddr)} onClick={() => run(() => api('POST', '/mount/connect', driver === 'zwo' && transport === 'ble' ? { driver, transport: 'ble', device: bleAddr } : { driver, device: driver === 'simulator' ? null : device }))}>{busy && transport === 'ble' && driver === 'zwo' ? 'Connecting over Bluetooth...' : 'Connect mount'}</button>
+      <button type="button" data-tour="connect" className="primary wide" disabled={busy || scanning || (driver === 'zwo' && transport === 'ble' && !bleAddr)} onClick={() => run(() => api('POST', '/mount/connect', driver === 'zwo' && transport === 'ble' ? { driver, transport: 'ble', device: bleAddr } : { driver, device: driver === 'simulator' ? null : device }))}>{busy && transport === 'ble' && driver === 'zwo' ? 'Connecting over Bluetooth...' : 'Connect mount'}</button>
     </Section>
   )
 }
@@ -316,7 +317,7 @@ function SendHome({ status, disabled, reason }: { status: Status; disabled: bool
   const { err, busy, run } = useAction()
   if (!status.mount) return null
   return (
-    <div className="home">
+    <div className="home" data-tour="goto">
       {!ask ? (
         <button type="button" className="wide" disabled={disabled} aria-describedby={disabled && reason ? 'why-home' : undefined} onClick={() => setAsk(true)}>Send home</button>
       ) : (
@@ -377,7 +378,7 @@ function MountClock({ status, openMore, focus, onOpen }: { status: Status; openM
     <tr><th scope="row">{label}</th><td>{mine}</td><td>{pi}</td></tr>
   )
   return (
-    <Disclosure title="Mount time and place" open={open} onToggle={setOpen} summary={<span className="mc-sum">{clockSummary(st)}</span>}>
+    <Disclosure tour="clock" title="Mount time and place" open={open} onToggle={setOpen} summary={<span className="mc-sum">{clockSummary(st)}</span>}>
       <div className="mountclock">
         {!st ? (
           <p className="hint-text">This mount cannot report its site and time, so RustFlare cannot compare them with the Pi's.</p>
@@ -492,11 +493,12 @@ export function AimTab({ status, next, openMore, focus, onClockOpen }: { status:
   return (
     <>
       {parked && <div className="warn" role="alert">{m.park === 'parking' ? 'The mount is parking: motion is disabled.' : 'Parked on the mount: motion is disabled.'}</div>}
+      <MountPosition status={status} />
       <Offset status={status} />
       <Pad status={status} locked={parked} />
       <GoToSun status={status} disabled={parked || !!status.goto} openMore={openMore} />
       <MountClock status={status} openMore={openMore} focus={focus} onOpen={onClockOpen} />
-      <Disclosure title="Meridian flip">
+      <Disclosure tour="flip" title="Meridian flip">
         <MeridianFlip status={status} />
       </Disclosure>
       <Section error={err}>

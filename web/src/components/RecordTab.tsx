@@ -191,10 +191,10 @@ export function RecordTab({ status, goto, openFiles, saved, dismissSaved, toCame
         <p className="hint-text">The Start button above starts exactly this recording, on any tab.</p>
       </Section>
       {c.last_file && <div className="hint-text lastfile">Last: <a href={`/files/${c.last_file}`}>{c.last_file}</a> ({c.phase}{c.disk_mb_s > 0 ? `, written at ${c.disk_mb_s.toFixed(0)} MB/s` : ''})</div>}
-      <Disclosure title="Flats" summary={status?.flats?.applied ? 'applied' : 'not applied'}>
+      <Disclosure tour="flats" title="Flats" summary={status?.flats?.applied ? 'applied' : 'not applied'}>
         <Flats status={status} />
       </Disclosure>
-      <Disclosure title="Darks" summary={status?.darks?.applied ? 'applied' : 'not applied'}>
+      <Disclosure tour="darks" title="Darks" summary={status?.darks?.applied ? 'applied' : 'not applied'}>
         <Darks status={status} />
       </Disclosure>
       <Disclosure title="Stills" summary="single frames, prominence pair">

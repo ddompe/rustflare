@@ -1,3 +1,4 @@
+import { Term } from './Term'
 import { useEffect, useId, useState } from 'react'
 import { api, Status } from '../api'
 import { ErrorLine, useAction } from './ui'
@@ -8,7 +9,7 @@ function Num({ label, hint, value, min, max, step, unit, onChange }: { label: st
   const id = useId()
   return (
     <div className="ctl">
-      <div className="ctl-head"><label htmlFor={id}>{label}</label><output htmlFor={id} className="ctl-val">{value}{unit}</output></div>
+      <div className="ctl-head"><span className="ctl-name"><label htmlFor={id}>{label}</label>{label === 'Dead band' && <Term id="dead-band"><></></Term>}</span><output htmlFor={id} className="ctl-val">{value}{unit}</output></div>
       <input id={id} type="range" min={min} max={max} step={step} value={value} onChange={(e) => onChange(parseFloat(e.target.value))} />
       <div className="hint-text">{hint}</div>
     </div>

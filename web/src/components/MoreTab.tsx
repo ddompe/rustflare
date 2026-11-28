@@ -163,7 +163,7 @@ function Startup({ status }: { status: Status | null }) {
 }
 
 /** Everything that is set once and left alone, one collapsed line each. */
-export function MoreTab({ status, display, setDisplay, resetDisplay, focus, openFiles, openOptics, opticsOpen }: { status: Status | null; display: Display; setDisplay: (p: Partial<Display>) => void; resetDisplay: () => void; focus: { id: string; nonce: number } | null; openFiles: (path?: string) => void; openOptics: () => void; opticsOpen: boolean }) {
+export function MoreTab({ status, display, setDisplay, resetDisplay, focus, openFiles, openOptics, opticsOpen, openGuides }: { openGuides: () => void; status: Status | null; display: Display; setDisplay: (p: Partial<Display>) => void; resetDisplay: () => void; focus: { id: string; nonce: number } | null; openFiles: (path?: string) => void; openOptics: () => void; opticsOpen: boolean }) {
   const [saved, setSaved] = useSetting('ui.more_open', '')
   const [open, setOpen] = useState<string | null>(focus?.id ?? (saved || null))
   useEffect(() => { if (focus) setOpen(focus.id) }, [focus?.nonce]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -173,7 +173,7 @@ export function MoreTab({ status, display, setDisplay, resetDisplay, focus, open
   const sun = status?.sun
   const mismatch = !!(sun && o?.expected_radius_px && Math.abs(sun.radius / o.expected_radius_px - 1) > 0.1)
   const item = (id: string, title: string, summary: string, body: ReactNode) => (
-    <Disclosure key={id} title={title} summary={summary} open={open === id} onToggle={(isOpen) => { setOpen((cur) => (isOpen ? id : cur === id ? null : cur)); if (isOpen) setSaved(id); else if (open === id) setSaved('') }}>{open === id ? body : null}</Disclosure>
+    <Disclosure key={id} tour={`more-${id}`} title={title} summary={summary} open={open === id} onToggle={(isOpen) => { setOpen((cur) => (isOpen ? id : cur === id ? null : cur)); if (isOpen) setSaved(id); else if (open === id) setSaved('') }}>{open === id ? body : null}</Disclosure>
   )
   return (
     <>
@@ -191,6 +191,7 @@ export function MoreTab({ status, display, setDisplay, resetDisplay, focus, open
       {item('foldernames', 'Folder names', 'camera and setup tags', <FolderTags />)}
       {item('buffer', 'RAM buffer', status?.capture ? `${status.capture.buffer_mb} MB` : '', <BufferSettings status={status} />)}
       {item('sessionlog', 'Session log', status?.session_log?.enabled ? 'recording' : 'off', <SessionLog status={status} />)}
+      {item('guides', 'Guides and glossary', 'tour of the app, what the words mean', <div><p className="hint-text">Short tours that light up the control being explained, in order of complexity, and a glossary of the words the app uses. The ? in the header opens the same list.</p><button type="button" className="wide" onClick={openGuides}>Open the guides</button></div>)}
       {item('startup', 'Startup', status?.startup.enabled ? 'reconnects' : 'manual', <Startup status={status} />)}
     </>
   )

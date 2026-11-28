@@ -393,6 +393,9 @@ pub struct Engine {
     /// What the mount itself last reported (it can be changed from outside: its buttons, another app).
     mount_state: MountState,
     last_mount_poll: Instant,
+    /// Where the mount said it points, and when it was asked.
+    mount_pointing: Option<((f64, f64), Instant)>,
+    last_pointing_read: Option<Instant>,
     /// What the mount said about its own site and clock, with the Pi's clock when it said it and when (Unix seconds) it was read. Compared with the Pi's saved site at publish time.
     mount_site_time: Option<(rustflare_core::MountSiteTime, f64, i64)>,
     last_site_time_read: Option<Instant>,
@@ -593,6 +596,8 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
         mount_rate: TrackingRate::Solar,
         mount_state: MountState::default(),
         last_mount_poll: Instant::now(),
+        mount_pointing: None,
+        last_pointing_read: None,
         mount_site_time: None,
         last_site_time_read: None,
         auto_sync_done: false,
@@ -1457,7 +1462,15 @@ impl Engine {
         self.status.seq += 1;
         self.last_publish = Instant::now();
         let ms = self.mount_state;
-        self.status.mount = self.mount.as_ref().map(|m| MountStatus { auto_sync_site_time: self.auto_sync_pref, info: m.info(), tracking: self.mount_tracking, slewing: ms.slewing, at_home: ms.at_home, park: ms.park, alt_az: ms.alt_az, link: m.link().map(|l| l.kind), link_up: m.link().map_or(true, |l| l.up), rate: self.mount_rate, slew_speeds: m.slew_speeds(), can_search_home: m.can_search_home(), site_time: self.mount_site_time.map(|(mst, pi_unix, read_at)| crate::sitetime::compare(mst, self.site.map(|s| (s.latitude, s.longitude)), pi_unix, local_offset_minutes(), read_at)) });
+        self.status.mount = self.mount.as_ref().map(|m| MountStatus { auto_sync_site_time: self.auto_sync_pref, info: m.info(), tracking: self.mount_tracking, slewing: ms.slewing, at_home: ms.at_home, park: ms.park, alt_az: ms.alt_az, link: m.link().map(|l| l.kind), link_up: m.link().map_or(true, |l| l.up), rate: self.mount_rate, slew_speeds: m.slew_speeds(), can_search_home: m.can_search_home(), site_time: self.mount_site_time.map(|(mst, pi_unix, read_at)| crate::sitetime::compare(mst, self.site.map(|s| (s.latitude, s.longitude)), pi_unix, local_offset_minutes(), read_at)), pointing: self.mount_pointing.map(|((ra, dec), at)| {
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            let sky = self.site.map(|s| {
+                let (alt, az) = rustflare_tracking::solar::alt_az(ra, dec, now, s.latitude, s.longitude);
+                let (ha, mins) = rustflare_tracking::flip::meridian_timing(ra, rustflare_tracking::solar::local_sidereal_hours(now, s.longitude));
+                (alt, az, ha, mins)
+            });
+            crate::status::PointingStatus { ra_hours: ra, dec_deg: dec, altitude_deg: sky.map(|v| v.0), azimuth_deg: sky.map(|v| v.1), hour_angle_h: sky.map(|v| v.2), minutes_to_meridian: sky.map(|v| v.3), age_s: at.elapsed().as_secs_f64() }
+        }) });
         self.status.guiding.state = match self.guide {
             GuideState::Off => "off",
             GuideState::Calibrating(_) => "calibrating",
@@ -2385,6 +2398,18 @@ impl Engine {
 
     /// Reads the mount's real state every couple of seconds: it can be changed from outside (its own park
     /// button, another app), so the app must not assume it is still doing what we last told it.
+    /// Asks the mount where it points: every 5 s (2 s while it slews), every 30 s for a mount that takes 300 to 600 ms to answer (an
+    /// iOptron), because the engine thread waits for the reply.
+    fn read_mount_pointing(&mut self) {
+        let slow = self.mount.as_ref().is_some_and(|m| m.info().to_lowercase().contains("ioptron"));
+        let every = if slow { 30 } else if self.mount_state.slewing == Some(true) { 2 } else { 5 };
+        if self.last_pointing_read.is_some_and(|t| t.elapsed() < Duration::from_secs(every)) {
+            return;
+        }
+        self.last_pointing_read = Some(Instant::now());
+        self.mount_pointing = self.mount.as_mut().and_then(|m| m.equatorial().ok().flatten()).map(|p| (p, Instant::now()));
+    }
+
     fn poll_mount(&mut self) {
         self.check_link();
         if self.mount.is_none() || self.last_mount_poll.elapsed() < Duration::from_secs(2) {
@@ -2395,6 +2420,7 @@ impl Engine {
             self.read_mount_site_time();
             self.maybe_auto_sync_site_time();
         }
+        self.read_mount_pointing();
         match self.mount.as_mut().map(|m| m.state()) {
             Some(Ok(st)) => {
                 self.mount_poll_failures = 0;

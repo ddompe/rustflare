@@ -123,9 +123,9 @@ export function ToneIcon({ tone, size = 14 }: { tone: Tone; size?: number }) {
 }
 
 /** Native <details>: collapsed by default, with a one-line summary of the current setting. */
-export function Disclosure({ title, summary, children, open, onToggle }: { title: string; summary?: ReactNode; children: ReactNode; open?: boolean; onToggle?: (o: boolean) => void }) {
+export function Disclosure({ title, summary, children, open, onToggle, tour }: { title: string; summary?: ReactNode; children: ReactNode; open?: boolean; onToggle?: (o: boolean) => void; /** the guided tour's name for this section (`data-tour`) */ tour?: string }) {
   return (
-    <details className="disc" open={open} onToggle={onToggle ? (e) => onToggle((e.currentTarget as HTMLDetailsElement).open) : undefined}>
+    <details className="disc" data-tour={tour} open={open} onToggle={onToggle ? (e) => onToggle((e.currentTarget as HTMLDetailsElement).open) : undefined}>
       <summary>
         <span className="disc-title">{title}</span>
         {summary != null && <span className="disc-sum">{summary}</span>}

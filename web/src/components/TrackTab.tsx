@@ -32,9 +32,9 @@ function Check({ done, bad }: { done: boolean; bad?: boolean }) {
   )
 }
 
-function Step({ done, bad, warn, title, state, action, children }: { done: boolean; bad?: boolean; warn?: boolean; title: string; state: ReactNode; action?: ReactNode; children?: ReactNode }) {
+function Step({ done, bad, warn, title, state, action, children, tour }: { tour?: string; done: boolean; bad?: boolean; warn?: boolean; title: string; state: ReactNode; action?: ReactNode; children?: ReactNode }) {
   return (
-    <li className="step">
+    <li className="step" data-tour={tour}>
       <Check done={done} bad={bad} />
       <div className="step-main">
         <div className="step-head"><b>{title}</b><span className={`step-state ${bad ? 'bad' : warn ? 'warn' : done ? 'ok' : ''}`}>{state}</span></div>
@@ -119,6 +119,7 @@ export function TrackTab({ status, anchorPick, setAnchorPick, next, toCamera }: 
           <Step
             done={calibrated && !calFailed}
             bad={calFailed}
+            tour="calibrate"
             title="Calibrate"
             state={calibrating ? 'calibrating…' : calFailed ? 'failed' : calibrated ? 'done' : 'needed once'}
             action={calibrating ? (
@@ -134,7 +135,7 @@ export function TrackTab({ status, anchorPick, setAnchorPick, next, toCamera }: 
             {calWhy && <div className="gate-why hint-text" id="why-cal">{calWhy}</div>}
             <div className="hint-text">{calibrated ? `Calibrated. Mount directions: RA+ moves the image ${angle(g!.calibration!.primary_dir)}, Dec+ ${angle(g!.calibration!.secondary_dir)}.` : 'Teaches RustFlare which way each mount axis moves the image. Takes a few seconds per axis.'}</div>
           </Step>
-          <Step done={guiding && holdLevel === 'locked'} warn={guiding && holdLevel === 'settling'} bad={guiding && holdLevel === 'off'} title="Hold position" state={guiding ? <><ToneIcon tone={holdLevel === 'locked' ? 'ok' : holdLevel === 'settling' ? 'warn' : 'bad'} size={12} /> {HOLD_WORD[holdLevel]} · <b className="bignum">{g?.error_px?.toFixed(1) ?? '–'}</b> px</> : 'not holding'}>
+          <Step tour="hold" done={guiding && holdLevel === 'locked'} warn={guiding && holdLevel === 'settling'} bad={guiding && holdLevel === 'off'} title="Hold position" state={guiding ? <><ToneIcon tone={holdLevel === 'locked' ? 'ok' : holdLevel === 'settling' ? 'warn' : 'bad'} size={12} /> {HOLD_WORD[holdLevel]} · <b className="bignum">{g?.error_px?.toFixed(1) ?? '–'}</b> px</> : 'not holding'}>
             {guiding && holdLevel === 'off' && (
               <div className="err" role="alert">
                 Off target by {offBy} px: wait for it to settle. If it stays this far off, recalibrate (after rotating the camera or a meridian flip) and check that the mount is tracking.
@@ -154,7 +155,7 @@ export function TrackTab({ status, anchorPick, setAnchorPick, next, toCamera }: 
         <p className="hint-text">Moves the disc centre to the middle of the frame and holds it there. For a partial disc you usually want <b>Hold position</b> instead.</p>
         <button type="button" className="wide" disabled={!ready} onClick={() => run(() => api('POST', '/guiding/start', { center: true }))}>Centre and hold</button>
       </Disclosure>
-      <Disclosure title="Guiding settings" summary="drift only, not seeing">
+      <Disclosure tour="guiding-settings" title="Guiding settings" summary="drift only, not seeing">
         <GuideSettings status={status} />
       </Disclosure>
       <Disclosure title="When to recalibrate">

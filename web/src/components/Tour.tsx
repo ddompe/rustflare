@@ -1,0 +1,146 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import tourData from '../content/tour.json'
+import { Modal } from './Modal'
+import { GLOSSARY, Rich } from './Term'
+import type { TabId } from './StatusStrip'
+
+export interface TourStep { id: string; title: string; text: string; target?: string; tab?: string }
+export interface TourLevel { id: string; title: string; goal: string; needs: string; steps: TourStep[] }
+export interface TourChoice { id: string; label: string; levels: string[] }
+export const LEVELS = tourData.levels as TourLevel[]
+export const CHOICES = tourData.intro.choices as TourChoice[]
+export const INTRO_TITLE = tourData.intro.title
+
+export const levelsFor = (ids: string[]): TourLevel[] => ids.map((id) => LEVELS.find((l) => l.id === id)).filter((l): l is TourLevel => !!l)
+
+/**
+ * The guided tour: the screen dims, the control being explained is lit, and a caption sits on the other half of the screen. A step that
+ * lives on another tab switches to it first. A target that is not on screen (no camera yet, a section the profile hides) leaves the
+ * caption in the middle, still readable. Escape or Skip ends it.
+ */
+export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLevel[]; setTab: (t: TabId) => void; onLevelDone: (id: string) => void; onClose: () => void }) {
+  const flat = useMemo(() => levels.flatMap((l) => l.steps.map((s, i) => ({ level: l, step: s, first: i === 0, last: i === l.steps.length - 1 }))), [levels])
+  const [i, setI] = useState(0)
+  const cur = flat[i]
+  const [rect, setRect] = useState<{ top: number; left: number; width: number; height: number } | null>(null)
+  const next = useRef<HTMLButtonElement>(null)
+  const find = () => (cur.step.target ? document.querySelector<HTMLElement>(cur.step.target) : null)
+
+  // a step on another tab switches to it, then waits for the control to appear
+  useEffect(() => {
+    if (cur.step.tab) setTab(cur.step.tab as TabId)
+    setRect(null)
+    let tries = 0
+    const look = () => {
+      const el = find()
+      if (el && el.getBoundingClientRect().width > 0) {
+        el.scrollIntoView({ block: 'center' })
+        const r = el.getBoundingClientRect()
+        setRect({ top: r.top, left: r.left, width: r.width, height: r.height })
+        return true
+      }
+      return false
+    }
+    if (!cur.step.target || look()) return
+    const t = window.setInterval(() => { if (look() || ++tries > 12) window.clearInterval(t) }, 80)
+    return () => window.clearInterval(t)
+  }, [i]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // follow the control when the window changes or the panel scrolls
+  useEffect(() => {
+    const upd = () => {
+      const el = find()
+      const r = el?.getBoundingClientRect()
+      setRect(r && r.width > 0 ? { top: r.top, left: r.left, width: r.width, height: r.height } : null)
+    }
+    window.addEventListener('resize', upd)
+    window.addEventListener('scroll', upd, true)
+    return () => { window.removeEventListener('resize', upd); window.removeEventListener('scroll', upd, true) }
+  }, [i]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { next.current?.focus() }, [i])
+
+  const go = (d: number) => {
+    if (d > 0 && cur.last) onLevelDone(cur.level.id)
+    const n = i + d
+    if (n < 0) return
+    if (n >= flat.length) { onClose(); return }
+    setI(n)
+  }
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { e.preventDefault(); onClose() }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); go(1) }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1) }
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  })
+
+  const lower = rect ? rect.top + rect.height / 2 > window.innerHeight / 2 : false
+  const pad = 6
+  return (
+    <div className="tour" role="dialog" aria-modal="true" aria-label={`${cur.level.title}, step ${cur.step.title}`}>
+      <div className={`tour-block ${rect ? '' : 'dim'}`} />
+      {rect && <div className="tour-hole" style={{ top: rect.top - pad, left: rect.left - pad, width: rect.width + 2 * pad, height: rect.height + 2 * pad }} />}
+      <div className={`tour-card ${rect ? (lower ? 'at-top' : 'at-bottom') : 'at-mid'}`}>
+        <div className="tour-head"><span>{cur.level.title}</span><span>{i + 1} / {flat.length}</span></div>
+        <h2>{cur.step.title}</h2>
+        <p aria-live="polite"><Rich text={cur.step.text} /></p>
+        <div className="tour-btns">
+          <button type="button" className="quiet" onClick={onClose}>Skip</button>
+          <span className="grow" />
+          <button type="button" disabled={i === 0} onClick={() => go(-1)}>Back</button>
+          <button type="button" ref={next} className="primary" onClick={() => go(1)}>{i === flat.length - 1 ? 'Done' : 'Next'}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/** First run: what do you want to do today? Each choice starts the matching levels. */
+export function FirstRun({ onPick, onSkip }: { onPick: (levels: TourLevel[]) => void; onSkip: () => void }) {
+  return (
+    <Modal title="Welcome to RustFlare" onClose={onSkip}>
+      <p>{INTRO_TITLE} A short guided tour shows only what you need for it.</p>
+      <div className="tour-choices">
+        {CHOICES.map((c) => <button type="button" key={c.id} className={c.id === 'record' ? 'primary' : ''} onClick={() => onPick(levelsFor(c.levels))}>{c.label}</button>)}
+      </div>
+      <p className="hint-text">You can start any guide later from the ? in the header.</p>
+      <button type="button" className="quiet" onClick={onSkip}>Not now</button>
+    </Modal>
+  )
+}
+
+/** The ? button's sheet: the guides in order of complexity with ticks for the ones done, and the glossary. */
+export function GuidesMenu({ done, onStart, onClose }: { done: string[]; onStart: (levels: TourLevel[]) => void; onClose: () => void }) {
+  const [q, setQ] = useState('')
+  const [glossary, setGlossary] = useState(false)
+  const terms = GLOSSARY.filter((g) => !q || (g.term + ' ' + g.short).toLowerCase().includes(q.toLowerCase())).sort((a, b) => a.term.localeCompare(b.term))
+  return (
+    <Modal title={glossary ? 'Glossary' : 'Guides'} onClose={onClose}>
+      {!glossary ? (
+        <>
+          <p className="hint-text">In order of complexity. Each one needs only the ones it names.</p>
+          <ol className="guide-list">
+            {LEVELS.map((l, n) => (
+              <li key={l.id}>
+                <button type="button" onClick={() => onStart([l])}>
+                  <span className="g-n" aria-hidden="true">{done.includes(l.id) ? '✓' : n + 1}</span>
+                  <span className="g-main"><b>{l.title}</b><span>{l.goal}</span><span className="muted">Needs {l.needs} · {l.steps.length} steps{done.includes(l.id) ? ' · done' : ''}</span></span>
+                </button>
+              </li>
+            ))}
+          </ol>
+          <button type="button" onClick={() => setGlossary(true)}>Glossary of terms</button>
+        </>
+      ) : (
+        <>
+          <input type="search" className="fm-find" placeholder="Find a term" aria-label="Find a term" value={q} onChange={(e) => setQ(e.target.value)} />
+          <dl className="glossary">{terms.map((g) => <div key={g.id}><dt>{g.term}</dt><dd>{g.short}</dd></div>)}</dl>
+          <button type="button" onClick={() => setGlossary(false)}>Back to the guides</button>
+        </>
+      )}
+    </Modal>
+  )
+}

@@ -344,6 +344,18 @@ test('the tags in folder names are listed, can be renamed, and a bad one is refu
   }
 })
 
+test('the Aim tab says where the mount points and how long until the meridian', async ({ page }) => {
+  await put(page, '/site', { latitude: 29.4, longitude: -96.5 })
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^Aim/ }).click()
+  const box = page.locator('.mount-pos')
+  await expect(box).toContainText('Mount points at')
+  await expect(box).toContainText(/RA \d\dh \d\dm \d\ds/, { timeout: 15_000 })
+  await expect(box).toContainText(/Dec [+−]\d+° \d\d′/)
+  await expect(box).toContainText(/Alt -?\d+° Az \d+°/)
+  await expect(box).toContainText(/Meridian in|Past the meridian/)
+})
+
 test('quick Rec and Snap are on the Camera tab and use the saved recipe', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('radio', { name: 'Sequence' }).count()

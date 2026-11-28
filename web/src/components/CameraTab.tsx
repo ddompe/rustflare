@@ -1,3 +1,4 @@
+import { Term } from './Term'
 import { ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { ProfilePicker } from './Profile'
 import { clipping, profileOf } from '../profile'
@@ -47,6 +48,9 @@ function gainMarks(cat: CameraCatalog): { v: number; label: string; title: strin
   if (hcg && unity && hcg.v === unity.v) return [{ v: hcg.v, label: 'HCG · Unity', title: `${hcg.title} Unity gain is at the same setting.` }]
   return [hcg, unity].filter((m): m is { v: number; label: string; title: string } => !!m)
 }
+
+/** The glossary word behind a control's name: a small i beside the label opens its meaning. */
+const TERMS: Record<string, string> = { exposure_us: 'exposure', gain: 'gain', offset: 'offset', high_bit_depth: 'bit-depth' }
 
 function Slider({ c, marks }: { c: Control; marks?: { v: number; label: string; title?: string }[] }) {
   const id = useId()
@@ -105,9 +109,9 @@ function Slider({ c, marks }: { c: Control; marks?: { v: number; label: string; 
   )
 
   return (
-    <div className="ctl">
+    <div className="ctl" data-tour={c.id === 'exposure_us' ? 'exposure' : c.id === 'gain' ? 'gain' : undefined}>
       <div className="ctl-head">
-        <label htmlFor={id}>{c.label}</label>
+        <span className="ctl-name"><label htmlFor={id}>{c.label}</label>{TERMS[c.id] && <Term id={TERMS[c.id]}><></></Term>}</span>
         <output htmlFor={id} className="ctl-val">{fmt(c, value)}</output>
       </div>
       <input id={id} type="range" min={c.log ? Math.log(lo) : c.min} max={c.log ? Math.log(hi) : c.max} step={c.log ? 0.002 : c.step} value={toPos(value)} onChange={(e) => change(parseFloat(e.target.value))} />
@@ -221,7 +225,7 @@ export function CameraTab({ status, region, next, setup, openOptics }: { status:
       <ProfilePicker status={status} />
       <Section error={err}>
         {status?.optics?.setup?.active && <button type="button" className="setup-line quiet" aria-label={`Optical setup, in use: ${status.optics.setup.active}. Opens the optical setups.`} onClick={openOptics}>In use: {status.optics.setup.active}{status.optics.setup.modified ? ' (modified)' : ''}{status.optics.scale_arcsec_per_px ? ` · ${status.optics.scale_arcsec_per_px.toFixed(2)}″/px` : ''}</button>}
-        {cam.histogram.length > 0 && <Histogram bins={cam.histogram} saturated={cam.saturated} rgb={cam.histogram_rgb} saturatedRgb={cam.saturated_rgb} planetClip={profileOf(status) === 'planet' ? clipping(cam, 'planet') : null} />}
+        {cam.histogram.length > 0 && <div data-tour="histogram"><Histogram bins={cam.histogram} saturated={cam.saturated} rgb={cam.histogram_rgb} saturatedRgb={cam.saturated_rgb} planetClip={profileOf(status) === 'planet' ? clipping(cam, 'planet') : null} /></div>}
         {primary.map((c) => {
           const marks = c.id === 'gain' && cat ? gainMarks(cat) : undefined
           return <Slider key={c.id} c={c} marks={marks} />
@@ -229,7 +233,7 @@ export function CameraTab({ status, region, next, setup, openOptics }: { status:
       </Section>
       {cam.cooler?.available && <CoolerPanel cooler={cam.cooler} />}
       {rest.length > 0 && (
-        <Disclosure title="Extra controls" summary={rest.map((c) => c.label.split(' (')[0]).join(', ')}>
+        <Disclosure tour="extra-controls" title="Extra controls" summary={rest.map((c) => c.label.split(' (')[0]).join(', ')}>
           {rest.map((c) => <Slider key={c.id} c={c} />)}
         </Disclosure>
       )}
@@ -238,10 +242,10 @@ export function CameraTab({ status, region, next, setup, openOptics }: { status:
           <ColourControl status={status} />
         </Disclosure>
       )}
-      <Disclosure title="Focus assist" summary={status?.focus?.enabled ? `score ${status.focus.lucky?.toFixed(2) ?? "…"}` : 'off'}>
+      <Disclosure tour="focus" title="Focus assist" summary={status?.focus?.enabled ? `score ${status.focus.lucky?.toFixed(2) ?? "…"}` : 'off'}>
         <FocusAssist status={status} />
       </Disclosure>
-      <Disclosure title="Frame size" summary={status?.roi ? regionLabel({ x: status.roi.x, y: status.roi.y, w: status.roi.width, h: status.roi.height }, { w: status.roi.sensor_width, h: status.roi.sensor_height }, status.roi.limits) : ''}>
+      <Disclosure tour="frame-size" title="Frame size" summary={status?.roi ? regionLabel({ x: status.roi.x, y: status.roi.y, w: status.roi.width, h: status.roi.height }, { w: status.roi.sensor_width, h: status.roi.sensor_height }, status.roi.limits) : ''}>
         <RoiControl status={status} region={region} />
       </Disclosure>
       <DeviceCard kind="camera" data={sheet} />

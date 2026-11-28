@@ -68,3 +68,7 @@ A [guider calibration](track.md#calibrate) is needed for the re-centring. How fa
 
 !!! note "Status"
     Built and tested on the simulator. The first real flip is still to be done (see the [hardware checklist](../project/hardware-checklist.md)). On 2026-11-22 the mount turned over on a Go to Sun after it had stopped at its limit, and the calibration afterwards showed the image rotated by about 209 degrees.
+
+## Where the mount points
+
+At the top of the Aim tab, **Mount points at** shows the coordinates the mount itself reports (right ascension and declination), with altitude and azimuth once your site is saved, and under them how long until that position crosses the **meridian**: that is when the flip comes. With the automatic flip armed it also says how long until the flip. The mount is asked every few seconds (every 30 seconds for an iOptron, whose replies are slow). When the meridian is under 10 minutes away, or already passed and no automatic flip is armed, a note appears on the picture (the notes chip) so it is not missed.

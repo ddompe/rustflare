@@ -80,6 +80,22 @@ pub struct MountStatus {
     pub can_search_home: bool,
     /// The site and clock the mount itself holds against the Pi's (issue #104). `None` when the driver cannot read them or nothing was read yet.
     pub site_time: Option<crate::sitetime::SiteTimeStatus>,
+    /// Where the mount says it points, read every few seconds (30 s on a mount with slow replies); `None` when the driver does not report it or nothing was read yet.
+    pub pointing: Option<PointingStatus>,
+}
+
+/// What the mount points at: its own coordinates, and with a saved site the altitude, azimuth and how long until it crosses the meridian (the flip).
+#[derive(Clone, Serialize)]
+pub struct PointingStatus {
+    pub ra_hours: f64,
+    pub dec_deg: f64,
+    pub altitude_deg: Option<f64>,
+    pub azimuth_deg: Option<f64>,
+    /// Hour angle in hours (negative: before the meridian) and minutes until it crosses the meridian at the sidereal rate (negative: since).
+    pub hour_angle_h: Option<f64>,
+    pub minutes_to_meridian: Option<f64>,
+    /// Seconds since the mount was asked.
+    pub age_s: f64,
 }
 
 /// Something the user should know about that stays on screen until they dismiss it: a fallback, a lost frame, a failed stack.

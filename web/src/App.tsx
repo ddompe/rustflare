@@ -16,6 +16,7 @@ import { SetupStrip, SetupStepId } from './components/SetupStrip'
 import { holdLevel } from './vocab'
 import { useSaved } from './saved'
 import { RegionDone, RegionPanel, useRegion } from './components/RegionPanel'
+import { FirstRun, GuidesMenu, Tour, TourLevel } from './components/Tour'
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'camera', label: 'Camera' },
@@ -44,6 +45,15 @@ export function App() {
   /** Which section a tab should open when it is entered from elsewhere (the Aim tab's Mount time and place). */
   const [aimFocus, setAimFocus] = useState<{ id: string; nonce: number } | null>(null)
   const [full, setFull] = useState(false)
+  // guided tour: a first-run choice, the guides sheet behind the ? button, and the tour itself
+  const [tourSeen, setTourSeen] = useSetting('ui.tour_seen', false)
+  const [tourDone, setTourDone] = useSetting<string[]>('ui.tour_done', [])
+  const [guide, setGuide] = useState<'none' | 'first' | 'menu'>(!tourSeen && status ? 'first' : 'none')
+  const [tour, setTour] = useState<TourLevel[] | null>(null)
+  useEffect(() => { if (!tourSeen && status && guide === 'none' && !tour) setGuide('first') }, [status !== null]) // eslint-disable-line react-hooks/exhaustive-deps
+  const markSeen = () => { setTourSeen(true); api('PUT', '/ui', { key: 'ui.tour_seen', value: true }).catch(() => {}) } // at once: the usual save waits a moment
+  const startTour = (levels: TourLevel[]) => { markSeen(); setGuide('none'); setFull(false); setTour(levels) }
+  const finishLevel = (id: string) => setTourDone(tourDone.includes(id) ? tourDone : [...tourDone, id])
   /** the Aim tab's Mount time and place section is open: the notes sheet then leaves the sending to it */
   const [clockOpen, setClockOpen] = useState(false)
   const [theme, setTheme] = useSetting<'night' | 'day'>('ui.theme', 'night')
@@ -116,6 +126,7 @@ export function App() {
         <span className={`conn ${connected ? 'ok' : 'bad'}`}><i aria-hidden="true" />{connected ? 'Online' : 'Reconnecting…'}</span>
         {cam && <span className="camname">{cam.name} · {cam.width}×{cam.height} · {cam.bits}-bit{cam.bayer ? ` · colour ${cam.bayer}` : ''}</span>}
         <span className="hright">
+          <button type="button" className="helpbtn" onClick={() => setGuide('menu')} aria-label="Guides: a short tour of the app and a glossary">?</button>
           <button type="button" className="hfiles" onClick={() => setFilesOpen(true)} aria-label="Files: recordings and stacks">Files</button>
           <button type="button" className="themebtn" onClick={() => setTheme(theme === 'night' ? 'day' : 'night')} aria-label={theme === 'night' ? 'Switch to the daylight theme' : 'Switch to the night theme'}>
             {theme === 'night'
@@ -125,14 +136,14 @@ export function App() {
           <button type="button" className="hidebtn" onClick={() => setFull(true)}>Hide controls</button>
         </span>
       </header>
-      <section className="view" aria-label="Live view">
+      <section className="view" aria-label="Live view" data-tour="picture">
         <div className="live-slot">
           <LiveView status={status} display={display} setDisplay={setDisplay} anchorPick={anchorPick} onPicked={() => setAnchorPick(false)} onDisplay={() => openMore('display')} region={region} />
         </div>
         <StatusStrip status={status} goto={goto} onStop={stopCapture} hideRec={tab === 'record'} clockOpen={clockOpen && tab === 'aim'} hide={tab === 'aim' ? ['sun'] : []} saved={saved} onSavedOpen={() => { openFiles(saved?.dir ?? ''); }} onSavedDismiss={dismissSaved} setup={tab !== 'camera' ? <SetupStrip status={status} onStep={onSetupStep} variant="pill" /> : undefined} />
       </section>
 
-      <nav className="tabs" role="tablist" aria-label="Session steps" onKeyDown={onKey}>
+      <nav className="tabs" role="tablist" aria-label="Session steps" data-tour="tabs" onKeyDown={onKey}>
         {TABS.map((x) => {
           const tn = tone(x.id)
           return (
@@ -142,6 +153,7 @@ export function App() {
               type="button"
               role="tab"
               id={`tab-${x.id}`}
+              data-tour={`tab-${x.id}`}
               aria-selected={tab === x.id}
               aria-controls="panel"
               tabIndex={tab === x.id ? 0 : -1}
@@ -164,13 +176,16 @@ export function App() {
         {!region.active && tab === 'aim' && <AimTab status={status} next={() => goto('track')} openMore={openMore} focus={aimFocus} onClockOpen={setClockOpen} />}
         {!region.active && tab === 'track' && <TrackTab status={status} anchorPick={anchorPick} setAnchorPick={setAnchorPick} goto={() => goto('aim')} next={() => goto('record')} toCamera={() => setTab('camera')} />}
         {!region.active && tab === 'record' && <RecordTab status={status} goto={(_t, f) => openMore(f)} openFiles={openFiles} saved={saved} dismissSaved={dismissSaved} toCamera={() => setTab('camera')} />}
-        {!region.active && tab === 'more' && <MoreTab status={status} display={display} setDisplay={setDisplay} resetDisplay={resetDisplay} focus={focus} openFiles={openFiles} openOptics={() => setOpticsOpen(true)} opticsOpen={opticsOpen} />}
+        {!region.active && tab === 'more' && <MoreTab status={status} display={display} setDisplay={setDisplay} resetDisplay={resetDisplay} focus={focus} openFiles={openFiles} openOptics={() => setOpticsOpen(true)} opticsOpen={opticsOpen} openGuides={() => setGuide('menu')} />}
       </main>
       <StatusBar status={status} connected={connected} />
       {full && status && status.capture.state !== 'idle' && (
         <button type="button" className="fullrec" onClick={() => api('POST', '/capture/stop').catch((e) => reportError(e, 'Stop'))}><ToneIcon tone="rec" size={12} /> {status.capture.state === 'flushing' ? 'Saving' : 'Recording'}{status.capture.total ? ` ${status.capture.done}/${status.capture.total}` : ` ${status.capture.done}`} · Stop</button>
       )}
       {full && <button type="button" className="fullbtn" aria-pressed onClick={() => setFull(false)}>Show controls</button>}
+      {guide === 'first' && <FirstRun onPick={startTour} onSkip={() => { markSeen(); setGuide('none') }} />}
+      {guide === 'menu' && <GuidesMenu done={tourDone} onStart={startTour} onClose={() => setGuide('none')} />}
+      {tour && <Tour levels={tour} setTab={setTab} onLevelDone={finishLevel} onClose={() => setTour(null)} />}
       {filesOpen && <FileManagerScreen status={status} onClose={() => setFilesOpen(false)} />}
       {opticsOpen && <OpticalSetupsModal status={status} onClose={() => setOpticsOpen(false)} />}
     </div>

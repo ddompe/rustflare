@@ -6,6 +6,7 @@ import { defineConfig, devices } from '@playwright/test'
 const external = process.env.E2E_URL
 export default defineConfig({
   testDir: './e2e',
+  globalSetup: './e2e/global-setup.ts',
   timeout: 30_000,
   workers: 1,
   // CI retries a failed test once; the list reporter then calls it flaky, so a flake is reported, not hidden (see docs/project/development.md)

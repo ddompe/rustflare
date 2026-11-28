@@ -42,7 +42,7 @@ export function AfterBurst({ status, nFrames, frameBytes, burstSecs, everySecs, 
   const gap = everySecs > 0 ? everySecs - burstSecs : 0
 
   return (
-    <Disclosure title="After each burst" summary={MODES.find((m) => m.id === a.mode)?.title}>
+    <Disclosure tour="after-burst" title="After each burst" summary={MODES.find((m) => m.id === a.mode)?.title}>
       <p className="hint-text">A burst is one run of frames, the number you set above. This is what happens to it once it is captured.</p>
       <div className="mode-cards" role="group" aria-label="After each burst">
         {MODES.map((m) => (
