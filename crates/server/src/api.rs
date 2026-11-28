@@ -94,6 +94,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/focus", put(focus))
         .route("/api/catalog/refresh", post(catalog_refresh))
         .route("/api/catalog/export", post(catalog_export))
+        .route("/api/tags", get(tags_get).put(tags_put))
         .route("/api/camera/roi", put(camera_roi))
         .route("/api/session-log", put(session_log))
         .route("/api/debug/lost-frames", put(lost_frames))
@@ -624,6 +625,16 @@ struct CatalogExportBody { path: String }
 /// Copies the calibration files a recording folder's catalog names into the folder, so it is complete when copied to another computer.
 async fn catalog_export(s: State<AppState>, Json(b): Json<CatalogExportBody>) -> Res {
     run(s, Command::ExportCatalog { path: b.path }).await
+}
+
+/// The short tags used in folder and file names, for the cameras and optical setups seen so far.
+async fn tags_get(s: State<AppState>) -> Res { run(s, Command::GetTags).await }
+
+#[derive(Deserialize)]
+struct TagBody { scope: String, full: String, tag: String }
+/// Renames a tag; new folders and files use it, existing ones keep their names.
+async fn tags_put(s: State<AppState>, Json(b): Json<TagBody>) -> Res {
+    run(s, Command::SetTag { scope: b.scope, full: b.full, tag: b.tag }).await
 }
 
 #[derive(Deserialize)]

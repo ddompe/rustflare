@@ -2,6 +2,7 @@ import { ReactNode, useEffect, useState } from 'react'
 import { api, Optics, Status, reportError } from '../api'
 import { Display } from '../display'
 import { Disclosure, ErrorLine, Field, RangeField, Switch, useAction } from './ui'
+import { FolderTags } from './FolderTags'
 import { Stacking, stackSummary, useStackInfo } from './Stacking'
 import { StorageSettings } from './Storage'
 import { useStretch } from '../stretch'
@@ -187,6 +188,7 @@ export function MoreTab({ status, display, setDisplay, resetDisplay, focus, open
       {item('site', 'Site', status?.site ? `${status.site.latitude.toFixed(2)}°, ${status.site.longitude.toFixed(2)}°` : 'not set', <SiteSettings status={status} />)}
       {item('stacking', 'Stacking', stackSummary(stackInfo), <Stacking info={stackInfo} reload={reloadStack} onOpenFiles={() => openFiles('stacks')} />)}
       {item('storage', 'Storage', 'where captures are saved', <StorageSettings status={status} />)}
+      {item('foldernames', 'Folder names', 'camera and setup tags', <FolderTags />)}
       {item('buffer', 'RAM buffer', status?.capture ? `${status.capture.buffer_mb} MB` : '', <BufferSettings status={status} />)}
       {item('sessionlog', 'Session log', status?.session_log?.enabled ? 'recording' : 'off', <SessionLog status={status} />)}
       {item('startup', 'Startup', status?.startup.enabled ? 'reconnects' : 'manual', <Startup status={status} />)}

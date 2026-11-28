@@ -298,6 +298,50 @@ test('recordings go to a folder named for target, camera and setup with a catalo
   await put(page, '/darks/applied', { enabled: false })
 })
 
+test('a day with several targets gets filter chips that narrow its folders', async ({ page }) => {
+  const idle = () => expect.poll(async () => (await (await page.request.get('/api/status')).json()).capture.state, { timeout: 20_000 }).toBe('idle')
+  await expect.poll(async () => (await post(page, '/capture/sequence', { name: 'chipa', frames: 4, format: 'ser' })).text(), { timeout: 10_000 }).toContain('buffer_frames')
+  await idle()
+  await put(page, '/profile', { id: 'moon' })
+  try {
+    await expect.poll(async () => (await post(page, '/capture/sequence', { name: 'chipb', frames: 4, format: 'ser' })).text(), { timeout: 10_000 }).toContain('buffer_frames')
+    await idle()
+  } finally { await put(page, '/profile', { id: 'sun_ha' }) }
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^Record/ }).click()
+  await page.getByRole('button', { name: /^Files ·/ }).click()
+  const fm = page.getByRole('dialog', { name: 'Files' })
+  await fm.locator('.fm-row[data-type="day"]').first().locator('.fm-open').click()
+  const group = fm.getByRole('group', { name: 'Filter by target' })
+  await expect(group).toBeVisible()
+  await group.getByRole('button', { name: 'moon', exact: true }).click()
+  await expect(fm.locator('.fm-row[data-type="folder"]', { hasText: 'moon_' }).first()).toBeVisible()
+  await expect(fm.locator('.fm-row[data-type="folder"]', { hasText: 'sun_ha_' })).toHaveCount(0)
+  await group.getByRole('button', { name: 'moon', exact: true }).click() // again: back to all
+  await expect(fm.locator('.fm-row[data-type="folder"]', { hasText: 'sun_ha_' }).first()).toBeVisible()
+})
+
+test('the tags in folder names are listed, can be renamed, and a bad one is refused', async ({ page }) => {
+  const tags = async () => (await (await page.request.get('/api/tags')).json()) as { camera: { full: string; tag: string }[]; setup: { full: string; tag: string }[] }
+  const cam = (await tags()).camera[0]
+  expect(cam.tag).toMatch(/^[A-Za-z0-9-]+$/)
+  expect((await put(page, '/tags', { scope: 'camera', full: cam.full, tag: 'has space' })).status()).toBe(400)
+  expect((await put(page, '/tags', { scope: 'camera', full: cam.full, tag: '' })).status()).toBe(400)
+  expect((await put(page, '/tags', { scope: 'camera', full: 'no such camera', tag: 'x' })).status()).toBe(400)
+  try {
+    expect((await put(page, '/tags', { scope: 'camera', full: cam.full, tag: 'camx' })).ok()).toBe(true)
+    await expect.poll(async () => (await post(page, '/capture/sequence', { name: 'tagtest', frames: 4, format: 'ser' })).text(), { timeout: 10_000 }).toContain('buffer_frames')
+    await expect.poll(async () => (await (await page.request.get('/api/status')).json()).capture.last_file as string | null ?? '', { timeout: 20_000 }).toMatch(/sun_ha_camx(_[^/]+)?\/seq_\d{6}Z_tagtest\.ser$/)
+    // the editor in More shows it
+    await page.goto('/')
+    await page.getByRole('tab', { name: /^More/ }).click()
+    await page.getByText('Folder names', { exact: true }).first().click()
+    await expect(page.getByLabel(cam.full)).toHaveValue('camx')
+  } finally {
+    await put(page, '/tags', { scope: 'camera', full: cam.full, tag: cam.tag })
+  }
+})
+
 test('quick Rec and Snap are on the Camera tab and use the saved recipe', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('radio', { name: 'Sequence' }).count()

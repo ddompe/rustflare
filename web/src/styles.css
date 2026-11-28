@@ -425,6 +425,7 @@ button.danger-outline { border-color: var(--bad); }
 .fm-top h2 { margin: 0; font-size: 1.25rem; }
 .fm-summary { grid-column: 1; font-size: .85rem; }
 .fm-close { grid-column: 2; grid-row: 1 / span 2; width: 44px; padding: 0; font-size: 1.1rem; }
+.fm-chips { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; padding: .4rem 1rem 0; }
 .fm-bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .6rem 1rem; border-bottom: 1px solid var(--line-soft); }
 .fm-sort { margin-left: auto; display: flex; align-items: center; gap: .4rem; color: var(--muted); font-size: .9rem; }
 .fm-sort select { width: auto; min-height: var(--tap); }

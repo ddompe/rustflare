@@ -9,6 +9,28 @@ interface Entry {
   name: string; path: string; dir: boolean; type: string; size: number; files: number; capped: boolean; modified: number | null
   stack?: { output: string; info: StackInfo }; from?: { source: string; info: StackInfo }
 }
+
+/** The parts of a recording folder's name (`saturn_ASI533MC-Pro_c11-barlow2x`, `sun_ha_Apollo-M-MINI`): target, camera tag and setup tag. The tags have no underscores; the target may (sun_ha, sun_white). */
+export function folderParts(name: string): { target: string; camera: string; setup: string } | null {
+  const sun = /^(sun_ha|sun_white)_(.+)$/.exec(name)
+  const [target, rest] = sun ? [sun[1], sun[2]] : [name.split('_')[0], name.split('_').slice(1).join('_')]
+  if (!target || !rest || /^(seq|burst|frame|prom|hdr|prominence|lane|dark|flat)(_|-)/.test(name)) return null
+  const [camera, ...setup] = rest.split('_')
+  return camera ? { target, camera, setup: setup.join('_') } : null
+}
+
+/** Filter chips for a day's folders when they hold more than one target, camera or optical setup: each fills the name filter. */
+function tagChips(entries: { name: string; dir: boolean }[]) {
+  const groups: { label: string; values: string[] }[] = [{ label: 'Target', values: [] }, { label: 'Camera', values: [] }, { label: 'Setup', values: [] }]
+  for (const e of entries) {
+    if (!e.dir) continue
+    const p = folderParts(e.name)
+    if (!p) continue
+    ;[p.target, p.camera, p.setup].forEach((v, i) => { if (v && !groups[i].values.includes(v)) groups[i].values.push(v) })
+  }
+  return groups.filter((g) => g.values.length > 1)
+}
+
 interface Listing { path: string; entries: Entry[] }
 interface Stats {
   width: number; height: number; depth: number; frames: number; frames_present: number; complete: boolean
@@ -230,6 +252,12 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
         })}
       </nav>
 
+      {/^\d{4}-\d\d-\d\d$/.test(cwd) && tagChips(entries).map((g) => (
+        <div className="fm-chips" key={g.label} role="group" aria-label={`Filter by ${g.label.toLowerCase()}`}>
+          <span className="muted">{g.label}</span>
+          {g.values.map((v) => <button type="button" key={v} className="small" aria-pressed={q === v} onClick={() => setQ(q === v ? '' : v)}>{v}</button>)}
+        </div>
+      ))}
       <div className="fm-bar">
         <input type="search" className="fm-find" placeholder="Filter this folder" aria-label="Filter this folder by name" value={q} onChange={(e) => setQ(e.target.value)} />
         <label className="fm-sort">Sort <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>

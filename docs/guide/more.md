@@ -75,3 +75,8 @@ An opt-in log of what the tracker and guider saw, plus small frames. Useful when
 ## Version
 
 There is no Updates section: RustFlare does not update itself. The installed version is shown at the right of the status bar at the bottom of every screen. See [Updating](updating.md).
+
+
+## Folder names
+
+More > **Folder names** lists the short tags that go into folder and file names, one per camera and one per optical setup: a recording of Saturn with the ASI533MC Pro on the setup "C11 + Barlow 2x" goes to `saturn_ASI533MC-Pro_C11-Barlow-2x`. The app makes a tag the first time it sees a name (the camera's name without the maker, the setup's name as a short slug) and keeps it. Type another and press Save or Enter: letters, digits and dashes, up to 24, and not one that another camera or setup uses. A rename applies to new folders and files only; the ones already on the drive keep their names.

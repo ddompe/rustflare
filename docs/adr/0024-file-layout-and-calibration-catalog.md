@@ -1,6 +1,6 @@
 # 24. A self-describing file layout, a calibration library per camera and a catalog per folder
 
-Date: 2026-11-28. Status: accepted; built: the match key and per-camera masters (1), the folders, tags and library names (3), `catalog.json` written and refreshable (4). Not built: the stacker reading the catalog, the export with calibration, editing tags in the app, and the Files screen filters (5). The full text is the [proposal](../project/proposal-file-layout.md).
+Date: 2026-11-28. Status: accepted and built: the match key and per-camera masters, the folders, tags and library names, `catalog.json` (written, refreshable, read by the stacker, exportable with its calibration), editing the tags in the app and the Files screen filters. The full text is the [proposal](../project/proposal-file-layout.md).
 
 ## Context
 
@@ -10,7 +10,7 @@ Recordings, darks and flats shared a day folder and nothing in a name said which
 
 1. **A match key** is written into the note of every master dark and flat: camera, region (size and position), bit depth, offset, gain, exposure, sensor temperature and the optical setup. The app compares it with the camera's state and says what differs (a dark: camera, region, bit depth, gain, offset, exposure, temperature within 3 C; a flat: camera, region, bit depth, gain, optical setup). Built (`crates/server/src/calkey.rs`).
 2. **One master dark and flat per camera**, remembered across restarts (config key `calibration`, by driver and id) and loaded when that camera opens; a camera never gets another's. A master from before this is taken over only when its note names this camera. Built.
-3. **Layout**: `<date>/<target>_<camera tag>_<setup tag>/` for recordings (the Sun by its profile), `calibration/<camera>/darks|flats/` as a library reused across nights, `stacks/<date>/` with the same tags. Tags are short ASCII, a clash gets `-2`, file names carry the match key and the region's size only. Existing folders stay where they are and are still read. Built (recordings in `<date>/<target>_<camera>_<setup>/`, the library in `calibration/<camera>/`; tags are kept in the settings file, key `tags`, and edited there for now).
+3. **Layout**: `<date>/<target>_<camera tag>_<setup tag>/` for recordings (the Sun by its profile), `calibration/<camera>/darks|flats/` as a library reused across nights, `stacks/<date>/` with the same tags. Tags are short ASCII, a clash gets `-2`, file names carry the match key and the region's size only. Existing folders stay where they are and are still read. Built (recordings in `<date>/<target>_<camera>_<setup>/`, the library in `calibration/<camera>/`; tags are kept in the settings file (key `tags`) and edited in More > Folder names).
 4. **`catalog.json` in every recording folder**: the recordings in order with their settings, and for each the library dark and flat that calibrate it (relative paths, sizes, how good the match is), written after each recording, refreshed when new calibration frames appear, read by the stacker. An export copies the referenced calibration files next to the recordings. Not built.
 5. The Files screen filters and groups by the same tags: a view over a layout that is already readable without the app.
 

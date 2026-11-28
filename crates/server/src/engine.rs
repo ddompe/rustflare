@@ -184,6 +184,9 @@ pub enum Command {
     RefreshCatalog { path: Option<String> },
     /// Copy the calibration files a folder's catalog names into the folder (`calibration/`) and point the catalog at the copies.
     ExportCatalog { path: String },
+    /// The tags used in folder and file names (cameras and optical setups), and the rename of one.
+    GetTags,
+    SetTag { scope: String, full: String, tag: String },
     /// Guiding tuning; takes effect the next time guiding starts.
     SetGuideParams { window_s: f64, deadband_px: f64, gain: f64, speed: f64, fast_speed: f64, fast_above_px: f64 },
     /// Switch flat-field correction of the live view on or off (a master flat must exist).
@@ -1672,6 +1675,41 @@ impl Engine {
                     }
                 }
                 Ok(json!({ "folders": n }))
+            }
+            Command::GetTags => {
+                // the open camera and every saved setup have a tag from now on (it is given the first time a name is seen)
+                if let Some(c) = self.status.camera.as_ref().map(|c| c.name.clone()) {
+                    self.tag("camera", &c, &crate::layout::camera_tag_base(&c));
+                }
+                for name in self.setups.list.iter().map(|x| x.name.clone()).collect::<Vec<_>>() {
+                    self.tag("setup", &name, &crate::layout::slug(&name, 24));
+                }
+                let tags = crate::config::read(self.storage.config_file()).get("tags").cloned().unwrap_or(json!({}));
+                let list = |scope: &str| tags.get(scope).and_then(|b| b.as_object()).map(|b| b.iter().map(|(full, tag)| json!({ "full": full, "tag": tag })).collect::<Vec<_>>()).unwrap_or_default();
+                Ok(json!({ "camera": list("camera"), "setup": list("setup") }))
+            }
+            Command::SetTag { scope, full, tag } => {
+                if scope != "camera" && scope != "setup" {
+                    return Err("the scope is camera or setup".into());
+                }
+                let tag = tag.trim().to_string();
+                if tag.is_empty() || crate::layout::slug(&tag, 24) != tag {
+                    return Err("a tag is 1 to 24 letters, digits and dashes (no spaces, dots or accents)".into());
+                }
+                let file = self.storage.config_file();
+                let mut tags = crate::config::read(file).get("tags").and_then(|v| v.as_object().cloned()).unwrap_or_default();
+                let mut book = tags.get(&scope).and_then(|v| v.as_object().cloned()).unwrap_or_default();
+                if !book.contains_key(&full) {
+                    return Err(format!("no {scope} named {full} has a tag yet"));
+                }
+                if book.iter().any(|(k, v)| k != &full && v.as_str() == Some(tag.as_str())) {
+                    return Err(format!("another {scope} already uses the tag {tag}"));
+                }
+                book.insert(full.clone(), Value::String(tag.clone()));
+                tags.insert(scope.clone(), Value::Object(book));
+                crate::config::set(file, "tags", Value::Object(tags))?;
+                self.event("tag_set", json!({ "scope": scope, "full": full, "tag": tag }));
+                Ok(json!({ "tag": tag }))
             }
             Command::ExportCatalog { path } => {
                 let root = self.data_dir();
