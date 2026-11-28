@@ -643,10 +643,9 @@ test('direct writes can be switched on, are used for a recording, and the file i
     await expect.poll(async () => (await (await page.request.get('/api/status')).json()).capture.state, { timeout: 15_000 }).toBe('idle')
     const st = (await (await page.request.get('/api/status')).json()).capture.direct_io
     expect(st.wanted && st.active).toBe(true)
-    const files = (await (await page.request.get('/api/files/list?path=')).json()).entries as { name: string }[]
-    const day = files.filter((e) => /^\d{4}-/.test(e.name)).map((e) => e.name).sort().pop()!
-    const list = (await (await page.request.get(`/api/files/list?path=${day}`)).json()).entries as { name: string; path: string }[]
-    const ser = list.find((e) => e.name.includes('directio') && e.name.endsWith('.ser'))!
+    // the recording is in a folder of its own inside the day (ADR 0024); last_file names it once the drive has finished it
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()).capture.last_file as string | null) ?? '', { timeout: 20_000 }).toContain('directio')
+    const ser = { path: (await (await page.request.get('/api/status')).json()).capture.last_file as string }
     const stats = await (await page.request.get(`/api/files/stats?path=${encodeURIComponent(ser.path)}`)).json()
     expect(stats.frames_present).toBe(12)
     expect(stats.complete).toBe(true)
