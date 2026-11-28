@@ -350,7 +350,7 @@ test('the mount position overlay on the picture says where the mount points and 
   const w = page.getByRole('button', { name: /^Mount position overlay/ })
   await expect(w).toBeVisible({ timeout: 15_000 })
   await expect(w).toContainText(/Meridian\s*(in |passed )?\u2212?\d/)
-  if ((await w.getAttribute('class'))?.includes('min')) await w.click() // a phone starts with the one-line countdown
+  if ((await w.getAttribute('class'))?.includes('min')) { await w.focus(); await page.keyboard.press('Enter') } // a phone starts with the one-line countdown; the keyboard, since the picture is small in a test browser and other things sit over it
   await expect(w).toContainText(/RA\s*\d\dh \d\dm \d\ds/)
   await expect(w).toContainText(/Dec\s*[+−]\d+° \d\d′/)
   await expect(w).toContainText(/Alt \/ Az\s*-?\d+°\s*\/\s*\d+°/)

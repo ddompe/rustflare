@@ -47,8 +47,8 @@ const defaults = (on: boolean): Layout => ({
   focus: { on: true, fx: 0, fy: on ? 0.22 : 0.3, min: !on }, // phones: a one-line score, tap for the graph
   // phones: the status bar says it (and the widget shows in Hide controls mode); wide screens: low in the middle
   flip: { on, fx: 0.5, fy: on ? 0.92 : 0.1, min: false },
-  // top right (the guiding graph is top left, the status strip top middle); a phone shows a short one-line countdown that stays clear of the strip, tap for the rest
-  mount: { on: true, fx: 1, fy: 0, min: !on },
+  // wide screens: top right (the guiding graph is top left, the status strip top middle). Phones: bottom left, as the one-line meridian countdown (tap for the rest): the top row is the status strip's, and the recording and buffer widgets that would use the bottom are off on phones
+  mount: { on: true, fx: on ? 1 : 0, fy: on ? 0 : 1, min: !on },
 })
 
 const small = () => typeof matchMedia === 'function' && matchMedia('(max-width: 699px), (max-height: 520px)').matches
