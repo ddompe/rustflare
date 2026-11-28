@@ -21,6 +21,7 @@ All you need to record: the camera and a drive. No mount, no optics. Needs a cam
 4. **What to record.** On the Record tab pick frames or seconds. This records a raw SER video.
 5. **Start.** Start is always on screen. Its second line says what the recording keeps.
 6. **Your files.** Files shows the drive. Open a folder to download it, or copy the whole drive to your computer.
+7. **Help is always here.** The ? opens these guides again, from the simplest to the most advanced, and a glossary. A word with a small i after it opens a one-sentence meaning.
 
 ## 2. A sharper, cleaner picture
 

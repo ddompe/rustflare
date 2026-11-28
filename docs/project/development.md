@@ -40,6 +40,10 @@ Not covered by automated tests: real cameras and mounts (the iOptron driver and 
 
 Agents and new contributors: start with `AGENTS.md` and `CONTRIBUTING.md` at the repository root.
 
+### The guided tour
+
+`web/e2e/tour.spec.ts` walks every step of every guide on a phone and a desktop viewport and fails when a step's control is not on the screen, when a section it points at is not opened, or when a `[[term]]` has no glossary entry. The first-run choice would cover the screen in every other test, so `e2e/global-setup.ts` answers it once for the test server.
+
 ### Browser test rules
 
 All browser tests share one server and one data folder, so each starts from `resetSimulators` and ends with `stopCapture` (`web/e2e/reset.ts`). A test must not depend on the time of day, the brightness of the simulated picture, or two live readings being equal; compare with a tolerance, or poll. CI retries a failed browser test once and the report marks the pass as flaky: a flaky test is a bug to fix, not a pass to ignore.

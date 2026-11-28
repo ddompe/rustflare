@@ -93,6 +93,13 @@
      "title": "Your files",
      "text": "Files shows the drive. Open a folder to download it, or copy the whole drive to your computer.",
      "target": ".hfiles"
+    },
+    {
+     "id": "help",
+     "title": "Help is always here",
+     "text": "The ? opens these guides again, from the simplest to the most advanced, and a glossary. A word with a small i after it opens a one-sentence meaning.",
+     "target": ".helpbtn",
+     "needs": "the screen is wide enough for the ? button (it is also in More)"
     }
    ]
   },
