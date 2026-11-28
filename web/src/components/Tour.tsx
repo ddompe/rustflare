@@ -26,9 +26,24 @@ export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLev
   const [missing, setMissing] = useState(false) // the control was looked for and is not on the screen (no camera, no mount, tracking off)
   const next = useRef<HTMLButtonElement>(null)
   const find = () => (cur.step.target ? document.querySelector<HTMLElement>(cur.step.target) : null)
+  // sections the tour opened to show what is inside: put back as they were when the step is left
+  const opened = useRef<HTMLDetailsElement[]>([])
+  const restore = () => { opened.current.forEach((d) => { d.open = false }); opened.current = [] }
+  const openIt = (el: HTMLElement) => {
+    for (let n: HTMLElement | null = el; n; n = n.parentElement) {
+      if (n instanceof HTMLDetailsElement && !n.open) { n.open = true; opened.current.push(n) }
+    }
+  }
+  /** The control's box on the screen; a tall one (an opened section) is shown by its top part, so the caption has room. */
+  const measure = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect()
+    return { top: r.top, left: r.left, width: r.width, height: Math.min(r.height, Math.round(window.innerHeight * 0.55)) }
+  }
+  useEffect(() => restore, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   // a step on another tab switches to it, then waits for the control to appear
   useEffect(() => {
+    restore()
     if (cur.step.tab) setTab(cur.step.tab as TabId)
     setRect(null)
     setMissing(false)
@@ -36,9 +51,9 @@ export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLev
     const look = () => {
       const el = find()
       if (el && el.getBoundingClientRect().width > 0) {
-        el.scrollIntoView({ block: 'center' })
-        const r = el.getBoundingClientRect()
-        setRect({ top: r.top, left: r.left, width: r.width, height: r.height })
+        openIt(el) // a collapsed section opens, so what the step explains is on the screen
+        el.scrollIntoView({ block: el.getBoundingClientRect().height > window.innerHeight * 0.5 ? 'start' : 'center' })
+        setRect(measure(el))
         return true
       }
       return false
@@ -52,8 +67,7 @@ export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLev
   useEffect(() => {
     const upd = () => {
       const el = find()
-      const r = el?.getBoundingClientRect()
-      setRect(r && r.width > 0 ? { top: r.top, left: r.left, width: r.width, height: r.height } : null)
+      setRect(el && el.getBoundingClientRect().width > 0 ? measure(el) : null)
     }
     window.addEventListener('resize', upd)
     window.addEventListener('scroll', upd, true)

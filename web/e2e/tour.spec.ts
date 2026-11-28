@@ -34,6 +34,11 @@ test('every step of every guide points at a control that is on the screen', asyn
       if (step.target && !MAY_BE_MISSING[step.id]) {
         await expect(page.locator('.tour-hole'), `${level.id}/${step.id}: ${step.target} is not on the screen`).toBeVisible({ timeout: 5000 })
       }
+      // a step that points at a collapsed section opens it
+      if (step.target && !MAY_BE_MISSING[step.id]) {
+        const isSection = await page.locator(step.target).first().evaluate((el) => el instanceof HTMLDetailsElement).catch(() => false)
+        if (isSection) await expect.poll(() => page.locator(step.target!).first().evaluate((el) => (el as HTMLDetailsElement).open), { message: `${level.id}/${step.id}: ${step.target} is a section and should be open`, timeout: 5000 }).toBe(true)
+      }
       await page.locator('.tour-btns .primary').click({ timeout: 8000 }).catch((e) => { throw new Error(`${level.id}/${step.id}: ${String(e).split('\n').slice(0, 6).join(' | ')}`) })
       if (i === level.steps.length - 1) await expect(page.locator('.tour')).toHaveCount(0)
     }
