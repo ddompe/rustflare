@@ -21,8 +21,9 @@ const openGuides = async (page: Page) => {
 const BEFORE: Record<string, (page: Page) => Promise<unknown>> = { calibrate: (page) => page.request.post('/api/tracking/start', { data: { mode: 'limb' } }) }
 const MAY_BE_MISSING: Record<string, string> = { connect: 'the Connect button is not there once the mount is connected' }
 
-test('every step of every guide points at a control that is on the screen', async ({ page }) => {
+for (const wide of [false, true]) test(`every step of every guide points at a control that is on the screen${wide ? ' (wide fonts)' : ''}`, async ({ page }) => {
   test.setTimeout(240_000)
+  if (wide) await page.addInitScript(() => { const st = document.createElement('style'); st.textContent = '* { font-family: Verdana, "DejaVu Sans", sans-serif !important; letter-spacing: .02em !important }'; document.addEventListener('DOMContentLoaded', () => document.head.appendChild(st)) })
   const levels = tour.levels as { id: string; title: string; steps: { id: string; target?: string; title: string }[] }[]
   for (const level of levels) {
     await openGuides(page)

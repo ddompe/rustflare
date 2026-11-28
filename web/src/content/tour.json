@@ -136,8 +136,8 @@
     {
      "id": "usb",
      "title": "USB speed",
-     "text": "If the frame rate is far lower than expected, the camera may be on a slow link. A note appears in the status bar; use a blue [[usb3|USB 3]] port and the camera's own cable.",
-     "target": ".camname",
+     "text": "If the frame rate in the Status overlay is far lower than expected, the camera may be on a slow link. A note appears in the status bar; use a blue [[usb3|USB 3]] port and the camera's own cable.",
+     "target": "[aria-label^='Status overlay']",
      "tab": "camera",
      "needs": "a camera is open"
     },

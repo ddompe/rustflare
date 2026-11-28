@@ -67,11 +67,13 @@ export function Tour({ levels, setTab, onLevelDone, onClose }: { levels: TourLev
   useEffect(() => {
     const upd = () => {
       const el = find()
-      setRect(el && el.getBoundingClientRect().width > 0 ? measure(el) : null)
+      const ok = !!el && el.getBoundingClientRect().width > 0
+      setRect(ok ? measure(el!) : null)
+      if (ok) { openIt(el!); setMissing(false) } // it came late (a slow screen): show it after all
     }
     window.addEventListener('resize', upd)
     window.addEventListener('scroll', upd, true)
-    const again = window.setInterval(() => { if (cur.step.target && !missing) upd() }, 300)
+    const again = window.setInterval(() => { if (cur.step.target) upd() }, 300)
     return () => { window.removeEventListener('resize', upd); window.removeEventListener('scroll', upd, true); window.clearInterval(again) }
   }, [i, missing]) // eslint-disable-line react-hooks/exhaustive-deps
 

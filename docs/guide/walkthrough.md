@@ -30,7 +30,7 @@ Exposure, focus, frame rate and bit depth. Needs level 1.
 1. **Read the histogram.** Aim for the brightest part about two thirds of the way across. Touching the right edge means clipping.
 2. **Frame size.** A smaller region (roi) reads out part of the sensor for a much higher frame rate and smaller files. Drag a box on the picture to choose it.
 3. **8-bit or 16-bit.** Under Extra controls: 16-bit keeps faint detail for stacking. Set the offset so the dark part of the histogram sits just off the left edge.
-4. **USB speed.** If the frame rate is far lower than expected, the camera may be on a slow link. A note appears in the status bar; use a blue USB 3 port and the camera's own cable.
+4. **USB speed.** If the frame rate in the Status overlay is far lower than expected, the camera may be on a slow link. A note appears in the status bar; use a blue USB 3 port and the camera's own cable.
 5. **Focus assist.** It scores the sharpness of the Sun's surface detail or a planet's edges while you turn the focuser. Pass the peak and come back to the dashed best line.
 
 ## 3. Point and follow
