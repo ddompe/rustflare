@@ -22,6 +22,8 @@ One per recording folder; it says which library dark and flat calibrate each rec
    "flat": {"file": null, "match": "none", "differs": [], "size": null}}]}
 ```
 
+`POST /api/catalog/export` (`{"path"}`, also *Export with calibration* in the Files screen) copies the dark and flat files the catalog names into `calibration/` inside the folder and points the catalog at the copies (`"exported": true`), so the folder is complete when copied to another computer; refreshing the catalog points it back at the library. The stacker (`rustflare-stack`) reads the catalog: it applies the dark and flat marked `exact`, names a `nearest` one in the stack's notes without applying it, and uses its configured darks and flat only when the catalog has nothing exact.
+
 `match` is `exact` (nothing differs), `nearest` (the fewest differences, named in `differs`) or `none`. Of equal matches the closest sensor temperature and then the newest wins. A recording whose note has no settings (made before the key was written) is listed with `none` and a `why`.
 
 | Kind | Files | Notes |

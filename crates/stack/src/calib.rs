@@ -176,3 +176,103 @@ fn matches(dark: Settings, rec: Settings) -> bool {
     let near = |a: Option<f64>, b: Option<f64>, tol: f64| match (a, b) { (Some(a), Some(b)) => (a - b).abs() <= tol * a.abs().max(b.abs()).max(1e-9), _ => true };
     near(dark.exposure_us, rec.exposure_us, 0.03) && near(dark.gain, rec.gain, 0.0)
 }
+
+// ----------------------------------------------------------------------------------------------- the recorder's catalog
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock};
+
+type DarkCache = Mutex<HashMap<PathBuf, Arc<Vec<f32>>>>;
+type FlatCache = Mutex<HashMap<PathBuf, Calibration>>;
+
+fn dark_cache() -> &'static DarkCache {
+    static C: OnceLock<DarkCache> = OnceLock::new();
+    C.get_or_init(Default::default)
+}
+fn flat_cache() -> &'static FlatCache {
+    static C: OnceLock<FlatCache> = OnceLock::new();
+    C.get_or_init(Default::default)
+}
+
+/// What the recorder's `catalog.json` says about one recording: the library dark and flat that fit it exactly (paths), and one line for
+/// each thing that was left out and why. A `nearest` match (something differs) is never applied: it is named in the notes.
+#[derive(Debug, PartialEq)]
+pub struct CatalogChoice {
+    pub dark: Option<PathBuf>,
+    pub flat: Option<PathBuf>,
+    pub notes: Vec<String>,
+}
+
+/// Reads the entry of `recording_name` from a parsed catalog; `dir` is the catalog's folder (the paths in it are relative to it).
+pub fn choice_from_catalog(catalog: &serde_json::Value, dir: &Path, recording_name: &str) -> Option<CatalogChoice> {
+    let rec = catalog.get("recordings")?.as_array()?.iter().find(|r| r.get("file").and_then(|f| f.as_str()) == Some(recording_name))?;
+    let mut out = CatalogChoice { dark: None, flat: None, notes: Vec::new() };
+    for kind in ["dark", "flat"] {
+        let e = &rec[kind];
+        let file = e.get("file").and_then(|f| f.as_str());
+        let how = e.get("match").and_then(|m| m.as_str()).unwrap_or("none");
+        let label = file.map(|f| f.rsplit('/').next().unwrap_or(f).to_string()).unwrap_or_default();
+        let path = match (file, how) {
+            (Some(f), "exact") => {
+                let p = dir.join(f);
+                if p.exists() {
+                    out.notes.push(format!("{kind}: {label} (exact match, from catalog.json)"));
+                    Some(p)
+                } else {
+                    out.notes.push(format!("{kind}: {label} is named in catalog.json but is not there: not applied"));
+                    None
+                }
+            }
+            (Some(_), "nearest") => {
+                let differs = e.get("differs").and_then(|d| d.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+                out.notes.push(format!("{kind}: {label} is only a nearest match (differs: {differs}): not applied"));
+                None
+            }
+            _ => None,
+        };
+        if kind == "dark" { out.dark = path } else { out.flat = path }
+    }
+    Some(out)
+}
+
+impl CalSet {
+    /// The calibration a catalog chose for a recording with `settings`: the exact dark and flat of the library, each read once and kept
+    /// (a folder of bursts names the same files for every one of them). The dark applies to this recording whatever its exposure and gain
+    /// say: the catalog already compared everything that matters.
+    pub fn from_catalog(choice: &CatalogChoice, settings: Settings) -> Result<CalSet, String> {
+        let mut set = CalSet::default();
+        if let Some(d) = &choice.dark {
+            let cached = dark_cache().lock().unwrap().get(d).cloned();
+            let arc = match cached {
+                Some(a) => a,
+                None => {
+                    let a = Calibration::load(Some(d), None)?.dark.ok_or("the dark has no frames")?;
+                    dark_cache().lock().unwrap().insert(d.clone(), a.clone());
+                    a
+                }
+            };
+            set.darks.push((settings, arc));
+        }
+        if let Some(f) = &choice.flat {
+            let cached = flat_cache().lock().unwrap().get(f).cloned();
+            set.flat = Some(match cached {
+                Some(c) => c,
+                None => {
+                    let c = Calibration::load(None, Some(f))?;
+                    flat_cache().lock().unwrap().insert(f.clone(), c.clone());
+                    c
+                }
+            });
+        }
+        Ok(set)
+    }
+}
+
+/// The catalog choice for `src` from the `catalog.json` in its folder, when there is one that lists it.
+pub fn catalog_choice(src: &Path) -> Option<CatalogChoice> {
+    let dir = src.parent()?;
+    let text = std::fs::read_to_string(dir.join("catalog.json")).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    choice_from_catalog(&v, dir, &src.file_name()?.to_string_lossy())
+}

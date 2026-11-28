@@ -88,8 +88,9 @@ const rank = (e: Entry) => (e.type === 'stacks' ? 0 : e.type === 'logs' ? 2 : 1)
 /** Full-screen file manager: a breadcrumb path and one folder at a time (a folder tree beside it on wide screens). */
 export function FileManagerScreen({ status, onClose }: { status: Status | null; onClose: () => void }) {
   const busy = !!status && status.capture.state !== 'idle'
+  const [bump, setBump] = useState(0) // raised after an export so the listing is read again
   const [cwd, setCwd] = useState(() => sessionStorage.getItem('rf-fm-cwd') ?? '')
-  const refreshKey = `${status?.capture.last_file}|${busy}|${status?.after_burst?.stacked}`
+  const refreshKey = `${status?.capture.last_file}|${busy}|${status?.after_burst?.stacked}|${bump}`
   const { data, error, loading, load } = useListing(cwd, refreshKey)
   const { data: storage } = useStorage()
   const [stats, setStats] = useState<Record<string, StatsOrError>>({})
@@ -104,6 +105,16 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
   const [rs, setRs] = useState<Entry | null>(null)
   const [rsMsg, setRsMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  const exportCal = async () => {
+    setErr(null); setNote(null)
+    try {
+      const r = (await api('POST', '/catalog/export', { path: cwd })) as { copied: number; bytes: number; missing: string[] }
+      setNote(r.copied > 0 ? `Copied ${r.copied} calibration ${r.copied === 1 ? 'file' : 'files'} (${size(r.bytes)}) into calibration/ here.` : 'The calibration files are already in this folder.')
+      if (r.missing.length) setErr(`Not found in the library: ${r.missing.join(', ')}`)
+      setBump((k) => k + 1)
+    } catch (e) { setErr((e as Error).message) }
+  }
   const [treeW, setTreeW] = useState(() => { const n = Number(localStorage.getItem('rf-fm-tree')); return n >= 150 && n <= 520 ? n : 240 })
   const setW = (n: number) => { const w = Math.max(150, Math.min(520, Math.round(n))); setTreeW(w); localStorage.setItem('rf-fm-tree', String(w)) }
   const drag = useRef<{ x: number; w: number } | null>(null)
@@ -229,6 +240,8 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
         {total > 1e9 && cwd !== '' && <div className="hint-text fm-big">{size(total)} is a long download over Wi-Fi: keep this tab open until it finishes. The file is a .tar, which opens by double-click on a Mac or PC.</div>}
         {dark.length > 0 && <button type="button" onClick={() => setSel(new Set(dark.map((f) => f.path)))}>Select dark ({dark.length})</button>}
         {cwd !== '' && total > 0 && <a className="btn" href={`/api/files/archive?path=${encodeURIComponent(cwd)}`} download>Download this folder · {size(total)}</a>}
+        {cwd !== '' && entries.some((e) => e.name === 'catalog.json') && <button type="button" disabled={busy} title="Copies the darks and flats this folder's catalog names into the folder, so it is complete when you copy it to another computer" onClick={() => exportCal()}>Export with calibration</button>}
+        {note && <div className="hint-text" role="status">{note}</div>}
       </div>
 
       <div className="fm-body" style={{ ['--fm-tree-w' as string]: `${treeW}px` }}>

@@ -93,6 +93,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/profile", put(profile))
         .route("/api/focus", put(focus))
         .route("/api/catalog/refresh", post(catalog_refresh))
+        .route("/api/catalog/export", post(catalog_export))
         .route("/api/camera/roi", put(camera_roi))
         .route("/api/session-log", put(session_log))
         .route("/api/debug/lost-frames", put(lost_frames))
@@ -616,6 +617,13 @@ struct CatalogBody { path: Option<String> }
 /// Rebuilds `catalog.json` in the recording folders under `path` (a day or one folder; none: every day), for example after new darks or flats.
 async fn catalog_refresh(s: State<AppState>, body: Option<Json<CatalogBody>>) -> Res {
     run(s, Command::RefreshCatalog { path: body.and_then(|b| b.0.path) }).await
+}
+
+#[derive(Deserialize)]
+struct CatalogExportBody { path: String }
+/// Copies the calibration files a recording folder's catalog names into the folder, so it is complete when copied to another computer.
+async fn catalog_export(s: State<AppState>, Json(b): Json<CatalogExportBody>) -> Res {
+    run(s, Command::ExportCatalog { path: b.path }).await
 }
 
 #[derive(Deserialize)]

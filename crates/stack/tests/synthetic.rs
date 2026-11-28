@@ -367,3 +367,34 @@ fn a_ring_frame_overwritten_before_or_during_the_stack_is_an_error_and_never_a_s
     let e = stack_frames(&src, &Options::default(), &Calibration::default()).err().unwrap();
     assert!(e.contains("overwritten"), "the failure says why: {e}");
 }
+
+#[test]
+fn a_catalog_in_the_recordings_folder_chooses_the_dark_and_a_nearest_match_is_not_applied() {
+    use rustflare_stack::{calib::CalSet, session};
+    let dir = std::env::temp_dir().join(format!("rf-stack-catalog-{}", std::process::id()));
+    let lib = dir.join("calibration/cam/darks");
+    let day = dir.join("2026-11-28/saturn_cam");
+    std::fs::create_dir_all(&lib).unwrap();
+    std::fs::create_dir_all(&day).unwrap();
+    let mut r = Rng(5);
+    let dark: Vec<Vec<f32>> = (0..4).map(|_| (0..W * H).map(|_| 300.0 + 3.0 * r.gauss()).collect()).collect();
+    write_ser(&lib.join("dark_exact.ser"), &dark);
+    write_ser(&lib.join("dark_off.ser"), &dark);
+    let (frames, _) = burst(12);
+    write_ser(&day.join("seq_a.ser"), &frames);
+    write_ser(&day.join("seq_b.ser"), &frames);
+    let catalog = serde_json::json!({ "version": 1, "recordings": [
+        { "file": "seq_a.ser", "dark": { "file": "../../calibration/cam/darks/dark_exact.ser", "match": "exact", "differs": [] }, "flat": { "file": null, "match": "none", "differs": [] } },
+        { "file": "seq_b.ser", "dark": { "file": "../../calibration/cam/darks/dark_off.ser", "match": "nearest", "differs": ["offset"] }, "flat": { "file": null, "match": "none", "differs": [] } },
+    ]});
+    std::fs::write(day.join("catalog.json"), catalog.to_string()).unwrap();
+    let out = dir.join("stacks");
+    let o = Options { keep: 0.5, threads: 2, ..Options::default() };
+    let a = session::stack_one(&dir, &out, &day.join("seq_a.ser"), &o, &CalSet::default(), true).unwrap();
+    assert!(a.dark_applied, "the exact dark of the catalog is applied");
+    assert!(a.notes.iter().any(|n| n.contains("dark_exact.ser") && n.contains("exact")), "{:?}", a.notes);
+    let b = session::stack_one(&dir, &out, &day.join("seq_b.ser"), &o, &CalSet::default(), true).unwrap();
+    assert!(!b.dark_applied, "a nearest match is not applied");
+    assert!(b.notes.iter().any(|n| n.contains("nearest") && n.contains("offset")), "{:?}", b.notes);
+    let _ = std::fs::remove_dir_all(&dir);
+}

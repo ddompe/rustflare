@@ -71,7 +71,18 @@ fn newer(a: &Path, b: &Path) -> bool {
 pub fn stack_one(root: &Path, out: &Path, src: &Path, opts: &Options, cals: &CalSet, float: bool) -> Result<Entry, String> {
     let ser = crate::ser::Ser::open(src).map_err(|e| e.to_string())?;
     let track = crate::disc::track_from_sidecar(src);
-    let result = stack_source(root, out, src, &ser, Settings::from_sidecar(src), track.as_deref(), opts, cals, float).map(|(e, _)| e);
+    let settings = Settings::from_sidecar(src);
+    // the recorder's catalog.json in the recording's folder names the library dark and flat that fit this recording exactly: it wins over the
+    // configured ones (which only compare exposure and gain); when it finds nothing that fits, the configured ones are used as before
+    let choice = crate::calib::catalog_choice(src);
+    let from_catalog = choice.as_ref().filter(|c| c.dark.is_some() || c.flat.is_some()).map(|c| crate::calib::CalSet::from_catalog(c, settings));
+    let (set, mut cat_notes) = match (from_catalog, choice) {
+        (Some(Ok(set)), Some(c)) => (Some(set), c.notes),
+        (Some(Err(e)), Some(mut c)) => { c.notes.push(format!("catalog.json calibration could not be loaded ({e}): the configured one was used")); (None, c.notes) }
+        (_, Some(c)) => (None, c.notes),
+        _ => (None, Vec::new()),
+    };
+    let result = stack_source(root, out, src, &ser, settings, track.as_deref(), opts, set.as_ref().unwrap_or(cals), float).map(|(mut e, _)| { cat_notes.append(&mut e.notes); e.notes = cat_notes; e });
     crate::source::FrameSource::release(&ser);
     result
 }

@@ -121,6 +121,7 @@ test('record a short sequence, check it, delete it', async ({ page }) => {
   await openDay(fm)
   const row = fm.locator('.fm-row', { hasText: 'e2e' })
   await expect(row).toHaveCount(1) // the .json notes file is not a row of its own
+  await expect(fm.getByRole('button', { name: 'Export with calibration' })).toBeVisible({ timeout: 10_000 }) // the folder has a catalog.json
   await row.getByRole('button', { name: 'Check' }).click()
   await expect(row).toContainText('10/10 frames')
   // (whether the frame is flagged dark depends on the simulated sky at the time of day: not asserted here)
@@ -286,6 +287,14 @@ test('recordings go to a folder named for target, camera and setup with a catalo
   const mine = cat.recordings.find((x: { file: string }) => x.file === file.slice(file.lastIndexOf('/') + 1))
   expect(mine.dark.match).toBe('exact')
   expect(mine.dark.file).toMatch(/^\.\.\/\.\.\/calibration\/.*\.ser$/)
+  // exporting copies the dark into the folder and points the catalog at the copy
+  const ex = await (await post(page, '/catalog/export', { path: folder })).json()
+  expect(ex.copied).toBeGreaterThanOrEqual(0)
+  cat = await (await page.request.get(`/files/${folder}/catalog.json`)).json()
+  expect(cat.exported).toBe(true)
+  const dark = cat.recordings.find((x: { file: string }) => x.file === file.slice(file.lastIndexOf('/') + 1)).dark.file as string
+  expect(dark).toMatch(/^calibration\/dark_.*\.ser$/)
+  expect((await page.request.get(`/files/${folder}/${dark}`)).ok()).toBe(true)
   await put(page, '/darks/applied', { enabled: false })
 })
 

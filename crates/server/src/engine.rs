@@ -182,6 +182,8 @@ pub enum Command {
     SetFocus { enabled: bool, reset: bool },
     /// Rebuild `catalog.json` in the recording folders under `path` (a day or one folder, relative to the storage folder; none: every day).
     RefreshCatalog { path: Option<String> },
+    /// Copy the calibration files a folder's catalog names into the folder (`calibration/`) and point the catalog at the copies.
+    ExportCatalog { path: String },
     /// Guiding tuning; takes effect the next time guiding starts.
     SetGuideParams { window_s: f64, deadband_px: f64, gain: f64, speed: f64, fast_speed: f64, fast_above_px: f64 },
     /// Switch flat-field correction of the live view on or off (a master flat must exist).
@@ -1670,6 +1672,52 @@ impl Engine {
                     }
                 }
                 Ok(json!({ "folders": n }))
+            }
+            Command::ExportCatalog { path } => {
+                let root = self.data_dir();
+                let dir = crate::files::resolve(&root, &path)?;
+                let cat_path = dir.join("catalog.json");
+                let mut cat: Value = std::fs::read(&cat_path).ok().and_then(|b| serde_json::from_slice(&b).ok()).ok_or("this folder has no catalog.json: record something here or refresh the catalog first")?;
+                let target = dir.join("calibration");
+                std::fs::create_dir_all(&target).map_err(s)?;
+                let (mut copied, mut bytes, mut missing) = (0u32, 0u64, Vec::<String>::new());
+                let mut done: std::collections::HashMap<String, String> = Default::default();
+                if let Some(recs) = cat.get_mut("recordings").and_then(|r| r.as_array_mut()) {
+                    for rec in recs {
+                        for kind in ["dark", "flat"] {
+                            let Some(entry) = rec.get_mut(kind) else { continue };
+                            let Some(file) = entry.get("file").and_then(|f| f.as_str()).map(String::from) else { continue };
+                            if file.starts_with("calibration/") && !file.starts_with("../") {
+                                continue; // already a copy next to the recordings
+                            }
+                            let new = match done.get(&file) {
+                                Some(n) => n.clone(),
+                                None => {
+                                    let src = dir.join(&file);
+                                    let Some(name) = src.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
+                                    if !src.is_file() {
+                                        missing.push(file.clone());
+                                        continue;
+                                    }
+                                    let dst = target.join(&name);
+                                    if !dst.exists() {
+                                        bytes += std::fs::copy(&src, &dst).map_err(|e| format!("copying {name}: {e}"))?;
+                                        let _ = std::fs::copy(src.with_extension("json"), dst.with_extension("json"));
+                                        copied += 1;
+                                    }
+                                    let n = format!("calibration/{name}");
+                                    done.insert(file.clone(), n.clone());
+                                    n
+                                }
+                            };
+                            entry["file"] = Value::String(new);
+                        }
+                    }
+                }
+                cat["exported"] = Value::Bool(true);
+                let tmp = dir.join("catalog.json.tmp");
+                std::fs::write(&tmp, serde_json::to_vec_pretty(&cat).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &cat_path)).map_err(s)?;
+                Ok(json!({ "copied": copied, "bytes": bytes, "missing": missing }))
             }
             Command::SetFocus { enabled, reset } => {
                 if enabled {
