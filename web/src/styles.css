@@ -1117,3 +1117,6 @@ progress.buf { height: .5rem; }
 /* the bottom bar: the safe area under it is for the home indicator, which is thin: keep the text centred in the part you see, and do not reserve the area twice (the tabs sit above the bar) */
 .sbar { height: calc(2.5rem + env(safe-area-inset-bottom) * .5); padding-bottom: calc(env(safe-area-inset-bottom) * .5); }
 .tabs { padding-bottom: 0; }
+
+/* a landscape phone has no room for another header button: the guides are also in More */
+@media (max-height: 520px) and (max-width: 700px) { .helpbtn { display: none; } }

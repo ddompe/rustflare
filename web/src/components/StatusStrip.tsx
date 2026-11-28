@@ -1,4 +1,3 @@
-import { meridianText } from './MountPosition'
 import React, { useEffect, useRef, useState } from 'react'
 import { api, Status, reportError } from '../api'
 import { endsText, ToneIcon } from './ui'
@@ -46,8 +45,6 @@ export function notesFor(status: Status | null): NoteSpec[] {
     const kind = cam.usb.speed_mbps <= 480 ? 'USB 2' : `${cam.usb.speed_mbps} Mbit/s`
     notes.push({ key: 'usb', text: `This camera is on a ${kind} link, which limits its frame rate (a cooled 3008 x 3008 camera gives about 4 fps instead of 20). Use a blue USB 3 port and the camera's own USB 3 cable.`, short: `Camera on ${kind}`, word: 'usb', level: 'warn', tab: 'camera', tabLabel: 'Camera' })
   }
-  const mer = meridianText(status)
-  if (mer && mer.tone === 'warn') notes.push({ key: 'meridian', text: mer.text + '.', short: mer.text.split(':')[0].split(' · ')[0], word: 'meridian', level: 'warn', tab: 'aim', tabLabel: 'Aim' })
   const clock = clockNote(status)
   if (clock) notes.push({ key: 'mountclock', text: clock, short: clockShort(status) ?? 'Mount clock differs', word: 'clock', level: 'warn', tab: 'aim', focus: 'clock', tabLabel: 'Aim', send: true })
   return notes

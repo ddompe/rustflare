@@ -6,6 +6,7 @@ import { clipText, HistPlot } from './Histogram'
 import { clipping, profileOf } from '../profile'
 import { useSetting } from '../settings'
 import { HOLD_WORD, holdLevel } from '../vocab'
+import { dms, hms, meridianText, spanText } from './MountPosition'
 
 /**
  * Overlay widgets on top of the live view: recording, RAM buffer, guiding (with an error sparkline), histogram, and a
@@ -16,7 +17,7 @@ import { HOLD_WORD, holdLevel } from '../vocab'
  * size or the screen shape: left = fx * (W - w), top = fy * (H - h). Widgets only react to their own pointer events and
  * stop them there, so dragging one never pans the image and a drag on the picture never moves one.
  */
-export type HudId = 'rec' | 'buffer' | 'guide' | 'hist' | 'strip' | 'mask' | 'focus' | 'flip'
+export type HudId = 'rec' | 'buffer' | 'guide' | 'hist' | 'strip' | 'mask' | 'focus' | 'flip' | 'mount'
 interface W { on: boolean; fx: number; fy: number; min: boolean }
 type Layout = Record<HudId, W>
 
@@ -29,6 +30,7 @@ export const HUD_ITEMS: { id: HudId; label: string; short: string; when: string 
   { id: 'mask', label: 'Prominence mask size', short: 'Mask size', when: 'shows with the prominence view' },
   { id: 'focus', label: 'Focus score', short: 'Focus score', when: 'shows with focus assist' },
   { id: 'flip', label: 'Meridian flip', short: 'Meridian flip', when: 'shows when a flip is near or running' },
+  { id: 'mount', label: 'Mount position and meridian', short: 'Mount position', when: 'shows while a mount reports where it points' },
 ]
 
 /** Corners and edges, so nothing sits over the middle of the picture by default. Phones start with none. */
@@ -45,6 +47,8 @@ const defaults = (on: boolean): Layout => ({
   focus: { on: true, fx: 0, fy: on ? 0.22 : 0.3, min: !on }, // phones: a one-line score, tap for the graph
   // phones: the status bar says it (and the widget shows in Hide controls mode); wide screens: low in the middle
   flip: { on, fx: 0.5, fy: on ? 0.92 : 0.1, min: false },
+  // top right (the guiding graph is top left, the status strip top middle); a phone shows a short one-line countdown that stays clear of the strip, tap for the rest
+  mount: { on: true, fx: 1, fy: 0, min: !on },
 })
 
 const small = () => typeof matchMedia === 'function' && matchMedia('(max-width: 699px), (max-height: 520px)').matches
@@ -246,6 +250,22 @@ export function HudLayer({ status, api, previewFps }: { status: Status | null; a
   }
   const af = status.auto_flip
   const hidden = typeof document !== 'undefined' && !!document.querySelector('.app[data-full]') // Hide controls: no status bar, so show it
+  const pt = status.mount?.pointing
+  if ((w('mount').on || hidden) && pt) {
+    const mer = meridianText(status)
+    const m = pt.minutes_to_meridian
+    out.push(
+      <Widget key="mount" id="mount" label="Mount position" w={w('mount')} api={api}
+        mini={m != null ? <span className={mer?.tone === 'warn' ? 'bad-text' : ''}>Meridian <b className="cv">{m < 0 ? '\u2212' : ''}{Math.abs(m) >= 90 ? `${(Math.abs(m) / 60).toFixed(1)} h` : `${Math.round(Math.abs(m))} min`}</b></span> : <span>RA <b className="cv">{hms(pt.ra_hours)}</b></span>}>
+        <dl className="hud-grid">
+          <dt>RA</dt><dd><b className="cv">{hms(pt.ra_hours)}</b></dd>
+          <dt>Dec</dt><dd><b className="cv">{dms(pt.dec_deg)}</b></dd>
+          {pt.altitude_deg != null && pt.azimuth_deg != null && <><dt>Alt / Az</dt><dd><b className="cv">{pt.altitude_deg.toFixed(0)}°</b> / <b className="cv">{pt.azimuth_deg.toFixed(0)}°</b></dd></>}
+          {m != null && <><dt>Meridian</dt><dd className={mer?.tone === 'warn' ? 'bad-text' : ''}>{m >= 0 ? 'in ' : 'passed '}<b className="cv">{spanText(m)}</b></dd></>}
+        </dl>
+      </Widget>,
+    )
+  }
   if ((w('flip').on || hidden) && af && af.enabled && af.message) {
     out.push(
       <Widget key="flip" id="flip" label="Meridian flip" w={w('flip')} api={api}

@@ -2,12 +2,12 @@ import { Status } from '../api'
 
 const pad2 = (n: number) => String(n).padStart(2, '0')
 /** Right ascension in hours as 05h 12m 03s. */
-const hms = (h: number) => {
+export const hms = (h: number) => {
   const t = Math.round((((h % 24) + 24) % 24) * 3600)
   return `${pad2(Math.floor(t / 3600) % 24)}h ${pad2(Math.floor(t / 60) % 60)}m ${pad2(t % 60)}s`
 }
 /** Declination in degrees as +21° 32′. */
-const dms = (d: number) => {
+export const dms = (d: number) => {
   const m = Math.round(Math.abs(d) * 60)
   return `${d < 0 ? '−' : '+'}${Math.floor(m / 60)}° ${pad2(m % 60)}′`
 }

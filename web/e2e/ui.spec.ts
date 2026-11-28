@@ -344,16 +344,17 @@ test('the tags in folder names are listed, can be renamed, and a bad one is refu
   }
 })
 
-test('the Aim tab says where the mount points and how long until the meridian', async ({ page }) => {
+test('the mount position overlay on the picture says where the mount points and how long until the meridian', async ({ page }) => {
   await put(page, '/site', { latitude: 29.4, longitude: -96.5 })
   await page.goto('/')
-  await page.getByRole('tab', { name: /^Aim/ }).click()
-  const box = page.locator('.mount-pos')
-  await expect(box).toContainText('Mount points at')
-  await expect(box).toContainText(/RA \d\dh \d\dm \d\ds/, { timeout: 15_000 })
-  await expect(box).toContainText(/Dec [+−]\d+° \d\d′/)
-  await expect(box).toContainText(/Alt -?\d+° Az \d+°/)
-  await expect(box).toContainText(/Meridian in|Past the meridian/)
+  const w = page.getByRole('button', { name: /^Mount position overlay/ })
+  await expect(w).toBeVisible({ timeout: 15_000 })
+  await expect(w).toContainText(/Meridian\s*(in |passed )?\u2212?\d/)
+  if ((await w.getAttribute('class'))?.includes('min')) await w.click() // a phone starts with the one-line countdown
+  await expect(w).toContainText(/RA\s*\d\dh \d\dm \d\ds/)
+  await expect(w).toContainText(/Dec\s*[+−]\d+° \d\d′/)
+  await expect(w).toContainText(/Alt \/ Az\s*-?\d+°\s*\/\s*\d+°/)
+  await expect(w).toContainText(/Meridian\s*(in|passed) \d/)
 })
 
 test('quick Rec and Snap are on the Camera tab and use the saved recipe', async ({ page }) => {

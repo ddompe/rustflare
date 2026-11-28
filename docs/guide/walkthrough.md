@@ -41,7 +41,7 @@ Connect a mount, send it the time and place, go to the target and keep it in vie
 3. **What are you imaging?.** The profile (Sun, Moon, planet, other) sets what the tracker looks for and how files are named.
 4. **Telescope.** Enter the focal length and any barlow or reducer, so the app knows how large the target should look.
 5. **Go to.** Pick the Sun, Moon or a planet. The mount slews there and starts tracking.
-6. **Where is it pointing?.** The mount's own coordinates, with altitude and azimuth once your site is saved, and the time until it crosses the meridian: that is when the flip comes.
+6. **Where is it pointing?.** This overlay on the picture shows the mount's own coordinates, with altitude and azimuth once your site is saved, and the time until it crosses the meridian: that is when the flip comes. Tap it to open or minimise, drag it anywhere.
 7. **Nudge.** The slew pad moves the mount by hand. Hold a direction, release to stop.
 
 ## 4. Hands-off

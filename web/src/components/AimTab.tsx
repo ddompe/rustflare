@@ -1,4 +1,3 @@
-import { MountPosition } from './MountPosition'
 import { useEffect, useRef, useState } from 'react'
 import { api, Status, reportError } from '../api'
 import { Disclosure, ErrorLine, Section, Switch, useAction } from './ui'
@@ -493,7 +492,6 @@ export function AimTab({ status, next, openMore, focus, onClockOpen }: { status:
   return (
     <>
       {parked && <div className="warn" role="alert">{m.park === 'parking' ? 'The mount is parking: motion is disabled.' : 'Parked on the mount: motion is disabled.'}</div>}
-      <MountPosition status={status} />
       <Offset status={status} />
       <Pad status={status} locked={parked} />
       <GoToSun status={status} disabled={parked || !!status.goto} openMore={openMore} />
