@@ -32,6 +32,7 @@ Headless, web-controlled **solar and planetary imaging** in Rust (planetary incl
 - Exposure, gain, offset and 8/16-bit with a logarithmic exposure slider, histogram with clipping warning (separate red, green and blue curves for a colour camera), sensor temperature, device datasheet card with a photo, and HCG and unity gain marks under the gain slider where the catalog knows them.
 - **Cooler, fan and anti-dew heater** for ZWO ASI cooled cameras (for example the ASI533MC Pro), with a gentle warm-up before switching off.
 - Colour cameras: a colour live view with white balance; recordings stay raw (undemosaiced).
+- A camera on a USB 2 link says so (a cooled 3008 x 3008 camera gives 4.5 fps on USB 2 and 19.9 on USB 3).
 - **Darks** (cap on, same exposure and gain) and **flats**: guided workflow (cap on, check level, capture), automatic exposure to about 50 %, master flat applied to the live view (recordings stay raw) and remembered across restarts.
 
 **What are you imaging?** A **profile** (Sun in H-alpha or white light, Moon, Planet, Other) adapts the words, the target the tracker looks for, the expected size, the meridian flip target and the FITS `OBJECT`; what does not apply is greyed with its reason, never hidden. **Optical setups** (one dropdown and a Manage dialog) remember a telescope with its Barlow or reducer, pixel size, profile, flat and dark.
@@ -45,11 +46,12 @@ Headless, web-controlled **solar and planetary imaging** in Rust (planetary incl
 - Draggable, semi-transparent **overlays**: camera/screen/disk fps, exposure, gain, temperature, mount state, flat applied, recording, RAM buffer, guiding error graph, histogram.
 - Centring aids (bullseye, Sun outline), zoom, brightness/contrast/gamma, auto-stretch, H-alpha tint.
 - **Prominence view**: a software coronagraph that blacks out the disc so you can judge the exposure for prominences. **Prominence pair** capture saves a disc frame, a longer exposure and their composite; the **+ Prominence** recording saves both as raw lanes.
-- **Focus assist**: a sharpness score and its history while you turn the focuser by hand.
+- **Focus assist** for the Sun (surface detail) and for planets (limb, bands and ring edges): a sharpness score and its history while you turn the focuser by hand.
 
 **Recording**
 - **Single frames, sequences and scheduled bursts** ("100 frames every 30 s"), **HDR lanes** and a **+ Prominence** lane recording, as **SER** videos, **PNG** or **FITS** files, through a **RAM buffer** so a slow disk never limits a fast camera; choose to wait for the disk or **drop frames** when the buffer is full. Pause and resume, and an optional "send the mount home when finished".
 - **After each burst**: *Keep video*, *Video + stack*, *Stack only* or *Best frames + stack*, with a separate low-priority stacker program (mono cameras; the stacker restarts itself if it stops).
+- **Folders that explain themselves**: recordings go to `<date>/<target>_<camera>_<setup>/`, darks and flats to a library per camera with their settings in the name, and every recording folder has a `catalog.json` naming the dark and flat for each recording (read by the stacker, exportable with its calibration). A master dark or flat remembers the settings it was taken with and the app says what differs.
 - **USB drive** selection with free-space and FAT32 safeguards (4 GB files continue in numbered parts), a **safe eject** button, and recording to the Pi's own SD card with a reserve kept free.
 - A full-screen **file manager** (**Files** in the header): a folder tree, stacks as a thumbnail grid, check recordings (frame count, measured fps, brightness; flags *mostly dark* and *incomplete*), download a file or a whole folder as a `.tar`, delete in bulk, re-stack.
 
