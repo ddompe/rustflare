@@ -32,6 +32,14 @@ pub struct CameraStatus {
     /// Colour cameras only: fraction of each channel's photosites at full scale, `[r, g, b]`. `saturated` is the largest of them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub saturated_rgb: Option<[f64; 3]>,
+    /// How the camera is attached (USB cameras on Linux): the link speed and whether it is slower than the camera can do.
+    pub usb: Option<UsbLinkStatus>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct UsbLinkStatus {
+    pub speed_mbps: u32,
+    pub slow: bool,
 }
 
 /// What the Camera tab shows about the cooler: the camera's own report plus the sensor temperature and whether a gentle switch-off is running.
@@ -154,6 +162,9 @@ pub struct CaptureStatus {
     pub buffer_queued: usize,
     pub buffer_capacity: usize,
     pub buffer_mb: u64,
+    /// What the drive being recorded to sustains for minutes (MB/s) from its USB link, and the link speed (Mbit/s); `None` when not known.
+    pub drive_mb_s: Option<f64>,
+    pub drive_link_mbps: Option<u32>,
     pub ram_available_mb: Option<u64>,
     pub disk_mb_s: f64,
     /// A recording is paused (by you or for a meridian flip) and can be resumed, and why.
@@ -485,7 +496,7 @@ impl Default for Status {
             mount: None,
             tracking: None,
             guiding: GuidingStatus { state: "off", calibration: None, target: None, error_px: None, held: false, dead_reckoning: false },
-            capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, direct_io: DirectIoStatus::default() },
+            capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, direct_io: DirectIoStatus::default() },
             after_burst: AfterBurstStatus::default(),
             notices: Vec::new(),
             error: None,

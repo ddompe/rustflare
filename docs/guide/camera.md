@@ -70,6 +70,10 @@ Colour cameras show a colour live view (half resolution) with white balance (Cam
 
 *Reconnect camera and mount at startup* (More > Startup) makes RustFlare reopen the last devices after a restart. See [Getting started](getting-started.md#what-the-service-does-by-itself).
 
+## USB link
+
+On a Raspberry Pi the app reads how a ZWO or Player One camera is attached. If it runs slower than USB 3 (480 Mbit/s instead of 5000), the status bar shows the note **Camera on USB 2**: a cooled ASI533MC Pro gave 4.5 fps at full frame on USB 2 and 19.9 fps on USB 3. Plug it into a blue USB 3 port with its own USB 3 cable (a USB 2 cable, or a cable that cannot carry the SuperSpeed pairs, makes it fall back). Cameras that are USB 2 only (the ASI120 family) are not flagged.
+
 ## Focus assist
 
 Camera tab > Focus assist helps you focus by hand, which is hard to judge by eye on a bright day. Switch it on and turn the focuser slowly. A **score** appears over the live image together with a small **history graph**, and again in the Camera tab with a larger graph, the best score so far and how long ago you reached it.

@@ -127,6 +127,8 @@ pub struct Info {
     pub reserve_bytes: u64,
     /// Something the user should do about how the drive is connected (a USB 3 drive next to a USB 3 camera), in words.
     pub warning: Option<String>,
+    /// The drive's USB link speed in Mbit/s (480 = USB 2, 5000 = USB 3), when it is on USB and Linux can tell.
+    pub link_mbps: Option<u32>,
 }
 
 struct State {
@@ -474,6 +476,64 @@ fn usb_warning(_device: &str) -> Option<String> {
     None
 }
 
+/// The USB link speed of the drive behind `/dev/sdX1` in Mbit/s (Linux only).
+#[cfg(target_os = "linux")]
+pub fn drive_link_mbps(device: &str) -> Option<u32> {
+    let name = device.strip_prefix("/dev/")?;
+    let real = std::fs::canonicalize(format!("/sys/class/block/{name}")).ok()?;
+    let usb = real.ancestors().find(|a| a.join("idVendor").exists())?;
+    std::fs::read_to_string(usb.join("speed")).ok()?.trim().parse().ok()
+}
+#[cfg(not(target_os = "linux"))]
+pub fn drive_link_mbps(_device: &str) -> Option<u32> {
+    None
+}
+
+/// What a drive on this USB link sustains when written for minutes, in MB/s, or `None` when the link is not known. USB 2 is a measured
+/// figure (28 MB/s on the owner's drive, 2026-11-28); USB 3 is a typical SSD behind it and not measured here.
+pub fn write_estimate_mb_s(link_mbps: Option<u32>) -> Option<f64> {
+    match link_mbps? {
+        0..=480 => Some(28.0),
+        _ => Some(250.0),
+    }
+}
+
+/// The USB link speed (Mbit/s) of the open camera, found by name among the USB devices of the makers that have drivers here (ZWO,
+/// Player One). When a USB 3 camera falls back to USB 2 it shows up at 480 behind its own hub; on USB 3 it is at 5000.
+#[cfg(target_os = "linux")]
+pub fn camera_usb_speed(camera_name: &str) -> Option<u32> {
+    let want = camera_name.to_lowercase();
+    let read = |dir: &Path, f: &str| std::fs::read_to_string(dir.join(f)).ok().map(|s| s.trim().to_string());
+    let mut best: Option<u32> = None;
+    for e in std::fs::read_dir("/sys/bus/usb/devices").ok()?.flatten() {
+        let n = e.file_name().to_string_lossy().to_string();
+        if n.contains(':') || n.starts_with("usb") {
+            continue;
+        }
+        let p = e.path();
+        if !matches!(read(&p, "idVendor").as_deref(), Some("03c3") | Some("a0a0")) {
+            continue;
+        }
+        let product = read(&p, "product").unwrap_or_default().to_lowercase();
+        if product.is_empty() || !want.contains(&product) {
+            continue;
+        }
+        if let Some(sp) = read(&p, "speed").and_then(|s| s.parse::<u32>().ok()) {
+            best = Some(best.map_or(sp, |b| b.max(sp)));
+        }
+    }
+    best
+}
+#[cfg(not(target_os = "linux"))]
+pub fn camera_usb_speed(_camera_name: &str) -> Option<u32> {
+    None
+}
+
+/// Whether a camera at `speed_mbps` runs slower than it could: below USB 3, for a camera that is not USB 2 only (the ASI120 family is).
+pub fn usb_link_is_slow(camera_name: &str, speed_mbps: u32) -> bool {
+    speed_mbps < 5000 && !camera_name.to_lowercase().contains("asi120")
+}
+
 /// What is wrong with a mounted drive that is still listed: unplugged without ejecting (its device is gone but the mount is left over),
 /// or mounted read-only because the kernel found errors in the filesystem (what a pulled drive comes back as). Said in words, with what to do.
 fn drive_trouble(m: &Mount) -> Option<String> {
@@ -529,6 +589,7 @@ fn describe(dir: &Path, required_mount: Option<&Path>, mounts: &[Mount]) -> Info
         internal: false,
         reserve_bytes: 0,
         warning: mount.and_then(|m| usb_warning(&m.device)),
+        link_mbps: mount.and_then(|m| drive_link_mbps(&m.device)),
     }
 }
 
@@ -550,6 +611,20 @@ mod tests {
         assert_eq!(containing_mount(Path::new("/media/x/inner/d"), &m).unwrap().fstype, "ext4");
         assert_eq!(containing_mount(Path::new("/media/x/d"), &m).unwrap().fstype, "vfat");
         assert!(containing_mount(Path::new("/var/lib"), &m).is_none());
+    }
+
+    #[test]
+    fn a_usb_2_drive_is_slow_and_a_usb_3_drive_is_not_and_an_unknown_one_is_not_guessed() {
+        assert_eq!(write_estimate_mb_s(Some(480)), Some(28.0));
+        assert!(write_estimate_mb_s(Some(5000)).unwrap() > 100.0);
+        assert_eq!(write_estimate_mb_s(None), None);
+    }
+
+    #[test]
+    fn a_camera_below_usb_3_is_slow_unless_it_is_a_usb_2_camera() {
+        assert!(usb_link_is_slow("ZWO ASI533MC Pro", 480));
+        assert!(!usb_link_is_slow("ZWO ASI533MC Pro", 5000));
+        assert!(!usb_link_is_slow("ZWO ASI120MM Mini", 480));
     }
 
     #[test]

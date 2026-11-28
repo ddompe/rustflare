@@ -46,6 +46,8 @@ The automatic [meridian flip](aim.md#meridian-flip) pauses a running recording t
 
 The buffer size (default 1 GB) is set here. The panel shows whether a burst fits and the disk load of the schedule. File layout and sizes: [Capture formats and storage](../reference/capture-formats.md).
 
+**Will the drive keep up?** Under the frame count the plan line says what the recording writes at full speed and what the drive manages (read from its USB link: about 28 MB/s on USB 2, an estimate of 250 MB/s on USB 3). When the recording is longer than the RAM buffer lasts it says after how long the buffer is full and what happens then: the camera slows to the drive's speed (*Never lose frames*) or frames are dropped (*Keep camera speed*). 8-bit, a smaller region or shorter bursts avoid it.
+
 ## Flats and darks
 
 Flats and darks are everyday work, so they are on this tab, below the recording options (the how-to is in [Camera](camera.md#flats)). Recordings always stay raw.

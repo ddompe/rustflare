@@ -532,6 +532,8 @@ pub struct Engine {
     catalog_written: std::collections::HashMap<PathBuf, Instant>,
     /// Folders whose catalog is out of date because a burst finished within 30 s of the last write: written when the drive is done or 30 s have passed.
     catalog_pending: std::collections::HashSet<PathBuf>,
+    /// The recording drive's USB link speed, read at most every 30 s.
+    drive_link: Option<(Instant, Option<u32>)>,
     corona: preview::SharedCorona,
     /// Auto-stretch to the brightest part of the frame instead of the 99.8th percentile (the planet profile: a planet covers well under 0.2 % of the frame).
     peak_stretch: Arc<std::sync::atomic::AtomicBool>,
@@ -687,6 +689,7 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
         master_keys: Default::default(),
         catalog_written: Default::default(),
         catalog_pending: Default::default(),
+        drive_link: None,
         corona,
         colour,
         demand,
@@ -1420,6 +1423,12 @@ impl Engine {
         c.buffer_queued = queued;
         c.buffer_capacity = self.buffer_cap;
         c.buffer_mb = self.buffer_mb;
+        if self.drive_link.map_or(true, |(t, _)| t.elapsed() > Duration::from_secs(30)) {
+            self.drive_link = Some((Instant::now(), self.storage.info().link_mbps));
+        }
+        let link = self.drive_link.and_then(|(_, l)| l);
+        c.drive_link_mbps = link;
+        c.drive_mb_s = crate::storage::write_estimate_mb_s(link);
         c.ram_available_mb = mem_available_mb();
         c.disk_mb_s = if rate > 0.0 { rate / 1e6 } else { self.last_disk_mb_s };
         if matches!(self.job, Job::Idle) && self.draining.is_some() {
@@ -2482,6 +2491,10 @@ impl Engine {
         let bayer = self.camera.as_ref().and_then(|c| c.bayer()).map(|b| b.name());
         self.status.camera = Some(CameraStatus { driver: info.driver, id: info.id, name: info.name, controls, bayer, ..Default::default() });
         self.load_calibration_for_camera();
+        let usb = crate::storage::camera_usb_speed(&self.status.camera.as_ref().map(|c| c.name.clone()).unwrap_or_default());
+        if let Some(c) = self.status.camera.as_mut() {
+            c.usb = usb.map(|speed_mbps| crate::status::UsbLinkStatus { speed_mbps, slow: crate::storage::usb_link_is_slow(&c.name, speed_mbps) });
+        }
         self.camera = Some(cam);
         self.cooler_warmup = None;
         self.refresh_roi();

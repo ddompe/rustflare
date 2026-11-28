@@ -110,6 +110,11 @@ export function RecordTab({ status, goto, openFiles, saved, dismissSaved, toCame
   const burstSecs = cam.fps ? nFrames / cam.fps : 0
   const every_s = n(every) ?? 0
   const diskNeed = burstSecs && every_s ? burstBytes / Math.max(every_s, burstSecs) / 1e6 : 0
+  // writing at the camera's speed against what the drive sustains: how long the RAM buffer lasts (only said when this recording is longer than that)
+  const needMBs = frameBytes && cam.fps ? (frameBytes * cam.fps) / 1e6 : 0
+  const driveMBs = c.drive_mb_s ?? 0
+  const secsToFull = driveMBs > 0 && needMBs > driveMBs ? ((c.buffer_mb ?? 1024) * 1048576) / ((needMBs - driveMBs) * 1e6) : 0
+  const fullSpeedLimit = secsToFull > 0 && burstSecs > secsToFull ? { need: needMBs, drive: driveMBs, secs: secsToFull, fps: (driveMBs * 1e6) / frameBytes } : null
 
   // when will it end? Needs a known count of repeats or cycles (or a single recording)
   const fps = cam.fps > 0 ? cam.fps : 30
@@ -169,6 +174,7 @@ export function RecordTab({ status, goto, openFiles, saved, dismissSaved, toCame
               ? ` Fits in the RAM buffer (${bufFrames} frames), so the storage can be slower than the camera.`
               : ` Larger than the RAM buffer (${bufFrames} frames): once it is full, capture slows to storage speed.`)}
             {diskNeed > 0 && ` Average write load ≈ ${diskNeed.toFixed(0)} MB/s.`}
+            {fullSpeedLimit && ` At full speed this writes ≈ ${fullSpeedLimit.need.toFixed(0)} MB/s but the drive (${c.drive_link_mbps && c.drive_link_mbps <= 480 ? 'USB 2' : 'USB'}) manages about ${fullSpeedLimit.drive.toFixed(0)} MB/s: the RAM buffer is full after about ${fullSpeedLimit.secs < 90 ? `${Math.round(fullSpeedLimit.secs)} s` : `${(fullSpeedLimit.secs / 60).toFixed(1)} min`}, then ${onFull === 'drop' ? 'frames are dropped' : `the camera slows to about ${fullSpeedLimit.fps.toFixed(0)} fps`}. 8-bit, a smaller region or shorter bursts avoid it.`}
             {planSecs > 0 && <> <b>Ends {endsText(planSecs)}</b> if started now.</>}
           </p>
         )}

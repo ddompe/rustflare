@@ -41,6 +41,10 @@ export function notesFor(status: Status | null): NoteSpec[] {
   const notes: NoteSpec[] = []
   const p = profileOf(status)
   if (!status.sun && !status.tracking?.lost && !(isSun(p) || !!status.tracking)) notes.push({ key: 'sun', text: `No ${noun(p)} found yet. Too dark? Try more exposure.`, short: `No ${noun(p)} found yet`, word: noun(p), level: 'info', tab: 'camera', tabLabel: 'Camera' })
+  if (cam.usb?.slow) {
+    const kind = cam.usb.speed_mbps <= 480 ? 'USB 2' : `${cam.usb.speed_mbps} Mbit/s`
+    notes.push({ key: 'usb', text: `This camera is on a ${kind} link, which limits its frame rate (a cooled 3008 x 3008 camera gives about 4 fps instead of 20). Use a blue USB 3 port and the camera's own USB 3 cable.`, short: `Camera on ${kind}`, word: 'usb', level: 'warn', tab: 'camera', tabLabel: 'Camera' })
+  }
   const clock = clockNote(status)
   if (clock) notes.push({ key: 'mountclock', text: clock, short: clockShort(status) ?? 'Mount clock differs', word: 'clock', level: 'warn', tab: 'aim', focus: 'clock', tabLabel: 'Aim', send: true })
   return notes
