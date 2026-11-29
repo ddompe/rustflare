@@ -50,7 +50,7 @@ test.describe('P1a: the header never covers the tab bar', () => {
       expect(bad, 'header elements over the tab bar').toEqual([])
       const top = (await page.locator('header.top').boundingBox())!
       for (const name of ['Files', 'Hide controls']) {
-        const b = (await page.getByRole('button', { name: new RegExp('^' + name) }).boundingBox())!
+        const b = (await page.locator('header.top').getByRole('button', { name: new RegExp('^' + name) }).boundingBox())!
         expect(b.height, `${name} height`).toBeGreaterThanOrEqual(43.5)
         expect(b.x + b.width, `${name} inside the header`).toBeLessThanOrEqual(top.x + top.width + 0.5)
         expect(b.x + b.width, `${name} on the screen`).toBeLessThanOrEqual(v.w)

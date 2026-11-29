@@ -708,6 +708,54 @@ test('stacks show as thumbnails with a preview, and a selection downloads as one
   }
 })
 
+test('Files: a day with many items has hour chips, a UTC name shows the local time, and a search looks in every folder', async ({ page }) => {
+  const fs = await import('node:fs')
+  const base = path.join(process.cwd(), '.e2e-data/data/2099-02-02')
+  const jup = path.join(base, 'jupiter_camx_setupx')
+  const sat = path.join(base, 'saturn_camx_setupx')
+  fs.mkdirSync(jup, { recursive: true })
+  fs.mkdirSync(sat, { recursive: true })
+  const t0 = new Date(2099, 1, 2, 9, 5).getTime() / 1000
+  for (let i = 0; i < 36; i++) {
+    const f = path.join(jup, `burst_${String(100000 + i)}Z_jup_b${String(i).padStart(3, '0')}.ser`)
+    fs.writeFileSync(f, 'x')
+    fs.utimesSync(f, t0 + (i % 3) * 3600, t0 + (i % 3) * 3600) // three different hours, twelve files each
+  }
+  fs.writeFileSync(path.join(sat, 'burst_101010Z_saturn_b001.ser'), 'x')
+  try {
+    await page.goto('/')
+    await page.getByRole('tab', { name: /^Record/ }).click()
+    await page.getByRole('button', { name: /^Files ·/ }).click()
+    const fm = page.getByRole('dialog', { name: 'Files' })
+    await fm.locator('.fm-row', { hasText: '2099-02-02' }).locator('.fm-open').click()
+    await fm.locator('.fm-row', { hasText: 'jupiter_camx_setupx' }).locator('.fm-open').click()
+    // hour chips: three hours of twelve files; one hour shows only its files
+    const hours = fm.getByRole('group', { name: 'Jump to an hour' })
+    await expect(hours.getByRole('button')).toHaveCount(3)
+    await expect(hours.getByRole('button').first()).toHaveText(/^\d\d:00 · 12$/)
+    await hours.getByRole('button').first().click()
+    await expect(fm.locator('.fm-row')).toHaveCount(12)
+    await hours.getByRole('button').first().click() // pressed again: all of them
+    await expect(fm.locator('.fm-row')).toHaveCount(36)
+    // the name is in UTC, and the line says what time that was here
+    await expect(fm.locator('.fm-sub', { hasText: 'named in UTC: 10:00:00 UTC' })).toContainText(/\d\d:00:00.* your time/)
+    // a search across every folder, from the one we are in
+    await fm.getByRole('searchbox', { name: 'Filter this folder by name' }).fill('saturn')
+    await fm.getByRole('button', { name: 'Search all folders' }).click()
+    const results = fm.getByRole('list', { name: 'Search results' })
+    await expect(results.locator('.fm-row')).toHaveCount(2) // the folder and the recording in it
+    await expect(results).toContainText('burst_101010Z_saturn_b001.ser')
+    await expect(results).toContainText('in 2099-02-02/saturn_camx_setupx')
+    await expect(results).not.toContainText('jup_b')
+    await expect(results.getByRole('checkbox')).toHaveCount(0) // read-only: open it, then select there
+    await results.getByRole('button', { name: 'saturn_camx_setupx' }).click()
+    await expect(fm.getByRole('list', { name: 'Search results' })).toHaveCount(0)
+    await expect(fm.locator('.fm-row')).toContainText(['burst_101010Z_saturn_b001.ser'])
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
 test('direct writes can be switched on, are used for a recording, and the file is a valid SER', async ({ page }) => {
   const sw = await put(page, '/capture/direct-io', { enabled: true })
   test.skip(sw.status() === 400, 'this filesystem does not allow O_DIRECT')
@@ -1083,8 +1131,12 @@ test.describe('use profiles, stage 3: a planet and a phased Moon on the simulate
     const sun = (await status(page)).sun
     expect(sun.radius).toBeLessThan(40)
     await page.waitForTimeout(800) // the engine keeps a frame for starting a tracker every half second: make sure it is one of the planet
-    await page.getByRole('button', { name: 'Start tracking' }).click()
-    await expect.poll(async () => (await status(page)).tracking?.mode, { timeout: 10_000 }).toBe('planet')
+    // the click is repeated while nothing is tracked: the engine starts a tracker from the frame it kept, and right after another test's cleanup it may not have one yet
+    await expect.poll(async () => {
+      const mode = (await status(page)).tracking?.mode
+      if (!mode) await page.getByRole('button', { name: 'Start tracking' }).click({ timeout: 2000 }).catch(() => {})
+      return mode
+    }, { timeout: 15_000 }).toBe('planet')
     await page.waitForTimeout(2500) // under 2 px of seeing it is followed, not lost
     const t = (await status(page)).tracking
     expect(t.lost).toBe(false)
