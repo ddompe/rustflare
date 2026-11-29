@@ -29,10 +29,11 @@ pub struct Startup {
     pub enabled: bool,
     pub camera: Option<(String, String)>,         // (driver, id)
     pub mount: Option<(String, Option<String>)>,  // (driver, serial device)
+    pub focuser: Option<(String, String)>,        // (driver, id)
 }
 
 impl Default for Startup {
-    fn default() -> Self { Startup { enabled: true, camera: None, mount: None } }
+    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None } }
 }
 
 /// Observer site, saved in the settings file under `site`. Longitude is east-positive.
@@ -126,6 +127,14 @@ impl Default for OpticsSettings {
 
 pub enum Command {
     ListCameras,
+    ListFocusers,
+    OpenFocuser { driver: String, id: String },
+    CloseFocuser,
+    /// Move to a position (`to`) or by a number of steps from where it is (`by`, negative is inward). One of the two.
+    FocuserMove { to: Option<u32>, by: Option<i32> },
+    FocuserHalt,
+    /// Settings the focuser keeps; fields left out stay as they are. `position` calls the current position that number (a new zero).
+    FocuserSettings { max_step: Option<u32>, backlash: Option<u32>, reverse: Option<bool>, beep: Option<bool>, position: Option<u32> },
     OpenCamera { driver: String, id: String },
     CloseCamera,
     SetControl { id: String, value: f64 },
@@ -383,8 +392,22 @@ fn reference_lane(specs: &[LaneSpec]) -> usize {
     specs.iter().enumerate().filter(|(_, l)| !l.mask_disc).min_by(|a, b| a.1.exposure_us.total_cmp(&b.1.exposure_us)).map_or(0, |(i, _)| i)
 }
 
+/// An open focuser and what is known of it between two polls.
+struct OpenFocuser {
+    driver: String,
+    id: String,
+    dev: Box<dyn rustflare_core::Focuser>,
+    target: Option<u32>,
+    settings: rustflare_core::FocuserSettings,
+    state: rustflare_core::FocuserState,
+}
+
 pub struct Engine {
     drivers: Vec<Box<dyn CameraDriver>>,
+    focuser_drivers: Vec<Box<dyn rustflare_core::FocuserDriver>>,
+    focuser: Option<OpenFocuser>,
+    last_focuser_poll: Instant,
+    last_focuser_try: Instant,
     sky: SimSky,
     camera: Option<Box<dyn Camera>>,
     mount: Option<Box<dyn Mount>>,
@@ -594,6 +617,10 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
     // masters are loaded when a camera opens: each camera has its own (see `load_calibration_for_camera`)
     let engine = Engine {
         drivers: cams::drivers(sky.clone()),
+        focuser_drivers: rustflare_focuser::drivers(),
+        focuser: None,
+        last_focuser_poll: Instant::now(),
+        last_focuser_try: Instant::now(),
         sky,
         camera: None,
         mount: None,
@@ -780,6 +807,7 @@ impl Engine {
             self.poll_stack();
             self.auto_connect_tick();
             self.poll_mount();
+            self.poll_focuser();
             self.step_goto();
             self.step_flip();
             self.step_auto_flip();
@@ -1506,6 +1534,76 @@ impl Engine {
                     }
                 }
                 Ok(json!(list))
+            }
+            Command::ListFocusers => {
+                let mut list = vec![];
+                for d in &self.focuser_drivers {
+                    match d.enumerate() {
+                        Ok(f) => list.extend(f),
+                        Err(e) => log::debug!("focuser driver {}: {e}", d.name()),
+                    }
+                }
+                Ok(json!(list))
+            }
+            Command::OpenFocuser { driver, id } => {
+                self.close_focuser();
+                self.open_focuser(&driver, &id)?;
+                if driver != "simulator" {
+                    self.startup.focuser = Some((driver, id));
+                    self.save_startup();
+                }
+                Ok(json!({}))
+            }
+            Command::CloseFocuser => {
+                self.close_focuser();
+                self.startup.focuser = None; // closing on purpose: do not reopen it by itself
+                self.save_startup();
+                Ok(json!({}))
+            }
+            Command::FocuserMove { to, by } => {
+                let f = self.focuser.as_mut().ok_or("no focuser open")?;
+                if f.state.hand_control { return Err("the focuser is being turned by its hand controller".into()); }
+                let from = f.dev.state().map_err(s)?.position;
+                let target = match (to, by) {
+                    (Some(t), None) => t,
+                    (None, Some(b)) => (from as i64 + b as i64).clamp(0, f.settings.max_step as i64) as u32,
+                    _ => return Err("say where to (to) or how far (by)".into()),
+                };
+                f.dev.move_to(target).map_err(s)?;
+                f.target = Some(target);
+                f.state.moving = true;
+                self.event("focuser_move", json!({ "from": from, "to": target }));
+                self.last_focuser_poll = Instant::now() - Duration::from_secs(10);
+                self.refresh_focuser_status();
+                Ok(json!({ "from": from, "target": target }))
+            }
+            Command::FocuserHalt => {
+                let f = self.focuser.as_mut().ok_or("no focuser open")?;
+                f.dev.halt().map_err(s)?;
+                f.target = None;
+                self.last_focuser_poll = Instant::now() - Duration::from_secs(10);
+                Ok(json!({}))
+            }
+            Command::FocuserSettings { max_step, backlash, reverse, beep, position } => {
+                let f = self.focuser.as_mut().ok_or("no focuser open")?;
+                let mut want = f.settings;
+                if let Some(v) = max_step { want.max_step = v; }
+                if let Some(v) = backlash { want.backlash = v; }
+                if let Some(v) = reverse { want.reverse = v; }
+                if let Some(v) = beep { want.beep = v; }
+                if want != f.settings {
+                    f.dev.set_settings(&want).map_err(s)?;
+                    f.settings = f.dev.settings().map_err(s)?;
+                }
+                if let Some(p) = position {
+                    f.dev.set_position(p).map_err(s)?;
+                    self.event("focuser_zero", json!({ "position": p }));
+                }
+                self.last_focuser_poll = Instant::now() - Duration::from_secs(10);
+                self.poll_focuser();
+                self.refresh_focuser_status(); // the settings changed even when the position did not
+                self.publish();
+                Ok(json!({}))
             }
             Command::OpenCamera { driver, id } => {
                 self.require_idle()?;
@@ -2889,6 +2987,77 @@ impl Engine {
         }
     }
 
+    fn open_focuser(&mut self, driver: &str, id: &str) -> Result<(), String> {
+        let d = self.focuser_drivers.iter().find(|d| d.name() == driver).ok_or_else(|| format!("no focuser driver {driver}"))?;
+        let mut dev = d.open(id).map_err(s)?;
+        let settings = dev.settings().map_err(s)?;
+        let state = dev.state().map_err(s)?;
+        log::info!("focuser {driver}/{id} open: {} at {}", dev.name(), state.position);
+        self.event("focuser_open", json!({ "driver": driver, "id": id, "name": dev.name(), "position": state.position }));
+        self.focuser = Some(OpenFocuser { driver: driver.into(), id: id.into(), dev, target: None, settings, state });
+        self.refresh_focuser_status();
+        Ok(())
+    }
+
+    fn close_focuser(&mut self) {
+        self.focuser = None;
+        self.status.focuser = None;
+    }
+
+    fn refresh_focuser_status(&mut self) {
+        self.status.focuser = self.focuser.as_ref().map(|f| crate::status::FocuserStatus {
+            driver: f.driver.clone(),
+            id: f.id.clone(),
+            name: f.dev.name(),
+            position: f.state.position,
+            target: f.target,
+            moving: f.state.moving,
+            hand_control: f.state.hand_control,
+            temperature_c: f.state.temperature_c,
+            max_step: f.settings.max_step,
+            hardware_max_step: f.dev.hardware_max_step(),
+            backlash: f.settings.backlash,
+            reverse: f.settings.reverse,
+            beep: f.settings.beep,
+        });
+    }
+
+    /// Reads the focuser (four times a second while it moves, every two seconds otherwise) and publishes what changed. A focuser that stops
+    /// answering is dropped with a notice, and the remembered one is tried again every few seconds.
+    fn poll_focuser(&mut self) {
+        let Some(f) = self.focuser.as_mut() else {
+            if self.startup.enabled && self.last_focuser_try.elapsed() >= Duration::from_secs(5) {
+                self.last_focuser_try = Instant::now();
+                if let Some((driver, id)) = self.startup.focuser.clone() {
+                    if self.open_focuser(&driver, &id).is_ok() { self.publish(); }
+                }
+            }
+            return;
+        };
+        let every = if f.state.moving || f.target.is_some() { Duration::from_millis(250) } else { Duration::from_secs(2) };
+        if self.last_focuser_poll.elapsed() < every { return; }
+        self.last_focuser_poll = Instant::now();
+        match f.dev.state() {
+            Ok(st) => {
+                let changed = st.position != f.state.position || st.moving != f.state.moving || st.hand_control != f.state.hand_control || st.temperature_c.map(|t| (t * 10.0).round()) != f.state.temperature_c.map(|t| (t * 10.0).round());
+                if f.target.is_some() && !st.moving {
+                    f.target = None; // it is there
+                }
+                f.state = st;
+                if changed {
+                    self.refresh_focuser_status();
+                    self.publish();
+                }
+            }
+            Err(e) => {
+                let name = f.dev.name();
+                self.close_focuser();
+                self.notice("error", format!("The focuser ({name}) stopped answering ({e}). It is reconnected by itself when it is back."));
+                self.publish();
+            }
+        }
+    }
+
     fn close_camera(&mut self) {
         self.cooler_warmup = None;
         self.sun_model.reset();
@@ -3799,6 +3968,7 @@ impl Engine {
             "controls": cam.map(|c| c.controls.iter().map(|c| (c.id.clone(), c.value)).collect::<std::collections::BTreeMap<_, _>>()),
             "mount": self.mount.as_ref().map(|m| m.info()),
             "mount_tracking": self.mount_tracking,
+            "focuser": self.focuser.as_ref().map(|f| json!({ "name": f.dev.name(), "position": f.state.position, "temperature_c": f.state.temperature_c })),
             "tracking": self.status.tracking,
             "details": extra,
         })
@@ -4954,6 +5124,86 @@ mod roi_tests {
         h.call(Command::CaptureBursts { name: None, frames: Some(2000), seconds: None, interval_s: None, bursts: Some(1), format: None, on_full: None, home_when_done: false }).await.ok();
         let err = h.call(Command::SetRoi { fraction: None, region: r(0, 0, 640, 480) }).await.unwrap_err();
         assert!(err.contains("capture is running"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod focuser_tests {
+    use super::*;
+
+    fn engine(name: &str) -> (Handle, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rustflare-focuser-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
+        let (h, _jh) = spawn(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()));
+        (h, dir)
+    }
+
+    async fn status(h: &Handle) -> crate::status::FocuserStatus {
+        h.status.borrow().focuser.clone().expect("a focuser is open")
+    }
+
+    async fn settled(h: &Handle) -> crate::status::FocuserStatus {
+        for _ in 0..80 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let f = status(h).await;
+            if !f.moving { return f; }
+        }
+        panic!("the focuser never stopped");
+    }
+
+    #[tokio::test]
+    async fn the_simulated_focuser_opens_moves_stops_and_keeps_its_settings() {
+        let (h, dir) = engine("sim");
+        let list = h.call(Command::ListFocusers).await.unwrap();
+        assert_eq!(list[0]["id"], "sim_eaf");
+        assert!(h.call(Command::FocuserMove { to: Some(100), by: None }).await.unwrap_err().contains("no focuser open"));
+        h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
+        let f = status(&h).await;
+        assert_eq!((f.position, f.max_step, f.hardware_max_step, f.moving), (4000, 8000, 65_000, false));
+
+        // to a position, and the status follows the move to the end
+        let r = h.call(Command::FocuserMove { to: Some(4200), by: None }).await.unwrap();
+        assert_eq!(r["target"], 4200);
+        assert!(status(&h).await.moving);
+        let f = settled(&h).await;
+        assert_eq!(f.position, 4200);
+
+        // by a number of steps, inward; and clamped at the ends instead of refused
+        h.call(Command::FocuserMove { to: None, by: Some(-150) }).await.unwrap();
+        assert_eq!(settled(&h).await.position, 4050);
+        let r = h.call(Command::FocuserMove { to: None, by: Some(20_000) }).await.unwrap();
+        assert_eq!(r["target"], 8000, "by is clamped to the maximum");
+        h.call(Command::FocuserHalt).await.unwrap();
+        let held = settled(&h).await;
+        assert!(held.position < 8000 && held.target.is_none());
+
+        // beyond the maximum is refused; both or neither of to and by is refused
+        assert!(h.call(Command::FocuserMove { to: Some(9000), by: None }).await.unwrap_err().contains("beyond the maximum"));
+        assert!(h.call(Command::FocuserMove { to: None, by: None }).await.unwrap_err().contains("where to"));
+        assert!(h.call(Command::FocuserMove { to: Some(1), by: Some(1) }).await.unwrap_err().contains("where to"));
+
+        // settings: the maximum, backlash and direction are kept; a new zero is refused while moving and applied when still
+        h.call(Command::FocuserSettings { max_step: Some(12_000), backlash: Some(40), reverse: Some(true), beep: None, position: None }).await.unwrap();
+        let f = status(&h).await;
+        assert_eq!((f.max_step, f.backlash, f.reverse), (12_000, 40, true));
+        assert!(h.call(Command::FocuserSettings { max_step: Some(70_000), backlash: None, reverse: None, beep: None, position: None }).await.is_err());
+        h.call(Command::FocuserSettings { max_step: None, backlash: None, reverse: None, beep: None, position: Some(0) }).await.unwrap();
+        assert_eq!(status(&h).await.position, 0);
+
+        h.call(Command::CloseFocuser).await.unwrap();
+        assert!(h.status.borrow().focuser.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_simulated_focuser_is_not_remembered_for_the_next_start() {
+        let (h, dir) = engine("startup");
+        h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
+        let cfg = std::fs::read_to_string(dir.join("cfg.json")).unwrap_or_default();
+        assert!(!cfg.contains("sim_eaf"), "{cfg}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

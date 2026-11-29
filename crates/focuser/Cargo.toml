@@ -1,0 +1,15 @@
+[package]
+name = "rustflare-focuser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# ZWO EAF focusers: the vendor library (libEAFFocuser, shipped with the libasi package) is dlopen-ed at run time.
+eaf = ["dep:libloading", "dep:log"]
+
+[dependencies]
+rustflare-core.workspace = true
+libloading = { version = "0.8", optional = true }
+log = { workspace = true, optional = true }

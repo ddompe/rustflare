@@ -232,6 +232,25 @@ pub struct SetupStatus {
     pub modified: bool,
 }
 
+/// An open focuser: where it is, what it is doing and what it keeps in itself.
+#[derive(Clone, Serialize)]
+pub struct FocuserStatus {
+    pub driver: String,
+    pub id: String,
+    pub name: String,
+    pub position: u32,
+    /// Where it was last sent (what the move in progress is heading for).
+    pub target: Option<u32>,
+    pub moving: bool,
+    pub hand_control: bool,
+    pub temperature_c: Option<f64>,
+    pub max_step: u32,
+    pub hardware_max_step: u32,
+    pub backlash: u32,
+    pub reverse: bool,
+    pub beep: bool,
+}
+
 #[derive(Clone, Serialize, Default)]
 pub struct StartupStatus {
     /// Reconnect the remembered camera and mount automatically.
@@ -471,6 +490,8 @@ pub struct Status {
     /// Sun location in the latest frame, whether or not tracking is on (centring aid).
     pub sun: Option<rustflare_tracking::SunLocation>,
     pub mount: Option<MountStatus>,
+    /// The focuser, when one is open.
+    pub focuser: Option<FocuserStatus>,
     pub tracking: Option<TrackingStatus>,
     pub guiding: GuidingStatus,
     pub capture: CaptureStatus,
@@ -510,6 +531,7 @@ impl Default for Status {
             camera: None,
             sun: None,
             mount: None,
+            focuser: None,
             tracking: None,
             guiding: GuidingStatus { state: "off", calibration: None, target: None, error_px: None, held: false, dead_reckoning: false },
             capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, direct_io: DirectIoStatus::default() },

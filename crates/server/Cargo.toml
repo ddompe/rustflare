@@ -10,12 +10,14 @@ description = "Headless web-controlled solar and planetary imaging server"
 default = []
 playerone = ["rustflare-camera/playerone"]
 asi = ["rustflare-camera/asi"]
+eaf = ["rustflare-focuser/eaf"]
 ble = ["rustflare-mount/ble"]
 
 [dependencies]
 rustflare-core.workspace = true
 rustflare-camera.workspace = true
 rustflare-mount.workspace = true
+rustflare-focuser.workspace = true
 rustflare-tracking.workspace = true
 rustflare-capture.workspace = true
 rustflare-stack.workspace = true

@@ -5,6 +5,7 @@
 
 pub mod camera;
 pub mod error;
+pub mod focuser;
 pub mod frame;
 pub mod geom;
 pub mod mount;
@@ -12,6 +13,7 @@ pub mod sim;
 
 pub use camera::{centred_roi, fit_roi, Camera, CameraDriver, CameraInfo, ControlDesc, CoolerRequest, CoolerStatus, Roi, RoiLimits};
 pub use error::{Error, Result};
+pub use focuser::{Focuser, FocuserDriver, FocuserInfo, FocuserSettings, FocuserState};
 pub use frame::{BayerPattern, ChannelStats, Frame, FrameStats, PixelFormat};
 pub use geom::{Mat2, Vec2};
 pub use mount::{Axis, LinkInfo, Mount, MountSiteTime, MountState, ParkState, RadPerSec, SiteTime, SlewSpeed, TrackingRate, SIDEREAL_RATE};
