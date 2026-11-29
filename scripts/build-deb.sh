@@ -32,10 +32,11 @@ if [ -z "${CI:-}" ] && command -v git >/dev/null 2>&1; then
   export RUSTFLARE_BUILD
 fi
 
+# --features eaf: ZWO EAF focusers, loads libEAFFocuser (shipped with libasi) at run time
 # --features asi: ZWO ASI cameras, loads libASICamera2 (Debian: libasi, a Recommends) at run time, ADR 0014
 # --features ble: Bluetooth mount link over BlueZ/D-Bus (pure Rust zbus, bluez is a Recommends), ADR 0015
 # --features playerone: Player One camera support (bundles the vendor library, see ADR 0006)
-cargo zigbuild --release -p rustflare-server --features playerone,asi,ble --target "$TARGET.$GLIBC"
+cargo zigbuild --release -p rustflare-server --features playerone,asi,eaf,ble --target "$TARGET.$GLIBC"
 # the stacker: no native dependencies, a separate low-priority program (docs/project/proposal-onboard-stacking.md)
 cargo zigbuild --release -p rustflare-stack --target "$TARGET.$GLIBC"
 

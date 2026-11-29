@@ -1,0 +1,348 @@
+//! A whole eclipse through the real engine on the simulators: the Moon crosses the Sun (first contact, the bite growing, the disc covered,
+//! the bite shrinking, last contact) while the mount tracks and the guider holds the Sun at its target.
+//!
+//! The simulated Sun's true place is known (the simulated sky is shared with the test), so every second the test compares what the engine
+//! *says* (the sun model's outline, the tracker's position) with the truth, and what the guider did with it.
+
+use crate::engine::{spawn_with_sky, Command, Handle};
+use crate::preview;
+use crate::status::Status;
+use crate::storage::Storage;
+use rustflare_core::sim::SimSky;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+const FRAME: (f64, f64) = (1280.0, 960.0);
+
+#[derive(Clone, Debug)]
+struct Sample {
+    t: f64,
+    progress: f64,
+    truth: (f64, f64),
+    sun: Option<(f64, f64, f64)>,
+    tracker: Option<(f64, f64, bool)>,
+    guide: &'static str,
+    error_px: Option<f64>,
+    dead: bool,
+    held: bool,
+    /// the Moon's disc as the engine says it (x, y, radius, predicted) and as the simulator has it
+    occluder: Option<(f64, f64, f64, bool)>,
+    moon_truth: (f64, f64),
+}
+
+async fn start() -> (Handle, SimSky, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("rustflare-eclipse-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
+    let sky = SimSky::new();
+    let (h, _jh) = spawn_with_sky(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()), sky.clone());
+    (h, sky, dir)
+}
+
+async fn wait_for<F: Fn(&Status) -> bool>(h: &Handle, secs: f64, what: &str, f: F) {
+    let t0 = Instant::now();
+    while t0.elapsed().as_secs_f64() < secs {
+        if f(&h.status.borrow()) { return; }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let s = h.status.borrow();
+    panic!("{what}: not within {secs} s (sun {:?}, tracking {:?}, guiding {}, error {:?})", s.sun.map(|l| (l.pos.x, l.pos.y, l.radius)), s.tracking.as_ref().map(|t| (t.x, t.y, t.lost)), s.guiding.state, s.error);
+}
+
+/// Sets the simulated Sun up on a tracked, calibrated, guided simulated mount.
+async fn guided_sun(h: &Handle) {
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "sun_ha".into() }).await.unwrap();
+    // the optics that make the simulated disc (300 px) the size the engine expects
+    h.call(Command::SetOptics { focal_length_mm: Some(242.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+    wait_for(h, 15.0, "the Sun is found", |s| s.sun.is_some()).await;
+    h.call(Command::StartTracking { mode: "limb".into(), x: None, y: None, radius: None }).await.unwrap();
+    wait_for(h, 15.0, "the tracker runs", |s| s.tracking.as_ref().is_some_and(|t| !t.lost)).await;
+    h.call(Command::Calibrate).await.unwrap();
+    wait_for(h, 120.0, "calibration finishes", |s| s.guiding.state == "off" && s.guiding.calibration.is_some()).await;
+    h.call(Command::StartGuiding { center: false }).await.unwrap();
+    wait_for(h, 30.0, "guiding", |s| s.guiding.state == "guiding").await;
+}
+
+fn sample(h: &Handle, sky: &SimSky, t0: Instant, progress: f64) -> Sample {
+    let off = sky.offset();
+    let s = h.status.borrow();
+    let truth = (FRAME.0 / 2.0 + off.x, FRAME.1 / 2.0 + off.y);
+    let m = rustflare_camera::simulator::moon_offset(progress, 300.0);
+    Sample {
+        t: t0.elapsed().as_secs_f64(),
+        progress,
+        truth,
+        occluder: s.occluder.map(|o| (o.x, o.y, o.r, o.predicted)),
+        moon_truth: (truth.0 + m.0, truth.1 + m.1),
+        sun: s.sun.map(|l| (l.pos.x, l.pos.y, l.radius)),
+        tracker: s.tracking.as_ref().map(|t| (t.x, t.y, t.lost)),
+        guide: s.guiding.state,
+        error_px: s.guiding.error_px,
+        dead: s.guiding.dead_reckoning,
+        held: s.guiding.held,
+    }
+}
+
+/// Runs the eclipse: `lead` seconds with the Moon far away, `ingress` seconds from first contact to the middle, `total` seconds held in the
+/// middle, `egress` seconds back out, `tail` seconds after. Returns a sample every half second.
+async fn eclipse(h: &Handle, sky: &SimSky, lead: f64, ingress: f64, total: f64, egress: f64, tail: f64) -> Vec<Sample> {
+    eclipse_with(h, sky, "sim_eclipse", lead, ingress, total, egress, tail).await
+}
+
+async fn eclipse_with(h: &Handle, sky: &SimSky, control: &str, lead: f64, ingress: f64, total: f64, egress: f64, tail: f64) -> Vec<Sample> {
+    let mut out = vec![];
+    let t0 = Instant::now();
+    let end = lead + ingress + total + egress + tail;
+    // first contact is at progress 0 and the middle at 0.5: the Moon's path in progress is split evenly in time between ingress and egress
+    let progress_at = |t: f64| -> f64 {
+        if t < lead { 0.0 }
+        else if t < lead + ingress { 0.5 * (t - lead) / ingress }
+        else if t < lead + ingress + total { 0.5 }
+        else if t < lead + ingress + total + egress { 0.5 + 0.5 * (t - lead - ingress - total) / egress }
+        // after the last contact the Moon moves on (it does not stay tangent to the Sun's limb)
+        else { 1.0 + 0.2 * ((t - lead - ingress - total - egress) / 10.0).min(1.0) }
+    };
+    let mut last = -1.0;
+    while t0.elapsed().as_secs_f64() < end {
+        let t = t0.elapsed().as_secs_f64();
+        let p = progress_at(t);
+        // the camera is told the Moon's place about ten times a second
+        h.call(Command::SetControl { id: control.into(), value: p }).await.unwrap();
+        if t - last >= 0.5 {
+            last = t;
+            out.push(sample(h, sky, t0, p));
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    out
+}
+
+fn dist(a: (f64, f64), b: (f64, f64)) -> f64 { (a.0 - b.0).hypot(a.1 - b.1) }
+
+fn report(rows: &[Sample]) -> String {
+    let mut s = String::from("   t  prog  truth(x,y)      sun(x,y,r)             tracker            guide  err  dead held  |sun-truth| |trk-truth|\n");
+    for r in rows {
+        let sun = r.sun.map(|v| format!("{:7.1},{:6.1},{:5.0}", v.0, v.1, v.2)).unwrap_or_else(|| "      none           ".into());
+        let trk = r.tracker.map(|v| format!("{:7.1},{:6.1}{}", v.0, v.1, if v.2 { " LOST" } else { "     " })).unwrap_or_else(|| "      none        ".into());
+        let ds = r.sun.map(|v| format!("{:7.1}", dist((v.0, v.1), r.truth))).unwrap_or_else(|| "      -".into());
+        let dt = r.tracker.map(|v| format!("{:7.1}", dist((v.0, v.1), r.truth))).unwrap_or_else(|| "      -".into());
+        let occ = r.occluder.map(|o| format!("{:7.1},{:6.1},{:4.0}{} off {:5.1}", o.0, o.1, o.2, if o.3 { "P" } else { " " }, dist((o.0, o.1), r.moon_truth))).unwrap_or_else(|| "none".into());
+        s += &format!("{:5.1} {:4.2}  {:7.1},{:6.1}  {}  {}  {:7} {:4} {:5} {:5}  {} {}   moon {}\n", r.t, r.progress, r.truth.0, r.truth.1, sun, trk, r.guide, r.error_px.map_or("  - ".into(), |e| format!("{e:4.0}")), r.dead, r.held, ds, dt, occ);
+    }
+    s
+}
+
+#[tokio::test]
+#[ignore = "diagnostic: prints the whole run (cargo test eclipse_run -- --ignored --nocapture)"]
+async fn eclipse_run() {
+    let (h, sky, dir) = start().await;
+    guided_sun(&h).await;
+    let rows = eclipse(&h, &sky, 80.0, 50.0, 0.0, 50.0, 20.0).await;
+    eprintln!("{}", report(&rows));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// What an eclipse must not do to the picture the engine draws and the guider holds: the Sun stays where it is, the guider keeps guiding (on its
+/// learned drift while the Sun is hidden) and never swings, the Moon is drawn where it is, and after the last contact everything is as it was.
+fn assert_held(rows: &[Sample], what: &str) {
+    let first_cover = rows.iter().position(|r| r.progress > 0.0).unwrap();
+    for r in rows.iter().filter(|r| r.t > 0.0) {
+        // the model's outline and the tracker's position against the true Sun
+        if let Some(s) = r.sun {
+            let d = dist((s.0, s.1), r.truth);
+            assert!(d < 20.0, "{what}: at {:.0} s (progress {:.2}) the outline is {d:.0} px from the Sun\n{}", r.t, r.progress, report(rows));
+        }
+        // while the Sun is being measured (not carried on) the outline and the tracker are close to it, not merely plausible
+        if r.progress > 0.05 && r.progress < 0.40 {
+            let t = r.tracker.unwrap_or_else(|| panic!("{what}: no tracker at {:.0} s\n{}", r.t, report(rows)));
+            assert!(!t.2 && !r.dead && !r.held, "{what}: the tracker is lost or the guider dead-reckoning at {:.0} s (progress {:.2}), while a crescent is lit\n{}", r.t, r.progress, report(rows));
+            let d = dist((t.0, t.1), r.truth);
+            assert!(d < 12.0, "{what}: the tracker is {d:.0} px from the Sun at {:.0} s (progress {:.2})\n{}", r.t, r.progress, report(rows));
+        }
+        // the guider keeps guiding (dead reckoning counts) and its error never swings
+        assert_eq!(r.guide, "guiding", "{what}: at {:.0} s the guider is {} (held {})\n{}", r.t, r.guide, r.held, report(rows));
+        if let Some(e) = r.error_px { assert!(e < 40.0, "{what}: at {:.0} s the guiding error is {e:.0} px\n{}", r.t, report(rows)); }
+    }
+    // after the last contact the Sun is measured again and held at its target
+    let end = rows.last().unwrap();
+    assert!(!end.dead && !end.held && end.tracker.is_some_and(|t| !t.2), "{what}: the Sun is not found again\n{}", report(rows));
+    assert!(dist((end.sun.unwrap().0, end.sun.unwrap().1), end.truth) < 10.0, "{what}: the outline is off the Sun at the end");
+    let _ = first_cover;
+}
+
+#[tokio::test]
+#[ignore = "long (about 4 minutes): run in CI with --ignored; cargo test eclipse_whole -- --ignored --nocapture"]
+async fn eclipse_whole() {
+    let (h, sky, dir) = start().await;
+    guided_sun(&h).await;
+    // a lead-in of 80 s guided: the guider learns the drift it will have to carry through totality (it needs a minute)
+    let rows = eclipse(&h, &sky, 80.0, 50.0, 0.0, 50.0, 25.0).await;
+    assert_held(&rows, "a total eclipse");
+    // the Moon: seen across the bite while some of the Sun is lit, carried on in totality, gone after the last contact
+    let measured: Vec<&Sample> = rows.iter().filter(|r| r.occluder.is_some_and(|o| !o.3) && r.progress > 0.1).collect();
+    assert!(measured.len() > 20, "the Moon was fitted in {} samples only\n{}", measured.len(), report(&rows));
+    for r in &measured {
+        let o = r.occluder.unwrap();
+        // the first seconds after a fit starts are rough; after that the Moon's edge is within a few pixels (an odd fit now and then is 25 to 30)
+        if r.t > measured[0].t + 6.0 {
+            assert!(dist((o.0, o.1), r.moon_truth) < 35.0, "the Moon is drawn {:.0} px from where it is at {:.0} s\n{}", dist((o.0, o.1), r.moon_truth), r.t, report(&rows));
+        }
+    }
+    for r in rows.iter().filter(|r| r.dead && r.progress > 0.4 && r.progress < 0.6) {
+        let o = r.occluder.expect("in totality the Moon is carried on");
+        // measured or carried on, the Moon is drawn and is where it is
+        assert!(dist((o.0, o.1), r.moon_truth) < 60.0, "the Moon is {:.0} px off at {:.0} s in totality\n{}", dist((o.0, o.1), r.moon_truth), r.t, report(&rows));
+    }
+    assert!(rows.last().unwrap().occluder.is_none(), "after the last contact the Moon is still drawn\n{}", report(&rows));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+#[ignore = "very long (about 10 minutes): the Sun side of a 6.5 minute totality; cargo test eclipse_long_totality -- --ignored --nocapture"]
+async fn eclipse_long_totality() {
+    let (h, sky, dir) = start().await;
+    guided_sun(&h).await;
+    // ingress, then the disc held covered for 6.5 minutes (a Moon that stops: harder for the Moon model, but it is the Sun side that is tested here),
+    // then egress
+    let rows = eclipse(&h, &sky, 80.0, 25.0, 390.0, 25.0, 25.0).await;
+    // the Moon model runs on at the speed it learned while the (frozen) simulated one stands still, so only the Sun and the guider are held to account
+    let rows: Vec<Sample> = rows.into_iter().map(|mut r| { r.occluder = None; r }).collect();
+    assert_held(&rows, "a 6.5 minute totality");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// One simulated Moon frame (scene 2, radius 300 px, centred at (640, 480)) at a phase and a stage of the lunar eclipse.
+fn moon_frame(phase: f64, lunar: f64) -> rustflare_core::Frame {
+    use rustflare_core::CameraDriver;
+    let d = rustflare_camera::simulator::SimulatorDriver::new(SimSky::new());
+    let mut cam = d.open("sim0").unwrap();
+    cam.set_control("sim_scene", 2.0).unwrap();
+    cam.set_control("sim_phase", phase).unwrap();
+    cam.set_control("sim_lunar_eclipse", lunar).unwrap();
+    cam.capture(Duration::from_secs(2)).unwrap()
+}
+
+fn describe(l: Option<rustflare_tracking::SunLocation>) -> String {
+    l.map_or("none".into(), |l| format!("({:6.1},{:6.1}) r {:5.0}{} {}", l.pos.x, l.pos.y, l.radius, if l.partial { " partial" } else { "" }, l.fit_rms.map_or(String::new(), |r| format!("rms {r:.1}"))))
+}
+
+#[test]
+#[ignore = "diagnostic: the Moon detector at every phase and through a lunar eclipse (cargo test moon_stages -- --ignored --nocapture)"]
+fn moon_stages() {
+    use rustflare_tracking::tracker::locate_moon;
+    eprintln!("phase: with the optics' radius (300 px) / without   [truth (640, 480) r 300]");
+    for i in 1..=19 {
+        let ph = i as f64 / 20.0;
+        let f = moon_frame(ph, 0.0);
+        eprintln!("{ph:4.2}  {}   |   {}", describe(locate_moon(&f, Some(300.0))), describe(locate_moon(&f, None)));
+    }
+    eprintln!("lunar eclipse (full Moon):");
+    for i in 0..=20 {
+        let p = i as f64 / 20.0;
+        let f = moon_frame(0.5, p);
+        eprintln!("{p:4.2}  {}   |   {}", describe(locate_moon(&f, Some(300.0))), describe(locate_moon(&f, None)));
+    }
+}
+
+/// The Moon's centre from the detector, with the optics' radius known, at every phase and through a lunar eclipse: the lit part's centroid is
+/// not the disc's centre (a crescent's is 230 px off), so the disc's own limb must be what gives it. Frames only: fast.
+#[test]
+fn the_moons_centre_is_found_at_every_phase_and_through_a_lunar_eclipse() {
+    use rustflare_tracking::tracker::locate_moon;
+    let mut bad = vec![];
+    let mut check = |what: String, f: rustflare_core::Frame, want: bool| {
+        let got = locate_moon(&f, Some(300.0));
+        match (want, got) {
+            (true, Some(l)) if (l.pos.x - 640.0).hypot(l.pos.y - 480.0) < 14.0 && (l.radius - 300.0).abs() < 8.0 => {}
+            (true, other) => bad.push(format!("{what}: {}", describe(other))),
+            (false, None) => {}
+            (false, other) => bad.push(format!("{what}: expected nothing, got {}", describe(other))),
+        }
+    };
+    for i in 2..=18 { let ph = i as f64 / 20.0; check(format!("phase {ph:.2}"), moon_frame(ph, 0.0), true); }
+    check("phase 0.00 (new)".into(), moon_frame(0.0, 0.0), false);
+    for i in 0..=20 {
+        let p = i as f64 / 20.0;
+        // the middle of the shadow, where the Moon is a dim disc with no edge to see, gives nothing: the sun model holds the last place
+        check(format!("lunar eclipse {p:.2}"), moon_frame(0.5, p), !(0.47..=0.53).contains(&p));
+    }
+    assert!(bad.is_empty(), "\n{}", bad.join("\n"));
+}
+
+async fn moon_setup(h: &Handle) -> f64 {
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "moon".into() }).await.unwrap();
+    h.call(Command::SetControl { id: "sim_scene".into(), value: 2.0 }).await.unwrap();
+    h.call(Command::SetOptics { focal_length_mm: Some(250.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+    // the simulated Moon is made the size the engine expects, so that the optics' radius is the truth
+    let expected = h.status.borrow().optics.expected_radius_px.expect("an expected radius");
+    h.call(Command::SetControl { id: "sim_zoom".into(), value: expected / 300.0 }).await.unwrap();
+    expected
+}
+
+#[tokio::test]
+#[ignore = "diagnostic: Disc-edge tracking of the simulated Moon at every phase (cargo test moon_tracking -- --ignored --nocapture)"]
+async fn moon_tracking_stages() {
+    let (h, sky, dir) = start().await;
+    let expected = moon_setup(&h).await;
+    eprintln!("expected radius {expected:.0} px");
+    for ph in [0.5, 0.35, 0.25, 0.15, 0.65, 0.75, 0.85] {
+        h.call(Command::StopTracking).await.unwrap();
+        h.call(Command::SetControl { id: "sim_phase".into(), value: ph }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        let started = h.call(Command::StartTracking { mode: "limb".into(), x: None, y: None, radius: None }).await;
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+        let off = sky.offset();
+        let truth = (FRAME.0 / 2.0 + off.x, FRAME.1 / 2.0 + off.y);
+        let s = h.status.borrow();
+        eprintln!("phase {ph:.2}: started {:?}  tracker {:?}  sun {:?}  truth ({:.0}, {:.0})  error {}", started.is_ok(), s.tracking.as_ref().map(|t| (t.x.round(), t.y.round(), t.lost)), s.sun.map(|l| (l.pos.x.round(), l.pos.y.round(), l.radius.round())), truth.0, truth.1,
+            s.tracking.as_ref().map_or("-".into(), |t| format!("{:.0} px", dist((t.x, t.y), truth))));
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+#[ignore = "diagnostic: prints a whole lunar eclipse through the engine (cargo test lunar_eclipse_run -- --ignored --nocapture)"]
+async fn lunar_eclipse_run() {
+    let (h, sky, dir) = start().await;
+    moon_setup(&h).await;
+    h.call(Command::SetControl { id: "sim_phase".into(), value: 0.5 }).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    h.call(Command::StartTracking { mode: "limb".into(), x: None, y: None, radius: None }).await.unwrap();
+    wait_for(&h, 15.0, "the tracker runs", |s| s.tracking.as_ref().is_some_and(|t| !t.lost)).await;
+    let rows = eclipse_with(&h, &sky, "sim_lunar_eclipse", 8.0, 40.0, 0.0, 40.0, 10.0).await;
+    eprintln!("{}", report(&rows));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+#[ignore = "about 2 minutes: run in CI with --ignored; cargo test lunar_eclipse_whole -- --ignored --nocapture"]
+async fn lunar_eclipse_whole() {
+    let (h, sky, dir) = start().await;
+    moon_setup(&h).await;
+    h.call(Command::SetControl { id: "sim_phase".into(), value: 0.5 }).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    h.call(Command::StartTracking { mode: "limb".into(), x: None, y: None, radius: None }).await.unwrap();
+    wait_for(&h, 15.0, "the tracker runs", |s| s.tracking.as_ref().is_some_and(|t| !t.lost)).await;
+    let rows = eclipse_with(&h, &sky, "sim_lunar_eclipse", 8.0, 40.0, 0.0, 40.0, 10.0).await;
+    // the Earth's shadow is a gradient, not a limb: the outline must not follow it (it is a long way from the Moon's centre), whatever the Moon
+    // looks like, and in totality, when nothing can be measured, it stays where the Moon is
+    for r in &rows {
+        if let Some(s) = r.sun {
+            let d = dist((s.0, s.1), r.truth);
+            assert!(d < 15.0, "at {:.0} s (shadow {:.2}) the outline is {d:.0} px from the Moon\n{}", r.t, r.progress, report(&rows));
+            assert!((s.2 - 314.0).abs() < 25.0, "the outline's radius is {:.0} at {:.0} s\n{}", s.2, r.t, report(&rows));
+        } else if r.t > 3.0 {
+            panic!("the Moon's outline vanished at {:.0} s\n{}", r.t, report(&rows));
+        }
+    }
+    let end = rows.last().unwrap();
+    assert!(end.tracker.is_some_and(|t| !t.2), "the Moon is not tracked again after the shadow\n{}", report(&rows));
+    let _ = std::fs::remove_dir_all(dir);
+}

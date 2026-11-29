@@ -50,7 +50,7 @@ test.describe('P1a: the header never covers the tab bar', () => {
       expect(bad, 'header elements over the tab bar').toEqual([])
       const top = (await page.locator('header.top').boundingBox())!
       for (const name of ['Files', 'Hide controls']) {
-        const b = (await page.getByRole('button', { name: new RegExp('^' + name) }).boundingBox())!
+        const b = (await page.locator('header.top').getByRole('button', { name: new RegExp('^' + name) }).boundingBox())!
         expect(b.height, `${name} height`).toBeGreaterThanOrEqual(43.5)
         expect(b.x + b.width, `${name} inside the header`).toBeLessThanOrEqual(top.x + top.width + 0.5)
         expect(b.x + b.width, `${name} on the screen`).toBeLessThanOrEqual(v.w)
@@ -64,7 +64,7 @@ test.describe('P1a: the header never covers the tab bar', () => {
       const theme = (await page.locator('.themebtn').boundingBox())!
       expect(theme.width).toBeGreaterThanOrEqual(43.5)
       const labels = await page.locator('.tabs button > span:not(.sr-only)').evaluateAll((els) => els.map((e) => ({ text: e.textContent, clipped: e.scrollWidth > e.clientWidth + 1 })))
-      expect(labels.map((l) => l.text)).toEqual(['Camera', 'Aim', 'Track', 'Record', 'More'])
+      expect(labels.map((l) => l.text)).toEqual(['Camera', 'Focus', 'Aim', 'Track', 'Record', 'More'])
       expect(labels.filter((l) => l.clipped), 'clipped tab labels').toEqual([])
       expect(await page.evaluate(() => document.documentElement.scrollWidth), 'page scrolls sideways').toBeLessThanOrEqual(v.w)
       await hide.click({ position: { x: Math.max(2, hb.width * 0.9), y: hb.height / 2 } })

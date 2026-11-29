@@ -79,25 +79,28 @@ function DisplaySettings({ d, set, reset, status }: { d: Display; set: (p: Parti
   )
 }
 
+const BODY: Record<string, string> = { sun_white: 'Sun', sun_ha: 'Sun', moon: 'Moon', planet: 'planet', other: 'target' }
 const differs = (o: Optics) => o.suggested_multiplier != null && o.focal_length_mm != null && Math.abs(o.suggested_multiplier / o.focal_multiplier - 1) > 0.03
 
-/** Compares the Barlow/reducer factor entered with the one the Sun's measured size implies, and offers to adopt it. */
-function BarlowCheck({ o, onApply }: { o: Optics; onApply: (focal: number | null, mult: number) => void }) {
+/** Compares the Barlow/reducer factor entered with the one the measured size of the target implies, and offers to adopt it. */
+function BarlowCheck({ o, onApply, body }: { o: Optics; onApply: (focal: number | null, mult: number) => void; body: string }) {
   const sm = o.suggested_multiplier
   const eff = o.suggested_effective_focal_mm
   if (o.focal_length_mm == null) {
     return eff != null ? (
       <div className="measure">
-        <p className="hint-text">No focal length entered, but the Sun's measured size implies an effective focal length of about {eff.toFixed(0)} mm.</p>
+        <p className="hint-text">No focal length entered, but the measured size of the {body} implies an effective focal length of about {eff.toFixed(0)} mm.</p>
         <button type="button" className="wide" onClick={() => onApply(Math.round(eff), 1)}>Set effective focal length to {eff.toFixed(0)} mm</button>
       </div>
     ) : null
   }
   if (sm == null) return null
-  if (!differs(o)) return <p className="hint-text measure ok-line">Barlow/reducer matches the Sun's size ({o.focal_multiplier}×).</p>
+  if (!differs(o)) return <p className="hint-text measure ok-line">Barlow/reducer matches the size of the {body} ({o.focal_multiplier}×).</p>
+  const rough = o.expected_radius_px != null && o.expected_radius_px > 1400
   return (
     <div className="measure">
-      <p className="measure-line">Barlow/reducer: entered <b>{o.focal_multiplier}×</b>, measured <b>{sm.toFixed(2)}×</b>{eff != null && <> (effective about {eff.toFixed(0)} mm)</>}</p>
+      <p className="measure-line">Size check: the edge of the {body} in the picture fits a radius of <b>{o.measured_radius_px?.toFixed(0)} px</b>, but this setup ({o.focal_length_mm} mm × {o.focal_multiplier}) predicts <b>{o.expected_radius_px?.toFixed(0)} px</b>. That would mean a Barlow/reducer factor of <b>{sm.toFixed(2)}×</b> instead of {o.focal_multiplier}×{eff != null && <> (effective about {eff.toFixed(0)} mm)</>}.</p>
+      {rough && <p className="hint-text">The {body} is bigger than the picture here, so only a short arc of its edge is seen and the radius from it is rough. Trust it only after checking on a whole disc, or with a longer arc.</p>}
       <p className="hint-text">A Barlow's real factor depends on the spacing between the lens and the sensor: extension tubes raise it, and a reducer gives its stated factor only at its specified back-focus distance. The measured value is the one to trust.</p>
       <button type="button" className="primary wide" onClick={() => onApply(o.focal_length_mm, Math.round(sm * 1000) / 1000)}>Use measured {sm.toFixed(2)}×</button>
     </div>
@@ -115,7 +118,7 @@ function OpticsSettings({ status, openOptics, opticsOpen }: { status: Status | n
     <div>
       <OpticalSetupPicker status={status} openManager={openOptics} modalOpen={opticsOpen} />
       {!o.expected_radius_px && <p className="hint-text">Choose or create an optical setup with the telescope's focal length (and the pixel size if the camera does not report it) so partial-disc tracking knows how big the Sun is.</p>}
-      <BarlowCheck o={o} onApply={(focal, mult) => run(async () => { await api('PUT', '/optics', { focal_length_mm: focal, focal_multiplier: mult, pixel_size_um: o.pixel_size_override_um, binning: o.binning }) })} />
+      <BarlowCheck body={BODY[profileOf(status)] ?? 'target'} o={o} onApply={(focal, mult) => run(async () => { await api('PUT', '/optics', { focal_length_mm: focal, focal_multiplier: mult, pixel_size_um: o.pixel_size_override_um, binning: o.binning }) })} />
       {mismatch && <div className="warn">Measured radius {sun!.radius.toFixed(0)} px differs from expected {o.expected_radius_px!.toFixed(0)} px: check focal length, reducer/barlow and binning.</div>}
       <ErrorLine error={err} />
     </div>
@@ -184,7 +187,7 @@ export function MoreTab({ status, display, setDisplay, resetDisplay, focus, open
         </div>
       )}
       {item('display', 'Display', `${display.tint === 'none' ? 'grayscale' : display.tint === 'orange' ? 'H-alpha orange' : 'deep red'} · ${display.rings ? `${display.rings} rings` : 'no rings'}`, <DisplaySettings d={display} set={setDisplay} reset={resetDisplay} status={status} />)}
-      {item('optics', 'Optical setup', (o?.setup?.active ? `${o.setup.active}${o.setup.modified ? ' (modified)' : ''} · ` : '') + (o && differs(o) ? `Barlow measured ${o.suggested_multiplier!.toFixed(2)}×` : mismatch ? 'check radius' : o?.focal_length_mm ? `${o.focal_length_mm}${o.focal_multiplier !== 1 ? ` × ${o.focal_multiplier}` : ''} mm${o.scale_arcsec_per_px ? ` · ${o.scale_arcsec_per_px.toFixed(2)}″/px` : ''}` : 'not set'), <OpticsSettings status={status} openOptics={openOptics} opticsOpen={opticsOpen} />)}
+      {item('optics', 'Optical setup', (o?.setup?.active ? `${o.setup.active}${o.setup.modified ? ' (modified)' : ''} · ` : '') + (o && differs(o) ? `size check suggests ${o.suggested_multiplier!.toFixed(2)}× (entered ${o.focal_multiplier}×)` : mismatch ? 'check radius' : o?.focal_length_mm ? `${o.focal_length_mm}${o.focal_multiplier !== 1 ? ` × ${o.focal_multiplier}` : ''} mm${o.scale_arcsec_per_px ? ` · ${o.scale_arcsec_per_px.toFixed(2)}″/px` : ''}` : 'not set'), <OpticsSettings status={status} openOptics={openOptics} opticsOpen={opticsOpen} />)}
       {item('site', 'Site', status?.site ? `${status.site.latitude.toFixed(2)}°, ${status.site.longitude.toFixed(2)}°` : 'not set', <SiteSettings status={status} />)}
       {item('stacking', 'Stacking', stackSummary(stackInfo), <Stacking info={stackInfo} reload={reloadStack} onOpenFiles={() => openFiles('stacks')} />)}
       {item('storage', 'Storage', 'where captures are saved', <StorageSettings status={status} />)}

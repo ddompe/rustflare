@@ -27,7 +27,10 @@ pub fn slug(s: &str, max: usize) -> String {
 
 /// A camera's short tag from its name: the maker's name is left out (`ZWO ASI533MC Pro` is `ASI533MC-Pro`).
 pub fn camera_tag_base(name: &str) -> String {
+    // a trailing "(...)" is the serial number some drivers append (`Apollo-M MINI (CAMP52B1611112109000)`): it does not belong in a folder
+    // name that is copied between machines and shared
     let mut rest = name.trim();
+    if let Some(i) = rest.rfind('(').filter(|i| rest.ends_with(')') && !rest[..*i].trim().is_empty()) { rest = rest[..i].trim_end(); }
     for maker in ["ZWO", "Player One", "PlayerOne", "QHY", "ToupTek", "Touptek", "Altair", "SVBony", "SVBONY"] {
         if rest.len() > maker.len() && rest[..maker.len()].eq_ignore_ascii_case(maker) {
             rest = rest[maker.len()..].trim_start();
@@ -136,6 +139,10 @@ mod tests {
         assert_eq!(camera_tag_base("Player One Apollo-M MINI"), "Apollo-M-MINI");
         assert_eq!(camera_tag_base("Simulator colour"), "Simulator-colour");
         assert_eq!(camera_tag_base("ZWO"), "ZWO");
+        // the serial number a driver appends in brackets stays out of the folder name
+        assert_eq!(camera_tag_base("Apollo-M MINI (CAMP52B1611112109000)"), "Apollo-M-MINI");
+        assert_eq!(camera_tag_base("Player One Apollo-M MINI (CAMP52B1611112109000)"), "Apollo-M-MINI");
+        assert_eq!(camera_tag_base("(odd)"), "odd");
         assert_eq!(camera_tag_base(""), "camera");
     }
 

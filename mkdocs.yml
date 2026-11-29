@@ -60,12 +60,15 @@ nav:
           - adr/0022-fixed-view-and-overlay-chips.md
           - adr/0023-mount-site-and-time-sync.md
           - adr/0024-file-layout-and-calibration-catalog.md
+          - adr/0025-focuser-and-the-focus-tab.md
           - adr/template.md
       - ZWO mount Bluetooth protocol: project/zwo-ble-protocol.md
       - Roadmap and status: project/roadmap.md
       - Next-round plan: project/next-round.md
       - Hardware verification checklist: project/hardware-checklist.md
       - What to test on the next sunny day: project/next-sunny-day.md
+      - ZWO EAF focuser (design and status): project/eaf-design.md
+      - How tracking and guiding work (and why): project/tracking-algorithms.md
       - Screenshot plan for the README: project/screenshot-plan.md
       - Research, Sky-Watcher mounts: project/research-skywatcher.md
       - Proposal, use profiles (Sun, Moon, planets): project/proposal-use-profiles.md

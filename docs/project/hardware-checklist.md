@@ -151,5 +151,7 @@ Open: the Sun slid about 330 px along the secondary (Dec) axis three times, roug
 | Cooler | switch on at -10 C, power and temperature move, switch off ramps about 4 C a minute, snowflake shows while on (not yet tried: the cooler has only been off) |
 | iOptron guiding | Calibrate and Hold position on the HAE69C (guide pulses `:ZS` `:ZQ` `:ZE` `:ZC` are not yet tried), Go to Sun after the time sync |
 | Go to on the HAE69C | Go to Sun, then a meridian pass: the mount's own meridian setting decides |
-| Optical setups | save the real trains, apply one with its profile, flat and dark |
+| EAF focuser | Focus tab: connect, move by 10 to 1000 steps, Go to, Stop; the beep switch; Save position for this setup and Go to it; it refuses to move during a recording; autofocus on the Sun and on a planet (nine points, peak found, arrives from below; compare with focusing by eye and with the score graph); power the camera off and on again: the EAF and the camera come back by themselves (built 2026-11-29, simulators only) |
+| Guider watchdog | provoke it on purpose only with the mount's owner watching: after a flip without recalibrating, guiding should stop within a minute with the message "the error grew after three corrections" (simulator tested only) |
+| Optical setups || Optical setups | save the real trains, apply one with its profile, flat and dark |
 

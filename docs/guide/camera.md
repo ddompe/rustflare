@@ -76,7 +76,7 @@ On a Raspberry Pi the app reads how a ZWO or Player One camera is attached. If i
 
 ## Focus assist
 
-Camera tab > Focus assist helps you focus by hand, which is hard to judge by eye on a bright day. Switch it on and turn the focuser slowly. A **score** appears over the live image together with a small **history graph**, and again in the Camera tab with a larger graph, the best score so far and how long ago you reached it.
+Focus tab > Focus assist helps you focus by hand, which is hard to judge by eye on a bright day. Switch it on and turn the focuser slowly. A **score** appears over the live image together with a small **history graph**, and again in the Focus tab with a larger graph, the best score so far and how long ago you reached it.
 
 - The score is a sharpness measure of the Sun's **surface detail** (filaments, plage, granulation) inside the disc. The limb is left out, because turning a focuser shifts the Sun a little and the limb would move through the window and fool the score. The window stays where the Sun was when you switched focus assist on. The score does not change with exposure or gain.
 - **Planets** (profile *Planet*): a planet a few tens of pixels across has no surface texture to score, so the planet profile scores the planet itself. It is found in the frame by brightness (it does not depend on the tracker), and the score is the sharpness of its **limb, bands and ring edges** together, divided by its brightness above the sky, so exposure and gain do not change it, and it does not matter where in the frame the planet sits. Keep it from clipping: a flat white planet scores lower than it should. The number depends on the planet's size and your sampling, so compare only within one session (or between sessions at the same setup).
@@ -89,3 +89,13 @@ Camera tab > Focus assist helps you focus by hand, which is hard to judge by eye
 Status: tested on the simulator; the score has not yet been tuned on real solar data (see the hardware checklist).
 
 **Close camera** asks first when a recording, a calibration or guiding is running, and says what closing will end.
+
+## Focuser (ZWO EAF)
+
+The **Focus** tab also holds the electronic focuser when one is connected (it is found by itself when plugged in, otherwise press *Find a focuser*).
+
+- The position is shown as *N of maximum*. The **−** and **+** buttons move by the chosen step (10, 50, 200 or 1000 steps); *Go to position* goes to a number; **Stop** halts a move.
+- **Save position for this setup** remembers where the focuser was in focus with the active optical setup (More, Optical setup). **Go to N** returns there when you press it. A setup is never moved to its position by itself.
+- *Focuser settings* holds the maximum position, backlash, direction, the beep and *Set the present position as zero*.
+- **Autofocus** moves the focuser through nine positions either side of where it is (choose ±200 to ±1600 steps), scores the picture at each with the focus assist, fits the peak and goes there, always arriving from below so the backlash does not matter. A small graph shows the score at each position with the chosen one marked. Have the Sun (or planet) in view, tracking, the cap off and the exposure right, and start close to focus: if the sharpest point is at the end of the range, it says so and you run it again from there. It stops if a recording starts. It takes about a minute.
+- The focuser does not move while a recording runs, because the focus would change under the frames: the controls are greyed with the reason, and the server refuses too.

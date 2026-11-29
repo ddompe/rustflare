@@ -1,0 +1,186 @@
+# How tracking and guiding work, what they take into account, and why
+
+For people changing the code. The user-level description is [Tracking & guiding](../reference/tracking-and-guiding.md) and the [Track tab](../guide/track.md); the decisions are in [ADR 0008](../adr/0008-solar-tracking-and-guiding.md) and [ADR 0013](../adr/0013-partial-disc-first-tracking-and-optics.md). This page says what each stage does, which numbers it uses, why, which situations each rule was made for, and where it is known to be weak. Constants are quoted so that a reader can find them; the source is the authority (`crates/tracking/src/tracker.rs`, `guiding.rs`, `crates/server/src/sunmodel.rs`, `occluder.rs`, and the engine in `crates/server/src/engine.rs`).
+
+## The chain, in one picture
+
+```
+frame ──► detector ──► (measurement) ──► sun model ──► outline, mask, guider input ──► guider ──► mount pulses
+            │                                 ▲  │                                        │
+            │ tracker (mode) ─── position ────┘  └─ dead reckoning when nothing can be seen ┘
+            └──► occluder fit (an eclipse) ──► occluder model ──► the Moon's disc on the outline
+```
+
+Four layers, each with one job:
+
+1. **Detector** (`locate_sun`, `locate_moon`, `locate_planet`): one frame in, one position and radius out, or nothing. No memory.
+2. **Tracker** (`Tracker`: Disc, Limb, Anchor, Planet): follows the target from frame to frame, cheaper and steadier than detecting again, and refuses jumps.
+3. **Sun model** (`SunModel`, it is also the Moon's and the planet's): a prediction corrected by measurements that agree with it. Everything that must stay put (the outline, the prominence mask, the guider's input) reads this and nothing else. *One model of where the target is.*
+4. **Guider** (`Guider`, `Calibration`, `DriftModel`, `DeadReckoning`): turns the model's position into timed pulses to the mount.
+
+## 1. The detector
+
+### Brightening a frame
+
+`view_gain` samples the frame (every 8 px) and takes the 99.5th percentile as the brightness of the target. A dim frame is brightened before anything else: the sensor's black level (the low end of the histogram, when it is under a quarter of the bright end) is subtracted and the rest is multiplied so that the target reaches about 128 of 255. A frame that is too dark (the target under 1.5 of 255 on a 16-bit camera, under 8 on an 8-bit one) gives nothing.
+
+*Why:* the same code has to work in full sun, under cloud and in a shadow, where the Sun's brightness changed a hundredfold in seconds (field report 2026-11-22). A fixed threshold fails there; a brightened frame makes every later threshold relative.
+
+The frame is then sampled on a grid of `DISC_STEP` = 4 px, once, into 8-bit values (`Samples`); the thresholds, the centroid and the edge scan all read that grid. On a colour (Bayer) camera the grid always lands on one colour (the red photosite of an RGGB mosaic with an even origin: nothing checks the pattern, and a binned frame mixes the colours), which is consistent and a little dimmer than the others; the sharpness and flatness checks below sample the same phase for that reason (a neighbouring pixel of another colour would look like texture).
+
+### Where the sky ends: `sun_threshold`
+
+Two rules, and the lower of the two wins:
+
+* **Otsu on a log-intensity histogram** (256 bins over ln(1+v)). The structure on an H-alpha disc (plage, filaments) is multiplicative, so on a log axis the biggest step is sky against disc and not dark filament against plage. It needs the lit part to be at least 2 times the dark part and at least 20 in brightness, else it says nothing.
+* **The sky edge** (`sky_edge_threshold`): the sky is the tallest bin among the darkest 40 values, extended upward until the histogram has died away (below 4 percent of the peak for three bins); the cut is three levels above that. It needs at least 2 percent of the grid to be sky and 2 percent to be lit, and the lit part twice as bright as the cut. *Why both:* Otsu alone splits at the biggest brightness jump, which on a disc with a tree's shadow across it is the shadow's edge, so the shadowed part counted as sky and the fit swung. The sky rule cuts just above the black sky instead.
+
+### Whole disc or cut by the frame: `locate_sun`
+
+* If no lit sample touches the frame's border, the disc is whole: `find_disc` returns the **centroid** of everything above the threshold and the **area radius** (the radius of a circle of that area). Cheap, and exact for a whole disc.
+* If the lit part touches the border, the disc is cut by the frame (a long lens, a partial disc: the owner's normal case) and the **limb** is fitted.
+
+### Fitting the limb
+
+`limb_points` collects the edge points of the lit region on the grid (a lit sample with a dark neighbour), leaving out points where the region is merely cut by the frame. Then `trim_outliers` keeps only the points on one circle: **RANSAC** (300 random triples, inlier tolerance 1.5 grid steps = 6 px; a circle near the optics' radius, within 20 percent, wins unless it explains under 60 percent as many points as the free one), polished by an algebraic (Kåsa) fit and a second pass. *Why:* a shadow or a cloud inside the disc can be a third of all edge points, too many for least squares or a median to ignore.
+
+`fit_limb_auto` then fits twice: the **centre only at the radius the optics give** (Gauss-Newton), and **centre and radius freely** (Kåsa then Gauss-Newton on the geometric distance, because Kåsa alone is biased on a short arc: radius up 11 percent and the centre 140 px off on real H-alpha data). The optics' radius is used if it fits about as well as the free one (rms under 1.5 times the free rms plus 1.5 px); otherwise the data win and the radius is reported as *measured*. That is what makes the Barlow's real factor appear (`status.optics.suggested_multiplier`): a Barlow's real factor depends on its spacing from the sensor, so the data are trusted over the label.
+
+### Radius from the optics
+
+The expected radius is the target's angular radius (the Sun's from the day of the year, 943 to 976 arcsec; the Moon's from its distance, about 880 to 1010) divided by the plate scale (206.265 x pixel size x binning / effective focal length). It is the prior for the fits and the gate for the model.
+
+## 2. The Moon by day and through its phases (`locate_moon`)
+
+The Sun's detector assumes a black sky and a disc much brighter than it. The daylight Moon in a long lens breaks both (found on real frames, 2026-11-29: ASI533MC on a C11, the Moon 3512 px in radius in a 3008 px frame, the sky at 40 percent of the Moon's brightness on the red channel). So the Moon has its own detector, used for the `moon` profile only:
+
+1. **A disc the frame does not cut** is found as the Sun's, except that when the lit area is under 98.5 percent of the expected radius (the Sun uses 94 percent) the disc's own edge is used instead of the lit part's centroid, because the centroid of a crescent is up to 230 px from the Moon's centre and that of a gibbous Moon about 20 px. This needs the optics' radius; without it the centroid stays.
+2. **A disc the frame cuts** (the normal case in a long lens): a looser sky rule (the valley after the sky's peak, the sky allowed up to 110 of 255, the lit part only 12 levels above it, not twice as bright); only **sharp** edges are fitted (the brightness changes by a fifth of the sky threshold, at least 8 levels, within 12 px either side), because **the terminator is a slow fall-off that looks like a limb to a threshold and is the longer arc**; a short arc is fitted **with the optics' radius from a start on the bright side** (a short arc fits a circle on either side equally, and the algebraic fit cannot choose); stray points are let go of (a trimmed fit); and the result stands only if the picture **just outside the circle is flat sky** (below the sky cut and without texture) and **just inside it clearly brighter** (12 levels). Craters, maria and terminator shading make edges too, and a circle can be fitted through those.
+3. **No limb in the frame gives nothing**, not a guess. A wrong circle is worse than none: the guider and the outline would follow it.
+
+The Moon profile also **drops the outline when nothing has been measured for 10 s**: the sun model's habit of predicting for minutes is right for clouds over the Sun and wrong after the scope was slewed to a part of the Moon without a limb.
+
+Regression frames: `crates/tracking/tests/data/moon` (14 real frames, 1/8 size) with `moon_frames.rs`; phases 0.10 to 0.90 and the lunar eclipse in `eclipse_tests.rs`.
+
+## 3. The trackers
+
+| Mode | Each frame | Refuses | Weak at |
+|---|---|---|---|
+| **Disc** (`sun_disc`) | `find_disc` again | a jump over 0.5 radius (keeps the last, marks it *held*) | a partial disc: the centroid of a cut disc is biased |
+| **Limb** (default) | fit the limb at the locked radius, starting from the last centre | a jump over 0.5 radius | needs an arc of the limb in the frame |
+| **Anchor** | 64 x 64 block match (sum of squared differences on 8 bit), coarse (step 2) to fine (step 1), search +-20 px | leaving the frame | a block taken once and never refreshed; low contrast surfaces |
+| **Planet** | centroid of the brightest small blob near where it was | a blob under 7 px (a star, a hot pixel) or over a tenth of the frame | seeing moves it by pixels; it must be clearly above the sky (8 sigma, half a percent of full scale) |
+
+*Why trackers at all* when the detector exists: analysis runs at 10 Hz whatever the camera's rate, and the detector runs on every analysis only when no tracker runs; with one running, the engine runs the detector every 20th analysis (every 2 s) to keep the radius estimate current, because running both every time doubled the load on the engine thread on the Pi.
+
+*What the detector does for a tracker* (added after the first review of this page): (1) **a tracker that has been *held* for 3 s counts as lost** (a held tracker, whose fit jumped more than half a radius and was ignored, used to report "tracking" for ever: after a flip, a slew, or a lock on to the wrong circle); (2) a lost tracker is **re-seeded from a detection the sun model believes**; (3) **in an eclipse the Limb and Disc trackers are checked against the detector's fit of the disc** (the vote fit of section 7): when they are more than 4 percent of the radius apart, the tracker is moved to the detector's position (an event `tracker_reseeded`). *Why:* the Limb tracker fits **one** circle near the optics' radius to all the edge points, and once the Moon covers more than about half of the Sun the bite's arc has as many points as the Sun's own and can win; the Disc tracker is the biased centroid. Nothing else in the eclipse chain protected them before.
+
+## 4. The sun model (`SunModel`)
+
+The detector sees one frame; a cloud, a tree's shadow, an exposure change or an eclipse makes it jump or lose the target. The model is a smoothed position and radius, a drift, and a rule for believing measurements.
+
+* **Gate.** A measurement is believed if its centre is within 6 percent of the radius of the prediction and its radius within 6 percent of the model's (and of the radius learned in good light). A step under 1.5 percent of the radius is drift, believed in full; between that and the gate the weight falls from 1 to 0.1; a step under three percent with a wrong radius (cloud thinning the limb) counts 0.3 as a centre only; anything else is set aside. *Why:* what is fought is slow drift of the mount, so a small step from the prediction is always right and a big one almost always a shadow.
+* **Re-lock.** Set-aside measurements that agree with each other (within 8 percent of the radius, widening to 16 percent after 20 s without a measurement; at least 8 of them over at least 0.4 s, none older than 15 s; and, once the model is confirmed by 40 measurements, a radius within 10 percent of the model's) mean the target really moved (a slew, a re-aim); the model re-locks there. The set-aside list is cleared whenever a measurement is accepted.
+* **The gate is off while the picture is moved on purpose** (`free`: a slew, a go-to, a flip, a manual move, a calibration, **a guide pulse and 1.5 s after it**): then every measurement is believed in full and the drift history is cleared. *Why:* the target really moves then, and a gate would reject the truth. *The cost:* for a quarter to a third of the time while guiding the model is ungated, so a wrong measurement in that window (the bite's circle, a shadow) is believed, can drive the next pulse, and opens the next window; and the history cannot reach its 30 s baseline between pulses, which is why the model's own drift is about zero while guiding (the guider's `DriftModel` learns the drift instead, from position minus the pulses' motion). The protections are upstream (the detector's sharp-edge and consensus rules, the tracker's jump rule), not here.
+* **A slowly growing bias is invisible to the gate.** A step under 1.5 percent of the radius is "drift" and is believed in full, and the prediction follows each accepted measurement, so a source that is wrong by a quantity that grows smoothly (a tracker following a terminator or a bite edge, a fallback centroid) is followed without bound and then learned as drift. Nothing in the model can tell; the defences are the detectors' consensus rules and, in an eclipse, the tracker check of section 3.
+* **Smoothing** with time constants of 3 s (position) and 20 s (radius): the real drift is about a pixel a second, so smooth hard and let the drift term remove the lag.
+* **Drift.** The Theil-Sen slope (the median of the slopes of pairs of accepted measurements at least 5 s apart, at least 10 slopes) over the last 90 s (at least 30 s of baseline and 8 samples), capped at 6 px/s (the real drift is 0.2 to 4). A long-term drift is learned slowly in good conditions and turns over with a meridian flip. *A catch:* while a guider holds the target still the measured drift is about zero, which is why dead reckoning (below) uses the guider's own drift model.
+* **Prediction without measurements** moves the estimate at the drift but never more than 0.35 radius from where a measurement last agreed (`anchor`), so a model that nothing confirms cannot wander. Dead reckoning moves the anchor with it (`set_position`).
+* **Darkness** has two tests, because cloud and an eclipse both take light away and only one of them takes the target:
+  * the model's own: below 3 percent of the mean brightness seen in good light nothing is measured at all (the detector would measure sensor noise, and a cluster of noise sometimes agrees with itself; seen on the real Sun: the held model wandered 1,200 px in 20 minutes of cloud). "Good light" is learned only while the model is being measured and the mean is above 0.05, so a dim H-alpha frame (mean at or under 0.05) never gets this protection;
+  * the engine's: after the exposure has settled (20 s), a mean under **a quarter** of its usual value (an average over about a minute at the 10 Hz analysis rate) is dark, and it takes **30 percent** to come back (hysteresis). Dark stops the tracker and starts dead reckoning. *Why a quarter:* below it the target is either gone or too thin to fit. In the end-to-end simulation a tracker kept on a bright crescent was 36 px off at 8 percent lit and 66 px off at 15 percent, and the guider followed it; the crescent that returns after totality is as thin as the one that left (a tracker that resumed on it was 39 px off), hence the hysteresis. *What was tried and rejected:* the first review of this page pointed out that the mean alone switches the tracker off at 75 percent covered, about 12 minutes before totality at the real speed of the Moon, while a bright crescent is in view, and proposed counting darkness only if the brightest part of the picture had also fallen (cloud dims it, a crescent does not). That was built and made the eclipse worse for the reason above, so it was taken out again; the cost is that dead reckoning carries about 12 minutes of ingress, up to 7.5 of totality and about 12 of egress, which is why its budget is 45 minutes. A better crescent fit would let the tracker go on to a tenth of the light; the simulation says the present one cannot. The Moon profile's rule that drops the outline after 10 s without a measurement does not apply while this says dark (the Moon in the Earth's shadow is dim, not gone).
+
+  Both references start again when the exposure or the gain is changed (they used to be kept, and after a lower exposure the picture stayed "dark" for good), and with the camera, the profile and a new tracker. A frame that is skipped as dark still feeds the model (`update(None)`), so the outline goes on predicting and `sun_held` is raised, as the module header says it does.
+* **Planets** get an absolute floor on the gates in pixels (a 25 px planet would have a 1.5 px gate, which seeing alone exceeds).
+
+## 5. Losing the target and dead reckoning
+
+When the tracker fails for 2 s (a blink does not count; a tracker that has been *held* for 3 s fails too), the engine says *tracking lost* (a notice with the reason, a saved copy of the first bad frame) and:
+
+* **if it was guiding and the drift is known** (the guider's `DriftModel`: the Theil-Sen slope of position minus the motion the guider's own pulses caused, at least 20 samples over at least 60 s of good guiding, over a window of 10 minutes, capped at 6 px/s) it starts **dead reckoning**: the guider carries on with a virtual position = the last good position + the learned drift x the time + the motion of the pulses sent since. The sun model's outline follows the same estimate (`SunModel::set_position`), so it does not stand where the target was last seen while the target moves on;
+* otherwise the guider's pulses stop, guiding is paused with the calibration and the target held, and it **resumes by itself** when the tracker finds the target again (a lost tracker is re-seeded from a detection the model believes).
+
+Dead reckoning gives up after **45 minutes** (it was 15; see the darkness rule in section 4), or when the pulses have moved the picture by more than **twice the radius (at least 300 px)**, or when the mount stops tracking. *Why those numbers:* a total solar eclipse hides the Sun for up to 7.5 minutes and the guider has to carry through it; the drift is steady for that long (it is the mount's), so the error grows slowly (a learned drift wrong by 0.1 px/s is 45 px after 7.5 minutes). The old limit of 300 px of pulses would have cut guiding off after five minutes at a drift of a pixel a second, which a fine plate scale can show; a limit in units of the target's size does not depend on the scale. The limit is **not** a confidence measure; it is a safety stop.
+
+## 6. The guider
+
+* **Calibration** says which way each axis moves the picture and how fast. The calibrator looks at the target for 1.5 s, moves axis 1 for a set time at a set guide rate (re-issuing the command every 2.5 s, because the AM3 ends a guide command after 3 s), waits for the picture to settle, repeats for axis 2, and takes the median positions. The result is two unit vectors and two rates in pixels per second per 1x sidereal. **A calibration whose two axes are not within 25 degrees of perpendicular is refused**: on the real Moon a calibration made while the tracker followed a partial edge had the axes 128 degrees apart and every later pulse went the wrong way for a whole session. It is saved with the camera, the effective focal length, the pixel size, the binning and the mount's model, and comes back when those match (not for a simulated camera, not after 30 days, and it cannot know that the camera was turned in its holder, so a notice says to calibrate again after that).
+* **It corrects drift, not seeing.** It averages the position over a window (10 s; half of it is enough for the first judgement), leaves offsets inside a **dead band** alone (3 px, with a floor of 2.5 arcsec from the optical setup's scale, so seeing at a fine scale is not chased), and corrects a **fraction of the error** (gain 0.7) with a **gentle pulse** (0.2x sidereal), waiting for a fresh average (6 s) before judging again. An error over 20 px (floor 12 arcsec) is "big": 0.8x and longer pulses, and a re-check after 2 s instead of the full interval.
+* **Pulse length** is the correction divided by the calibrated rate at that guide speed, at least 100 ms, at most 1.5 s (3 s when big), sent in chunks of at most 2.5 s, one axis at a time. On the iOptron the pulse carries its **real length** (`Mount::guide_for`): the driver used to send a 2.5 s pulse and cut it short with a zero-length command, and the HAE69C did not stop when told, so a pulse meant to be 0.6 s moved the picture about four times too far and the guider swung (seen on the Moon, 2026-11-29).
+* **Feed-forward.** The correction aims where the target will be half way to the next judgement, using the learned unguided drift, so a constant drift does not leave a constant offset of drift x interval / gain.
+* **Lane recordings** change the exposure every few seconds; only the shortest unmasked lane is measured, in bursts with long gaps (sparse mode). The guider judges once per burst, and a large offset must be seen twice (within 150 s, about where it was) before it acts, because the scope was once seen sliding 400 px and coming back by itself.
+* **Divergence watchdog.** The guider remembers the averaged offset at each judgement. If the offset is larger than the one before it (by more than 15% plus 3 px) after pulses were sent for that one, three judgements in a row, and is above three dead bands, the guider says so and the engine stops guiding with a message (`guiding_diverged` event). Seeing and drift do not make three corrections in a row worse; a mount that moves the wrong way does (axes reversed by a pier flip that was not recalibrated, a restored calibration from the other side of the pier, a calibration that happened to look perpendicular but was made on a bad measurement). It costs about 20 to 40 s of wrong pulses before it stops. A healthy guider under seeing is never flagged in the closed-loop test.
+* **After a meridian flip** the picture turns over; `flipped_calibration` reverses both axis directions (rates unchanged) and the flip logic chooses between "unchanged" and "rotated" from where the target actually appears.
+
+## 7. Eclipses
+
+### A partial solar eclipse
+
+With the Moon over part of the disc *inside the frame*, the lit part's centroid is not the disc's centre (synthetic frames, R = 300 px, a bite a quarter of the diameter deep: the centre moves 37 px and the radius shrinks by 22 px in the simulated frames, more as the eclipse deepens, and a guider centring it walks the Sun out of the picture). When the lit area is under 94 percent of the optics' radius the centre comes from the disc's own edge: every sharp edge point names a centre at the optics' radius along the direction to the lit side (to the centroid of the lit samples in a 13 x 13 window around it, which is the normal to a degree or two; the brightness step alone says only which of eight octants), the points of the Sun's limb all name the same centre and the points of the bite (whose lit side is outside the Moon) name centres all over, the centre is where most agree (cells of 8 px, at least 30 points and an eighth of all), refined at the known radius on those points with the strays dropped. If no consensus is found the centroid is kept, as before.
+
+### The Moon's cut on the outline (`fit_occluder`, `OccluderModel`)
+
+The Moon's edge across the disc is fitted the same way with these differences: the points are the sharp edge points that lie more than 8 px inside the disc (at least 25), a RANSAC pre-filter (a circle within 20 percent of the Moon's expected radius, at least 25 inliers) discards stray ones, the votes go to a centre at the **Moon's apparent radius from the ephemeris** (its radius over the Sun's, about 0.90 to 1.07) on the **dark** side, at least 20 points must agree within 6 cells, and the fit is refused above an rms of 4 px (scaled by the square root of the disc's size over 300 px: the tolerances were found on a 300 px disc, and seeing and lunar relief are arcseconds, several pixels on a disc of 1,000 to 3,500 px) or if the circle is not 0.6 to 1.6 times the Sun's radius or does not cut the disc. The Sun's position is the sun model's and its radius is `radius_hint` (measured or from the optics), never the detector's own area radius (a thin crescent's area radius is the crescent's, which once put the Moon at half its size). It is fitted twice a second, whether or not the detector ran, and nothing is learned about the radius while the Moon is across the Sun (a free fit through the Sun's limb and the bite's has the wrong radius). On a meridian flip its place and speed are turned over with the picture.
+
+`OccluderModel` keeps the Moon's position **relative to the Sun** (so the drift of the whole picture does not enter it) and its speed (least squares over the newest 90 s of measurements, at least 3 over at least 4 s), and **carries it on through totality**, when nothing can be measured. A measurement more than a quarter radius from the prediction is set aside unless the next one agrees with it; the prediction is dropped after 20 minutes without a measurement; and a **whole, fully lit Sun seen on three detections in a row** (a detection with the lit area's radius at least 90 percent of the expected one and no bite found; a crescent's is under 70 percent) ends the eclipse and drops the Moon. The live view draws the Sun's whole disc dashed, the lit edge solid (the Sun's own arc away from the Moon and the Moon's arc inside the Sun: `web/src/eclipseShape.ts`) and the Moon's circle dashed amber, dotted once it is predicted.
+
+### Totality
+
+Nothing is lit, so the detector finds nothing, the tracker is lost after 2 s, and what keeps the Sun is section 5: dead reckoning on the drift learned *before* the eclipse (which therefore needs a minute of guiding before the Moon arrives: start guiding early), the outline following the dead-reckoned position, the Moon's cut carried on at its speed. In the end-to-end simulation (below) the outline stayed within 7 px of the true Sun through totality, the Moon within 6 px, and the Sun was held again after the last contact. The limits are the 45 minutes (7.5 minutes of totality is the longest possible, and the hand-over below a quarter of the light adds about 12 minutes either side) and the size-scaled pulse limit; the real weak point is **a drift that is not steady** (a polar alignment that is poor changes with the hour angle slowly; wind and flexure do not follow a model).
+
+### A lunar eclipse
+
+Earth's shadow has **no edge to speak of**: the picture darkens by a gradient. The sharp-edge rule keeps the detector from fitting it as a limb, the vote fit finds the Moon's centre from the part of its limb that is lit, and in the deep umbra (the Moon at a few percent of its brightness, nothing sharp left) the detector gives nothing and the model holds. In the simulation the tracker stays within 2 px of the Moon's centre as the shadow sweeps over it, is lost for the deep umbra, and recovers to within 1.5 px. *Limits:* a total lunar eclipse lasts up to 1 hour 40 minutes, far over the 15 minutes of dead reckoning, and the camera would see a dim disc if the exposure were raised; the intended use is to raise the exposure for totality, after which the detector sees the Moon again. The app does not do that by itself.
+
+## 8. What is assumed (and what breaks it)
+
+| Assumption | Where it is used | What breaks it |
+|---|---|---|
+| The optics' radius is right (focal length, Barlow, pixel size, binning, today's angular size) | the gates, the RANSAC prior, the occulted fits, the Moon's size | a wrong Barlow factor (the free fit then wins and the message says so); without optics the occulted and phase fits are off and the centroid is used |
+| The mount tracks at the right rate and its drift is steady for minutes | dead reckoning, feed-forward | a poor polar alignment, wind, a mount that stops tracking (then dead reckoning stops) |
+| The two axes are perpendicular and the calibration is current | every pulse | the camera was turned; a calibration made on a bad measurement (refused if the axes are far from 90 degrees; a camera turned by 90 degrees is *not* caught) |
+| The sky is darker than the target by a clear step | the threshold | haze or a bright daylight sky around a dim Moon (the looser rule handles 2:1), a bright sky with a dim limb |
+| Edges inside the disc are the Moon's or a bite's | the occulted fits | a large sunspot group or filament with a sharp edge and a short limb: the vote needs a consensus of at least 30 points, which a few features do not make |
+| One telescope pointing at one target in the frame | the detector | a second bright body in the frame (a planet near the Moon: the planet is a small blob, inside the disc's tolerance only if bright and near) |
+
+### What a real eclipse has that this page's machinery does not handle (yet)
+
+* **Annular eclipses** (the Moon smaller than the Sun): a thin ring has its centroid up to about half a radius from the Sun's centre, and the vote fit gives nothing for a ring under about 3 percent wide, so the fallback is the biased centroid with no flag. Untested, unhandled.
+* **Baily's beads and the diamond ring** (just before and after totality): a few bright points on the limb where the lit crescent is a thread; the detector will find a short arc or nothing, and the vote needs 30 points. Untested.
+* **Prominences and the chromosphere in H-alpha at totality** are bright enough to keep the picture's peak above the darkness test; the tracker then runs, finds no disc (the lit region is under the 50 samples `find_disc` needs) and fails, which has the same effect as darkness. The model's own test (3 percent of the mean) stops measurements. Untested on real prominence shapes.
+* **The user raises the exposure at totality** (they will, to see the corona): the darkness references restart, the detector sees corona and prominences, and a centre-only measurement within 3 percent of a radius from the prediction is accepted at weight 0.3, and eight consistent frames re-lock the model anywhere. Not tested; the safest practice is to leave the exposure alone for the guider, or to stop guiding for totality.
+* **The Moon's limb is not a circle** (mountains, libration, Baily's beads): the 4 px rms of the occluder fit (scaled) may reject real limbs, in which case the Moon's cut is simply not drawn.
+* **A restart or a camera drop mid-eclipse** loses the occluder model, the drift model and the calibration (the calibration is saved; the other two are not), so dead reckoning needs a minute of guiding before it can carry a totality.
+* **A meridian flip during the partial phase** is handled for the sun model, the guider's calibration and now the occluder; it has not been run through an eclipse.
+* **A calibration restored after a restart on the other side of the pier** has both axes reversed; the saved context has no pier side (the mount does not report one yet, #102), and there is no watchdog that stops a guider whose error grows after its pulses. The perpendicularity check does not see a pair of axes that are both reversed.
+* **Lunar totality** (up to 1 hour 40 minutes): for the Moon profile the outline is dropped after 10 s without a measurement (it was made for a scope slewed off the limb), and dead reckoning ends after 45 minutes (the outline rule does not apply while the picture is dark). Raise the exposure and the detector sees the Moon again, as above.
+
+## 9. How it is tested
+
+| What | Where | Needs |
+|---|---|---|
+| Limb fits on real H-alpha frames, RANSAC, the radius learning | `crates/tracking` unit tests | nothing |
+| The Moon by day on 14 real frames (limbs on every side, terminator, interior, no Moon) | `tests/moon_frames.rs` | nothing |
+| A solar eclipse on synthetic frames: the Sun's centre with a bite from four directions and three Moon sizes, the Moon's edge | `tests/eclipse.rs` | nothing |
+| The Moon at every phase and through a lunar eclipse, frames only | `eclipse_tests.rs: the_moons_centre_is_found_...` | nothing |
+| The Moon's cut model: speed, totality, gating, the end of the eclipse | `occluder.rs` unit tests | nothing |
+| **A whole solar eclipse through the engine on the simulators** (an 80 s guided lead-in, ingress, totality, egress; the true Sun and Moon are known): outline within 20 px, guider guiding and never swinging, Moon within 35 px then carried on, gone after the last contact | `eclipse_whole` (about 4 minutes) | `--ignored`, run in CI |
+| **A whole lunar eclipse through the engine** | `lunar_eclipse_whole` (about 2 minutes) | `--ignored`, run in CI |
+| The Sun side of a **6.5 minute totality** | `eclipse_long_totality` (about 10 minutes) | `--ignored`, run by hand |
+| Moon tracking at each phase, and the full run tables | `moon_tracking_stages`, `eclipse_run`, `lunar_eclipse_run`, `moon_stages` | `--ignored --nocapture`, diagnostics |
+
+**How flattering the simulation is** (the first review of this page listed these; they are the reasons to treat its numbers as a floor of confidence, not a measure): the simulated Moon is 10 percent bigger than the Sun (the real ratio is 0.90 to 1.07) and the production code even branches on the simulator to use that ratio; it crosses along the centre line only (no grazing or off-centre partial, no annular); it moves about 12 px/s at R = 300 where the real relative speed is about 0.16 px/s at that size (some 75 times too fast), so totality lasts about 5 s instead of 2 to 7.5 minutes and the learned speed is extrapolated over seconds, not minutes; the mount's drift is a constant 0.4 px/s with no periodic error, so the drift model is learned perfectly; there is no seeing on the Sun, no limb darkening on the Moon, a perfectly sharp limb with no mountains, black behind the Moon, and the whole disc is 300 px (the owner's are 1,000 to 3,500). The 6.5 minute test holds the Moon still, so it tests the Sun side only. The frames of `moon_frames.rs` are stored as the red channel every 8 px and enlarged by repetition, so they are noise-free blocks: the flatness and sharpness checks run on cleaner data than the sensor gives. The CI runs are wall-clock (the time constants are in seconds and the camera paces at 30 fps), so a slow runner changes the dynamics.
+
+**Numbers quoted on this page are measurements from a run, not guarantees.** The assertions are looser: the tracker within 12 px of the true Sun while a crescent is lit (progress 0.05 to 0.40), the outline within 20 px at all times, the guider guiding with an error under 40 px, the Moon within 35 px while measured and 60 px in totality; the lunar test 15 px and a radius within 25 px of 314. The measured values were about 1.5 px, 7 px, 5 px (2 px in egress), 6 px, 2 px and 1.5 px.
+
+The simulator (`crates/camera/src/simulator.rs`) draws the Sun, a phased Moon and a planet, with `sim_eclipse` (a Moon crossing the Sun, with prominences and a corona when the disc is covered) and `sim_lunar_eclipse` (Earth's shadow as a gradient); `spawn_with_sky` lets a test read where the simulated Sun really is. Its Moon is 10 percent bigger than the Sun so that totality lasts a few seconds in a run of a minute or two.
+
+## 10. Known weak points and open questions
+
+* **The Moon in the simulator is a pretty circle.** Real limbs have mountains, libration and atmospheric blur; the fits are tested on 14 real frames of one night, not on a range of Moons.
+* **No real eclipse yet.** Everything in section 7 is simulated (and the partial-eclipse limb fit on synthetic frames). The next partial solar eclipse is the test. The first review of this page (a Sonnet agent asked to attack it, 2026-11-29) found the weaknesses listed in sections 3, 4, 5 and 7 above; the ones that were bugs were fixed in the same pass, and the rest are written down here.
+* **Totality needs a minute of guiding first.** Without it the guider cannot dead-reckon, pauses, and the Sun drifts by the mount's own drift for the whole totality.
+* **Lunar totality is not handled for its full length** (a total lunar eclipse lasts up to 100 minutes, over the 45 minute limit; see above).
+* **Short arcs, wrong radius.** Fits at a fixed radius from a short arc turn a radius error into a centre error; the Moon's radius comes from the ephemeris and the Sun's from the optics, and each is only as good as the focal length entered.
+* **The Moon's cut is for display.** The guider does not use it; it uses the Sun's centre.
+* **The vote fits use 8 px cells and a 13 x 13 sample window** (48 px): thin crescents near 0.05 and 0.95 give nothing, and the centre of a crescent near 0.8 to 0.9 was 9 px off in y in the simulation.

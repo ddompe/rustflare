@@ -29,10 +29,11 @@ pub struct Startup {
     pub enabled: bool,
     pub camera: Option<(String, String)>,         // (driver, id)
     pub mount: Option<(String, Option<String>)>,  // (driver, serial device)
+    pub focuser: Option<(String, String)>,        // (driver, id)
 }
 
 impl Default for Startup {
-    fn default() -> Self { Startup { enabled: true, camera: None, mount: None } }
+    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None } }
 }
 
 /// Observer site, saved in the settings file under `site`. Longitude is east-positive.
@@ -126,6 +127,19 @@ impl Default for OpticsSettings {
 
 pub enum Command {
     ListCameras,
+    ListFocusers,
+    OpenFocuser { driver: String, id: String },
+    CloseFocuser,
+    /// Move to a position (`to`) or by a number of steps from where it is (`by`, negative is inward). One of the two.
+    FocuserMove { to: Option<u32>, by: Option<i32> },
+    FocuserHalt,
+    /// Remember the focuser's position for the active optical setup.
+    FocuserSavePosition,
+    /// Sweep the focuser across `span` steps either side of where it is in `points` steps, score each with the focus assist and go to the peak.
+    AutofocusStart { span: Option<u32>, points: Option<u32> },
+    AutofocusStop,
+    /// Settings the focuser keeps; fields left out stay as they are. `position` calls the current position that number (a new zero).
+    FocuserSettings { max_step: Option<u32>, backlash: Option<u32>, reverse: Option<bool>, beep: Option<bool>, position: Option<u32> },
     OpenCamera { driver: String, id: String },
     CloseCamera,
     SetControl { id: String, value: f64 },
@@ -133,7 +147,8 @@ pub enum Command {
     SetCooler { req: rustflare_core::CoolerRequest, immediate: bool },
     ConnectMount { driver: String, device: Option<String> },
     DisconnectMount,
-    MountTracking { enabled: bool, rate: Option<TrackingRate> },
+    /// `enabled: None` with a rate changes the rate only and leaves tracking as it is (on or off)
+    MountTracking { enabled: Option<bool>, rate: Option<TrackingRate> },
     MountSlew { axis: Axis, speed: f64 },
     MountStop,
     /// Moves the mount to its home (zero) position; the API asks for explicit confirmation.
@@ -382,8 +397,53 @@ fn reference_lane(specs: &[LaneSpec]) -> usize {
     specs.iter().enumerate().filter(|(_, l)| !l.mask_disc).min_by(|a, b| a.1.exposure_us.total_cmp(&b.1.exposure_us)).map_or(0, |(i, _)| i)
 }
 
+/// An open focuser and what is known of it between two polls.
+/// One autofocus sweep: positions to visit (rising, so every measurement is approached from the same side), a score for each, then the move to the peak.
+struct AutoFocus {
+    start: u32,
+    plan: Vec<u32>,
+    idx: usize,
+    phase: AfPhase,
+    /// Moves still to make before the phase ends (the first goes a little past, then to the target, so the last move is always upward).
+    moves: std::collections::VecDeque<u32>,
+    points: Vec<[f64; 3]>,
+    /// When the focus bursts that count began (seconds on the focus session's clock).
+    t0: f64,
+    phase_since: Instant,
+    best: Option<u32>,
+    message: String,
+}
+
+#[derive(Copy, Clone, PartialEq)]
+enum AfPhase { Moving, Settling(Instant), Measuring, Returning }
+
+/// Bursts averaged at each point, and the wait after a move for the picture to settle.
+const AF_BURSTS: usize = 2;
+const AF_SETTLE: Duration = Duration::from_millis(1200);
+/// A phase that takes longer than this has failed (a focuser that does not arrive, a picture that gives no score).
+const AF_TIMEOUT: Duration = Duration::from_secs(90);
+
+struct OpenFocuser {
+    driver: String,
+    id: String,
+    dev: Box<dyn rustflare_core::Focuser>,
+    target: Option<u32>,
+    settings: rustflare_core::FocuserSettings,
+    state: rustflare_core::FocuserState,
+}
+
 pub struct Engine {
     drivers: Vec<Box<dyn CameraDriver>>,
+    focuser_drivers: Vec<Box<dyn rustflare_core::FocuserDriver>>,
+    focuser: Option<OpenFocuser>,
+    occluder: crate::occluder::OccluderModel,
+    last_focuser_poll: Instant,
+    /// The detector's latest location of the target: when, whether it was a partial disc, its radius, and whether the occluder model has counted it yet.
+    /// The detector runs on every 20th analysis and the Moon fit twice a second: they do not fall on the same frame, so the model reads this.
+    last_detect: Option<(Instant, bool, f64, bool)>,
+    autofocus: Option<AutoFocus>,
+    autofocus_result: Option<AutofocusStatus>,
+    last_focuser_try: Instant,
     sky: SimSky,
     camera: Option<Box<dyn Camera>>,
     mount: Option<Box<dyn Mount>>,
@@ -411,6 +471,8 @@ pub struct Engine {
     flip: Option<FlipState>,
     last_flip: Option<Value>,
     cal_generation: u32,
+    /// the camera, optics and mount a restore of the saved guiding calibration was last tried for (once each)
+    cal_restore_tried: Option<crate::calstore::Context>,
     /// Debug aid: keep the frame (and what the software knew) whenever tracking is lost. Setting `debug.lost_frames`, on by default.
     save_lost: bool,
     /// Last trustworthy Sun measurement (with the frame size): held for the mask and overlays while clouds hide the limb.
@@ -446,6 +508,11 @@ pub struct Engine {
     /// A slow average of the picture's brightness while it was normal: when the picture falls far below it (a shadow over the telescope, thick cloud)
     /// the limb fit finds edges in noise and the Sun model followed them (2026-11-26: 400 px off in seconds, then 300 px of wrong corrections).
     bright_ref: f64,
+    /// Since when the tracker has been returning "held" (the fit jumped further than half a radius and was ignored)
+    held_since: Option<Instant>,
+    /// The engine's own darkness decision of the last analysis (with its hysteresis)
+    dark_now: bool,
+    last_occluder_fit: Instant,
     auto_flip: AutoFlip,
     /// Pointing and Sun position recorded shortly before the meridian by the automatic flip.
     auto_pre: Option<Value>,
@@ -530,6 +597,8 @@ pub struct Engine {
     radius_samples: std::collections::VecDeque<f64>,
     /// Median of those, used as the radius hint once it is stable: it fixes the radius-centre degeneracy of short arcs.
     measured_radius: Option<f64>,
+    /// consecutive partial-limb fits that agreed with the optics: a measured size is forgotten only after a run of them
+    radius_agree: u32,
     status: Status,
     status_tx: watch::Sender<Status>,
     preview_tx: SyncSender<Frame>,
@@ -559,6 +628,11 @@ pub struct Engine {
 
 /// Starts the engine thread.
 pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>, demand: Arc<preview::Demand>) -> (Handle, std::thread::JoinHandle<()>) {
+    spawn_with_sky(storage, stretch, demand, SimSky::new())
+}
+
+/// As `spawn`, with the simulated sky given: a test that holds a clone of it can read where the simulated Sun really is.
+pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>, demand: Arc<preview::Demand>, sky: SimSky) -> (Handle, std::thread::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel();
     let guide_params = load_guide_params(&storage);
     let mut first_status = Status::default();
@@ -567,7 +641,6 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
     let peak_stretch = Arc::new(std::sync::atomic::AtomicBool::new(first_status.profile == "planet"));
     let (status_tx, status_rx) = watch::channel(first_status.clone());
     let (jpeg_tx, jpeg_rx) = watch::channel(None);
-    let sky = SimSky::new();
     let corona: preview::SharedCorona = Default::default();
     let colour: preview::SharedColour = Default::default();
     {
@@ -589,6 +662,14 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
     // masters are loaded when a camera opens: each camera has its own (see `load_calibration_for_camera`)
     let engine = Engine {
         drivers: cams::drivers(sky.clone()),
+        focuser_drivers: rustflare_focuser::drivers(),
+        focuser: None,
+        occluder: Default::default(),
+        last_focuser_poll: Instant::now(),
+        last_detect: None,
+        autofocus: None,
+        autofocus_result: None,
+        last_focuser_try: Instant::now(),
         sky,
         camera: None,
         mount: None,
@@ -609,6 +690,7 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
         flip: None,
         auto_flip: crate::config::read(storage.config_file()).get("auto_flip").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
         cal_generation: 0,
+        cal_restore_tried: None,
         sun_model: { let mut m = crate::sunmodel::SunModel::default(); m.set_gate_floor(model_gate_floor(first_status.profile)); m },
         drift_model: DriftModel::default(),
         dead: None,
@@ -631,6 +713,9 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
         last_lost_saved: None,
         last_exposure_change: Instant::now(),
         bright_ref: 0.0,
+        held_since: None,
+        dark_now: false,
+        last_occluder_fit: Instant::now(),
         auto_pre: None,
         last_capture: None,
         resume_after_flip: None,
@@ -690,6 +775,7 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
         planet_target: crate::config::read(storage.config_file()).get("planet_target").and_then(|v| v.as_str()).and_then(rustflare_tracking::bodies::Body::from_id),
         radius_samples: Default::default(),
         measured_radius: None,
+        radius_agree: 0,
         storage,
         status: first_status,
         status_tx,
@@ -773,6 +859,8 @@ impl Engine {
             self.poll_stack();
             self.auto_connect_tick();
             self.poll_mount();
+            self.poll_focuser();
+            self.step_autofocus();
             self.step_goto();
             self.step_flip();
             self.step_auto_flip();
@@ -868,8 +956,12 @@ impl Engine {
 
     /// Tracks the radius measured from partial-disc limb fits that disagree with the optics.
     fn learn_radius(&mut self, sun: Option<&SunLocation>) {
+        // a free fit through the edge points of an eclipsed disc (the Sun's limb and the bite's) has the wrong radius: nothing is learned while the Moon
+        // is across the Sun
+        if self.status.occluder.is_some() { self.radius_samples.clear(); return; }
         match sun {
             Some(s) if s.partial && s.radius_from_optics == Some(false) => {
+                self.radius_agree = 0;
                 self.radius_samples.push_back(s.radius);
                 if self.radius_samples.len() > 30 {
                     self.radius_samples.pop_front();
@@ -881,9 +973,13 @@ impl Engine {
                 }
             }
             Some(s) if s.partial && s.radius_from_optics == Some(true) => {
-                // the optics are consistent with the data: nothing to correct
-                self.radius_samples.clear();
-                self.measured_radius = None;
+                // the optics are consistent with the data: nothing to correct, once that has held for a while (one fit that
+                // happens to agree must not make a suggestion vanish a few seconds after it appeared)
+                self.radius_agree += 1;
+                if self.radius_agree >= 20 {
+                    self.radius_samples.clear();
+                    self.measured_radius = None;
+                }
             }
             _ => {}
         }
@@ -1174,7 +1270,7 @@ impl Engine {
             let rec = json!({ "pre": f.pre, "slew_s": f.slew_s, "total_s": total, "image_turned_over": f.centre.map(|c| c.1), "target_px": f.centre.map(|c| c.0), "post_error_px": post_error_px, "result": result });
             let _ = crate::config::set(self.storage.config_file(), "last_flip", rec.clone());
             self.event("flip_done", rec.clone());
-            if f.centre.is_some_and(|c| c.1) { self.sun_model.flipped(); }
+            if f.centre.is_some_and(|c| c.1) { self.sun_model.flipped(); self.occluder.flipped(); }
             self.last_flip = Some(rec);
         }
         self.status.flip = None;
@@ -1191,6 +1287,7 @@ impl Engine {
     /// Follows a flip assist: slew, solar tracking back on, then centre the Sun at its pre-flip place.
     fn step_flip(&mut self) {
         let noun = self.noun();
+        let gp = self.effective_guide_params();
         let Some(f) = self.flip.as_mut() else { return };
         if f.last_check.elapsed() < Duration::from_secs(1) {
             return;
@@ -1247,7 +1344,7 @@ impl Engine {
                                 None => self.finish_flip(format!("the mount {} but there is no guiding calibration: centre the {} by hand and calibrate", if rotated { "turned over" } else { "did not turn over" }, noun), None),
                                 Some(cal) => {
                                     self.status.guiding.target = Some((target.x, target.y));
-                                    self.guide = GuideState::Guiding(Guider::new(target, cal, self.guide_params));
+                                    self.guide = GuideState::Guiding(Guider::new(target, cal, gp));
                                     self.drift_model.clear();
                                     self.dead = None;
                                     f.phase = "centring";
@@ -1265,7 +1362,7 @@ impl Engine {
                         let (Some(cal), Some((t, _))) = (self.calibration, f.centre) else { return self.finish_flip("recalibrated, but the target is unknown".into(), None) };
                         let target = Vec2::new(t.0, t.1);
                         self.status.guiding.target = Some(t);
-                        self.guide = GuideState::Guiding(Guider::new(target, cal, self.guide_params));
+                        self.guide = GuideState::Guiding(Guider::new(target, cal, gp));
                         self.drift_model.clear();
                         self.dead = None;
                         f.good_since = None;
@@ -1310,6 +1407,7 @@ impl Engine {
     }
 
     fn publish(&mut self) {
+        self.refresh_focuser_status(); // the active optical setup (and where it was in focus) may have changed
         self.refresh_optics();
         self.refresh_ntp(false);
         {
@@ -1494,6 +1592,129 @@ impl Engine {
                 }
                 Ok(json!(list))
             }
+            Command::ListFocusers => {
+                let mut list = vec![];
+                for d in &self.focuser_drivers {
+                    match d.enumerate() {
+                        Ok(f) => list.extend(f),
+                        Err(e) => log::debug!("focuser driver {}: {e}", d.name()),
+                    }
+                }
+                Ok(json!(list))
+            }
+            Command::OpenFocuser { driver, id } => {
+                self.close_focuser();
+                self.open_focuser(&driver, &id)?;
+                if driver != "simulator" {
+                    self.startup.focuser = Some((driver, id));
+                    self.save_startup();
+                }
+                Ok(json!({}))
+            }
+            Command::CloseFocuser => {
+                self.close_focuser();
+                self.startup.focuser = None; // closing on purpose: do not reopen it by itself
+                self.save_startup();
+                Ok(json!({}))
+            }
+            Command::FocuserSavePosition => {
+                let name = self.setups.active.clone().ok_or("no optical setup is active: choose or save one first (More, Optical setup)")?;
+                let f = self.focuser.as_mut().ok_or("no focuser open")?;
+                let pos = f.dev.state().map_err(s)?.position;
+                let mut next = self.setups.clone();
+                next.set_focuser_position(&name, pos)?;
+                next.persist(self.storage.config_file())?;
+                self.setups = next;
+                self.event("focuser_position_saved", json!({ "setup": name, "position": pos }));
+                self.refresh_focuser_status();
+                self.publish();
+                Ok(json!({ "setup": name, "position": pos }))
+            }
+            Command::AutofocusStart { span, points } => {
+                self.require_no_recording("autofocus does not start")?;
+                if self.autofocus.is_some() { return Err("autofocus is already running".into()); }
+                if self.camera.is_none() { return Err("no camera open: autofocus judges the picture".into()); }
+                let f = self.focuser.as_mut().ok_or("no focuser open")?;
+                if f.state.hand_control { return Err("the focuser is being turned by its hand controller".into()); }
+                let span = span.unwrap_or(400).clamp(20, 5000);
+                let n = points.unwrap_or(9).clamp(5, 21) as usize;
+                let pos = f.dev.state().map_err(s)?.position;
+                let lo = pos.saturating_sub(span);
+                let hi = (pos + span).min(f.settings.max_step);
+                if hi <= lo { return Err("there is no room to sweep here: move the focuser away from its end".into()); }
+                let mut plan: Vec<u32> = (0..n).map(|i| lo + ((hi - lo) as f64 * i as f64 / (n - 1) as f64).round() as u32).collect();
+                plan.dedup();
+                let margin = f.settings.backlash.max(100);
+                let mut moves = std::collections::VecDeque::new();
+                if lo > 0 { moves.push_back(lo.saturating_sub(margin)); }
+                moves.push_back(plan[0]);
+                if self.focus.is_none() {
+                    let now = Instant::now();
+                    self.focus = Some(FocusState { started: now, last_scored: now - Duration::from_secs(1), burst_started: now, burst: vec![], live: None, history: vec![], window: None });
+                    self.status.focus = FocusStatus { enabled: true, ..Default::default() };
+                }
+                self.event("autofocus_start", json!({ "from": pos, "lo": plan[0], "hi": plan[plan.len() - 1], "points": plan.len() }));
+                self.autofocus = Some(AutoFocus { start: pos, plan, idx: 0, phase: AfPhase::Moving, moves, points: vec![], t0: 0.0, phase_since: Instant::now(), best: None, message: "Moving to the start of the sweep".into() });
+                self.autofocus_result = None;
+                self.refresh_focuser_status();
+                self.publish();
+                Ok(json!({}))
+            }
+            Command::AutofocusStop => {
+                if self.autofocus.is_none() { return Err("autofocus is not running".into()); }
+                self.finish_autofocus("stopped", "Stopped; the focuser stays where it is.");
+                if let Some(f) = self.focuser.as_mut() { let _ = f.dev.halt(); f.target = None; }
+                Ok(json!({}))
+            }
+            Command::FocuserMove { to, by } => {
+                self.require_no_recording("the focuser does not move")?;
+                if self.autofocus.is_some() { return Err("autofocus is running: stop it first".into()); }
+                let f = self.focuser.as_mut().ok_or("no focuser open")?;
+                if f.state.hand_control { return Err("the focuser is being turned by its hand controller".into()); }
+                let from = f.dev.state().map_err(s)?.position;
+                let target = match (to, by) {
+                    (Some(t), None) => t,
+                    (None, Some(b)) => (from as i64 + b as i64).clamp(0, f.settings.max_step as i64) as u32,
+                    _ => return Err("say where to (to) or how far (by)".into()),
+                };
+                f.dev.move_to(target).map_err(s)?;
+                f.target = Some(target);
+                f.state.moving = true;
+                self.event("focuser_move", json!({ "from": from, "to": target }));
+                self.last_focuser_poll = Instant::now() - Duration::from_secs(10);
+                self.refresh_focuser_status();
+                Ok(json!({ "from": from, "target": target }))
+            }
+            Command::FocuserHalt => {
+                if self.autofocus.is_some() { self.finish_autofocus("stopped", "Stopped; the focuser stays where it is."); }
+                let f = self.focuser.as_mut().ok_or("no focuser open")?;
+                f.dev.halt().map_err(s)?;
+                f.target = None;
+                self.last_focuser_poll = Instant::now() - Duration::from_secs(10);
+                Ok(json!({}))
+            }
+            Command::FocuserSettings { max_step, backlash, reverse, beep, position } => {
+                if position.is_some() { self.require_no_recording("a new zero is not set")?; }
+                let f = self.focuser.as_mut().ok_or("no focuser open")?;
+                let mut want = f.settings;
+                if let Some(v) = max_step { want.max_step = v; }
+                if let Some(v) = backlash { want.backlash = v; }
+                if let Some(v) = reverse { want.reverse = v; }
+                if let Some(v) = beep { want.beep = v; }
+                if want != f.settings {
+                    f.dev.set_settings(&want).map_err(s)?;
+                    f.settings = f.dev.settings().map_err(s)?;
+                }
+                if let Some(p) = position {
+                    f.dev.set_position(p).map_err(s)?;
+                    self.event("focuser_zero", json!({ "position": p }));
+                }
+                self.last_focuser_poll = Instant::now() - Duration::from_secs(10);
+                self.poll_focuser();
+                self.refresh_focuser_status(); // the settings changed even when the position did not
+                self.publish();
+                Ok(json!({}))
+            }
             Command::OpenCamera { driver, id } => {
                 self.require_idle()?;
                 self.open_camera(&driver, &id)?;
@@ -1513,7 +1734,13 @@ impl Engine {
             Command::SetControl { id, value } => {
                 let cam = self.camera.as_mut().ok_or("no camera open")?;
                 cam.set_control(&id, value).map_err(s)?;
-                if id == CTRL_EXPOSURE_US { self.last_exposure_change = Instant::now(); }
+                if id == CTRL_EXPOSURE_US || id == "gain" {
+                    // what "normal light" is changed with it: the references of the darkness tests start again (they never recovered from a lower exposure
+                    // before: the picture stayed "dark" for good)
+                    self.last_exposure_change = Instant::now();
+                    self.bright_ref = 0.0;
+                                self.good_level = None;
+                }
                 if let Some(c) = self.status.camera.as_mut().and_then(|c| c.controls.iter_mut().find(|c| c.id == id)) {
                     c.value = value.clamp(c.min, c.max);
                 }
@@ -1568,7 +1795,20 @@ impl Engine {
                 self.save_startup();
                 Ok(json!({}))
             }
-            Command::MountTracking { enabled, rate } => {
+            Command::MountTracking { enabled: None, rate } => {
+                // only the rate: a mount that is not tracking stays that way
+                let Some(want) = rate else { return Err("say whether tracking is on or off, or which rate".into()) };
+                let was_on = self.mount_tracking;
+                let m = self.mount.as_mut().ok_or("no mount connected")?;
+                m.set_tracking_rate(want).map_err(s)?;
+                self.mount_rate = want;
+                // some mounts start tracking when given a rate: put it back
+                if !was_on && m.state().ok().and_then(|st| st.tracking) == Some(true) {
+                    m.set_tracking(false).map_err(s)?;
+                }
+                Ok(json!({}))
+            }
+            Command::MountTracking { enabled: Some(enabled), rate } => {
                 if enabled {
                     self.require_not_parked()?;
                 }
@@ -1798,6 +2038,10 @@ impl Engine {
                     if self.tracker.is_none() {
                         // and so does the model's estimate: it would refuse a target of another size (the gates are fractions of the radius)
                         self.sun_model.reset();
+        self.occluder.reset();
+        self.status.occluder = None;
+        self.bright_ref = 0.0;
+        self.good_level = None;
                         self.status.sun = None;
                         self.corona.lock().unwrap().sun = None;
                     }
@@ -1805,6 +2049,8 @@ impl Engine {
                 if p == "other" && self.tracker.is_none() {
                     // nothing is assumed about the target: the Sun's outline, mask and chips go away with the detector
                     self.sun_model.reset();
+        self.occluder.reset();
+        self.status.occluder = None;
                     self.status.sun = None;
                     self.corona.lock().unwrap().sun = None;
                 }
@@ -1883,6 +2129,8 @@ impl Engine {
                 self.stop_guiding_quietly();
                 self.tracker = None;
                 self.sun_model.reset();
+        self.occluder.reset();
+        self.status.occluder = None;
                 self.status.tracking = None;
                 self.status.sun = None;
                 self.last_frame = None;
@@ -2020,7 +2268,9 @@ impl Engine {
                 self.stop_guiding_quietly();
                 let p = t.position();
                 self.tracker = Some(t);
-                self.sun_model.reset(); // the tracker's circle starts the model afresh
+                self.sun_model.reset();
+        self.occluder.reset();
+        self.status.occluder = None; // the tracker's circle starts the model afresh
                 self.lost = false;
                 Ok(json!({}))
             }
@@ -2045,7 +2295,7 @@ impl Engine {
                 };
                 self.status.guiding.target = Some((pos.x, pos.y));
                 self.event("guiding_start", json!({ "target": [pos.x, pos.y], "centred": center }));
-                self.guide = GuideState::Guiding(Guider::new(pos, self.calibration.unwrap(), self.guide_params));
+                self.guide = GuideState::Guiding(Guider::new(pos, self.calibration.unwrap(), self.effective_guide_params()));
                 self.drift_model.clear();
                 self.dead = None;
                 Ok(json!({}))
@@ -2410,8 +2660,34 @@ impl Engine {
         self.mount_pointing = self.mount.as_mut().and_then(|m| m.equatorial().ok().flatten()).map(|p| (p, Instant::now()));
     }
 
+    /// The camera, optics and mount a guiding calibration belongs to (None until there is a camera and a mount).
+    fn cal_context(&self) -> Option<crate::calstore::Context> {
+        let cam = self.status.camera.as_ref()?;
+        // a simulated camera is the same one every time and means nothing on the sky: nothing is saved for it or restored to it
+        if cam.driver == "simulator" { return None; }
+        let m = self.mount.as_ref()?;
+        let o = &self.status.optics;
+        Some(crate::calstore::Context::new(&cam.name, o.effective_focal_mm, o.pixel_size_um, o.binning, &m.info()))
+    }
+
+    /// A guiding calibration saved for this camera, optics and mount comes back when none is in use (after a restart, or a mount that
+    /// came back on USB), tried once for each such set-up. It cannot know whether the camera was turned in its holder since.
+    fn maybe_restore_calibration(&mut self) {
+        if self.calibration.is_some() || !matches!(self.guide, GuideState::Off) { return; }
+        let Some(ctx) = self.cal_context() else { return };
+        if self.cal_restore_tried.as_ref() == Some(&ctx) { return; }
+        self.cal_restore_tried = Some(ctx.clone());
+        let now = chrono::Utc::now().timestamp();
+        let Some((cal, at)) = crate::calstore::load(self.storage.config_file(), &ctx, now) else { return };
+        self.calibration = Some(cal);
+        let when = chrono::DateTime::from_timestamp(at, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+        self.event("calibration_restored", json!({ "at": at }));
+        self.notice("info", format!("The guiding calibration from {when} is in use again (same camera, telescope and mount). Calibrate again if the camera was turned since."));
+    }
+
     fn poll_mount(&mut self) {
         self.check_link();
+        self.maybe_restore_calibration();
         if self.mount.is_none() || self.last_mount_poll.elapsed() < Duration::from_secs(2) {
             return;
         }
@@ -2482,6 +2758,13 @@ impl Engine {
                 }
             }
             None => {}
+        }
+    }
+
+    /// The mount is back: the "lost contact, reconnecting" message was true a moment ago and is not any more.
+    fn clear_lost_mount_message(&mut self) {
+        if self.status.error.as_deref().is_some_and(|e| e.starts_with("lost contact with the mount")) {
+            self.status.error = None;
         }
     }
 
@@ -2770,11 +3053,14 @@ impl Engine {
     /// Never switches on mount tracking.
     fn auto_connect_tick(&mut self) {
         let Some(until) = self.auto_until else { return };
-        if !self.startup.enabled || Instant::now() > until {
+        if !self.startup.enabled {
             self.auto_until = None;
             return;
         }
-        if self.last_auto_try.elapsed() < Duration::from_secs(5) {
+        // Looking for the remembered camera and mount goes on after the first minutes, only more slowly: a device that lost its power or was plugged in
+        // later (the camera ran out of battery on 2026-11-29) is picked up when it is back, without anyone opening the app and pressing Connect.
+        let patient = Instant::now() > until;
+        if self.last_auto_try.elapsed() < Duration::from_secs(if patient { 20 } else { 5 }) {
             return;
         }
         self.last_auto_try = Instant::now();
@@ -2794,6 +3080,8 @@ impl Engine {
                     if self.mount.is_none() && self.startup.mount.is_some() {
                         self.adopt_mount(m);
                         log::info!("reconnected mount over Bluetooth (tracking stays off)");
+                        self.event("mount_reconnected", json!({ "driver": "bluetooth" }));
+                        self.clear_lost_mount_message();
                         changed = true;
                     }
                 }
@@ -2815,7 +3103,7 @@ impl Engine {
                     if spawned.is_ok() { self.pending_mount = Some(rx); }
                 } else {
                 match self.connect_mount(&driver, device.as_deref()) {
-                    Ok(()) => { log::info!("reconnected mount {driver} {device:?} (tracking stays off)"); changed = true; }
+                    Ok(()) => { log::info!("reconnected mount {driver} {device:?} (tracking stays off)"); self.event("mount_reconnected", json!({ "driver": driver })); self.clear_lost_mount_message(); changed = true; }
                     Err(e) => log::debug!("auto mount {driver}: {e}"),
                 }
                 }
@@ -2830,9 +3118,198 @@ impl Engine {
         }
     }
 
+    /// The focuser must not turn while frames are being taken (the focus would change under them).
+    fn require_no_recording(&self, what: &str) -> Result<(), String> {
+        match &self.job {
+            Job::Capture(_) | Job::Darks(_) | Job::Flats(_) | Job::Prominence(_) => Err(format!("{what} while a recording runs: it would spoil the frames being taken (stop the recording first)")),
+            _ => Ok(()),
+        }
+    }
+
+    fn open_focuser(&mut self, driver: &str, id: &str) -> Result<(), String> {
+        let d = self.focuser_drivers.iter().find(|d| d.name() == driver).ok_or_else(|| format!("no focuser driver {driver}"))?;
+        let mut dev = d.open(id).map_err(s)?;
+        let settings = dev.settings().map_err(s)?;
+        let state = dev.state().map_err(s)?;
+        log::info!("focuser {driver}/{id} open: {} at {}", dev.name(), state.position);
+        self.event("focuser_open", json!({ "driver": driver, "id": id, "name": dev.name(), "position": state.position }));
+        self.focuser = Some(OpenFocuser { driver: driver.into(), id: id.into(), dev, target: None, settings, state });
+        self.refresh_focuser_status();
+        Ok(())
+    }
+
+    fn close_focuser(&mut self) {
+        self.focuser = None;
+        self.status.focuser = None;
+    }
+
+    fn refresh_focuser_status(&mut self) {
+        self.status.focuser = self.focuser.as_ref().map(|f| crate::status::FocuserStatus {
+            driver: f.driver.clone(),
+            id: f.id.clone(),
+            name: f.dev.name(),
+            position: f.state.position,
+            target: f.target,
+            moving: f.state.moving,
+            hand_control: f.state.hand_control,
+            temperature_c: f.state.temperature_c,
+            max_step: f.settings.max_step,
+            hardware_max_step: f.dev.hardware_max_step(),
+            backlash: f.settings.backlash,
+            reverse: f.settings.reverse,
+            beep: f.settings.beep,
+            setup: self.setups.active.clone(),
+            setup_position: self.setups.active_setup().and_then(|s| s.focuser_position),
+            autofocus: self.autofocus_status(),
+        });
+    }
+
+    fn autofocus_status(&self) -> Option<AutofocusStatus> {
+        match &self.autofocus {
+            Some(a) => Some(AutofocusStatus { state: "running".into(), message: a.message.clone(), step: a.idx.min(a.plan.len()), of: a.plan.len(), points: a.points.clone(), best: a.best, start: a.start }),
+            None => self.autofocus_result.clone(),
+        }
+    }
+
+    /// Ends the sweep with a state and a message that stay on the screen until the next one.
+    fn finish_autofocus(&mut self, state: &str, message: &str) {
+        if let Some(a) = self.autofocus.take() {
+            self.event("autofocus_end", json!({ "state": state, "message": message, "best": a.best, "points": a.points }));
+            self.autofocus_result = Some(AutofocusStatus { state: state.into(), message: message.into(), step: a.points.len(), of: a.plan.len(), points: a.points, best: a.best, start: a.start });
+            self.refresh_focuser_status();
+            self.publish();
+        }
+    }
+
+    /// Where the sweep goes next. Called from the loop; cheap when nothing is due.
+    fn step_autofocus(&mut self) {
+        let Some(mut a) = self.autofocus.take() else { return };
+        let fail = if self.focuser.is_none() { Some("The focuser stopped answering.") }
+            else if self.camera.is_none() || self.focus.is_none() { Some("Focus assist was switched off or the camera closed.") }
+            else if self.require_no_recording("").is_err() { Some("A recording started: the focuser must not move under it.") }
+            else if self.focuser.as_ref().map_or(false, |f| f.state.hand_control) { Some("The focuser is being turned with its hand controller.") }
+            else if a.phase_since.elapsed() > AF_TIMEOUT { Some("Timed out waiting for the focuser or for a score (is the target in view, the cap off, the exposure right?).") }
+            else { None };
+        if let Some(m) = fail {
+            self.autofocus = Some(a);
+            self.finish_autofocus("failed", m);
+            return;
+        }
+        let moving = self.focuser.as_ref().map_or(false, |f| f.target.is_some() || f.state.moving);
+        let mut changed = false;
+        match a.phase {
+            AfPhase::Moving | AfPhase::Returning if !moving => {
+                if let Some(t) = a.moves.pop_front() {
+                    let f = self.focuser.as_mut().unwrap();
+                    match f.dev.move_to(t) {
+                        Ok(()) => { f.target = Some(t); f.state.moving = true; self.last_focuser_poll = Instant::now() - Duration::from_secs(10); }
+                        Err(e) => { let m = format!("The focuser refused a move: {e}"); self.autofocus = Some(a); self.finish_autofocus("failed", &m); return; }
+                    }
+                } else if a.phase == AfPhase::Moving {
+                    a.phase = AfPhase::Settling(Instant::now() + AF_SETTLE);
+                    a.message = format!("Point {} of {}: letting the picture settle", a.idx + 1, a.plan.len());
+                    changed = true;
+                } else {
+                    let m = a.message.clone();
+                    let st = if a.best.is_some() { "done" } else { "failed" };
+                    self.autofocus = Some(a);
+                    self.finish_autofocus(st, &m);
+                    return;
+                }
+            }
+            AfPhase::Settling(until) if Instant::now() >= until => {
+                let f = self.focus.as_mut().unwrap();
+                let now = Instant::now();
+                f.burst.clear();
+                f.burst_started = now;
+                a.t0 = now.duration_since(f.started).as_secs_f64();
+                a.phase = AfPhase::Measuring;
+                a.phase_since = now;
+                a.message = format!("Point {} of {}: measuring", a.idx + 1, a.plan.len());
+                changed = true;
+            }
+            AfPhase::Measuring => {
+                let f = self.focus.as_ref().unwrap();
+                let fresh: Vec<[f64; 3]> = f.history.iter().filter(|h| h[0] > a.t0).copied().collect();
+                if fresh.len() >= AF_BURSTS {
+                    let k = fresh.len() as f64;
+                    let score = fresh.iter().map(|h| h[1]).sum::<f64>() / k;
+                    let err = fresh.iter().map(|h| h[2]).fold(0.0, f64::max) / k.sqrt();
+                    let pos = self.focuser.as_ref().map_or(a.plan[a.idx], |f| f.state.position);
+                    a.points.push([pos as f64, score, err]);
+                    a.idx += 1;
+                    a.phase_since = Instant::now();
+                    if a.idx < a.plan.len() {
+                        a.moves.push_back(a.plan[a.idx]);
+                        a.phase = AfPhase::Moving;
+                        a.message = format!("Moving to point {} of {}", a.idx + 1, a.plan.len());
+                    } else {
+                        // analysis: the sharpest point, refined by a parabola through it and its neighbours
+                        let backlash = self.focuser.as_ref().map_or(0, |f| f.settings.backlash);
+                        let (target, msg) = analyse_sweep(&a.points, a.start);
+                        let margin = backlash.max(100);
+                        let from = self.focuser.as_ref().map_or(0, |f| f.state.position);
+                        match target {
+                            Some(t) => {
+                                a.best = Some(t);
+                                if t < from { a.moves.push_back(t.saturating_sub(margin)); }
+                                a.moves.push_back(t);
+                            }
+                            None => { if a.start < from { a.moves.push_back(a.start.saturating_sub(margin)); } a.moves.push_back(a.start); }
+                        }
+                        a.message = msg;
+                        a.phase = AfPhase::Returning;
+                    }
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+        self.autofocus = Some(a);
+        if changed { self.refresh_focuser_status(); self.publish(); }
+    }
+
+    /// Reads the focuser (four times a second while it moves, every two seconds otherwise) and publishes what changed. A focuser that stops
+    /// answering is dropped with a notice, and the remembered one is tried again every few seconds.
+    fn poll_focuser(&mut self) {
+        let Some(f) = self.focuser.as_mut() else {
+            if self.startup.enabled && self.last_focuser_try.elapsed() >= Duration::from_secs(5) {
+                self.last_focuser_try = Instant::now();
+                if let Some((driver, id)) = self.startup.focuser.clone() {
+                    if self.open_focuser(&driver, &id).is_ok() { self.publish(); }
+                }
+            }
+            return;
+        };
+        let every = if f.state.moving || f.target.is_some() { Duration::from_millis(250) } else { Duration::from_secs(2) };
+        if self.last_focuser_poll.elapsed() < every { return; }
+        self.last_focuser_poll = Instant::now();
+        match f.dev.state() {
+            Ok(st) => {
+                let changed = st.position != f.state.position || st.moving != f.state.moving || st.hand_control != f.state.hand_control || st.temperature_c.map(|t| (t * 10.0).round()) != f.state.temperature_c.map(|t| (t * 10.0).round());
+                if f.target.is_some() && !st.moving {
+                    f.target = None; // it is there
+                }
+                f.state = st;
+                if changed {
+                    self.refresh_focuser_status();
+                    self.publish();
+                }
+            }
+            Err(e) => {
+                let name = f.dev.name();
+                self.close_focuser();
+                self.notice("error", format!("The focuser ({name}) stopped answering ({e}). It is reconnected by itself when it is back."));
+                self.publish();
+            }
+        }
+    }
+
     fn close_camera(&mut self) {
         self.cooler_warmup = None;
         self.sun_model.reset();
+        self.occluder.reset();
+        self.status.occluder = None;
         self.camera = None;
         self.focus = None;
         self.status.focus = FocusStatus::default();
@@ -2871,12 +3348,26 @@ impl Engine {
 
     fn camera_failed(&mut self, e: Error) {
         log::error!("camera failed: {e}");
+        // say what the drop took with it before it is gone: the recording, the tracker and the guiding all stop, and the Sun is no longer held
+        let was = [
+            match &self.job { Job::Capture(_) => Some("the recording"), Job::Darks(_) => Some("the darks"), Job::Flats(_) => Some("the flats"), Job::Prominence(_) => Some("the prominence pair"), _ => None },
+            self.tracker.is_some().then_some("tracking"),
+            matches!(self.guide, GuideState::Guiding(_) | GuideState::Calibrating(_)).then_some("guiding"),
+        ];
+        let stopped: Vec<&str> = was.into_iter().flatten().collect();
+        let reconnect = self.startup.enabled && self.startup.camera.is_some();
+        let text = format!(
+            "The camera stopped answering ({e}).{} {}",
+            if stopped.is_empty() { String::new() } else { format!(" Stopped with it: {}.", stopped.join(", ")) },
+            if reconnect { "It is being reconnected; start what you need again once the picture is back." } else { "Connect it again (Camera tab); automatic reconnecting is off." },
+        );
         self.abort_job("camera error");
         self.close_camera();
         if self.startup.enabled && self.startup.camera.is_some() {
             self.auto_until = Some(Instant::now() + Duration::from_secs(60));
         }
         self.status.error = Some(format!("camera error: {e}"));
+        self.notice("error", text);
         self.publish();
     }
 
@@ -3028,8 +3519,26 @@ impl Engine {
             let hint = self.radius_hint();
             let t_loc = Instant::now();
             let sun = if need_detect { detect_target(self.status.profile, &frame, hint, if self.sun_held || self.analysis_n % 10 == 0 { None } else { self.status.sun.as_ref() }) } else { None };
+            if let Some(l) = sun.as_ref() { self.last_detect = Some((Instant::now(), l.partial, l.radius, false)); }
             if need_detect {
                 self.status.perf.locate_ms = ema(self.status.perf.locate_ms, t_loc.elapsed().as_secs_f64() * 1000.0);
+            }
+            // the detector's fit of a disc the frame does not cut (the Moon across the Sun, the Moon's phase) corrects a tracker that has been drawn
+            // to the bite or the terminator instead (the tracker fits one circle to all the edge points and the bite's can win once it is deep)
+            if let (true, Some(l)) = (tracker_on, sun.as_ref()) {
+                let inside = l.pos.x - l.radius > 0.0 && l.pos.y - l.radius > 0.0 && l.pos.x + l.radius < frame.width as f64 && l.pos.y + l.radius < frame.height as f64;
+                if l.partial && l.radius_from_optics == Some(true) && inside {
+                    let off = self.tracker.as_ref().filter(|t| matches!(t.mode(), "limb" | "sun_disc")).map(|t| (t.position().pos - l.pos).len());
+                    if off.is_some_and(|o| o > 0.04 * l.radius) {
+                        if let Some(t) = self.tracker.as_mut() { t.reseed(l.pos, l.radius); }
+                        self.event("tracker_reseeded", json!({ "off_px": off, "to": [l.pos.x, l.pos.y] }));
+                    }
+                }
+            }
+            // the Moon's disc across the Sun: fitted twice a second, whether or not the detector ran
+            if analyse && self.last_occluder_fit.elapsed() >= Duration::from_millis(500) {
+                self.last_occluder_fit = Instant::now();
+                self.update_occluder(&frame, sun.as_ref(), now);
             }
             if analyse {
                 if need_detect {
@@ -3042,9 +3551,11 @@ impl Engine {
                 }
                 // darkness: much less light than the last minute or so, with the exposure unchanged
                 let settled = self.last_exposure_change.elapsed() > Duration::from_secs(20);
-                let dark = picture_is_dark(settled, self.bright_ref, mean);
+                let dark = picture_is_dark(settled, self.bright_ref, mean, self.dark_now);
+                self.dark_now = dark;
                 if settled && !dark {
-                    self.bright_ref = if self.bright_ref == 0.0 { mean } else { 0.998 * self.bright_ref + 0.002 * mean }; // about a minute
+                    // analysis runs at 10 Hz: 0.998 per analysis is about a minute
+                    self.bright_ref = if self.bright_ref == 0.0 { mean } else { 0.998 * self.bright_ref + 0.002 * mean };
                 }
                 let t_tr = Instant::now();
                 self.step_tracking(&frame, now, if tracker_on { None } else { sun }, hint, dark);
@@ -3113,6 +3624,67 @@ impl Engine {
     /// Feeds the one Sun model with a measurement (or `None`) and publishes its estimate. A cloud, a shadow or an eclipse makes
     /// a measurement jump or vanish, and nothing downstream may follow that: it gets the model's prediction, corrected only by
     /// measurements that agree with it.
+    /// The guide parameters in use. The dead band and the fast-correction threshold are set in pixels, which suited the Sun at about 1
+    /// arcsecond a pixel; at 0.28 arcsec a pixel the same numbers are ordinary seeing (a wobble of 2 arcseconds is 7 px), and the
+    /// guider chased it with fast pulses and went into a swing. Each has a floor in arcseconds, so a longer focal length does not
+    /// need them set by hand (an optical setup with a known scale is needed; without one the pixel values stand).
+    fn effective_guide_params(&self) -> GuideParams {
+        let mut p = self.guide_params;
+        if let Some(scale) = self.status.optics.scale_arcsec_per_px.filter(|s| *s > 0.0) {
+            p.deadband_px = p.deadband_px.max(2.5 / scale);
+            p.fast_above_px = p.fast_above_px.max(12.0 / scale);
+        }
+        p
+    }
+
+    /// In an eclipse, fits the Moon's edge across the Sun's disc (the bite) from this frame and feeds the model of where the Moon is against the Sun.
+    /// Only for the Sun's profiles, with the whole disc in the frame (a disc cut by the frame has no bite), and only when the Moon's size is
+    /// known: its apparent radius over the Sun's from the ephemeris (the simulator says its own).
+    fn update_occluder(&mut self, frame: &Frame, loc: Option<&SunLocation>, now: Instant) {
+        if !matches!(self.status.profile, "sun_ha" | "sun_white") { return; }
+        // The Sun's place and size for this: the model's (or the optics'), never the detector's own area radius, which for a thin crescent is
+        // the radius of the crescent and puts the Moon at the wrong size. Without either there is nothing to compare the frame with.
+        let sun = match (self.sun_model.current(), self.radius_hint()) {
+            (Some(m), Some(r)) => Some((m.pos, r)),
+            (None, Some(r)) => loc.map(|l| (l.pos, r)),
+            _ => None,
+        };
+        let Some((pos, radius)) = sun else { return };
+        let inside = pos.x - radius > 0.0 && pos.y - radius > 0.0 && pos.x + radius < frame.width as f64 && pos.y + radius < frame.height as f64;
+        let meas = if !inside {
+            None
+        } else {
+            let ratio = if self.status.camera.as_ref().is_some_and(|c| c.driver == "simulator") {
+                rustflare_camera::simulator::MOON_TO_SUN_RADIUS
+            } else {
+                let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                let day = chrono::Utc::now().format("%j").to_string().parse::<u32>().unwrap_or(1);
+                rustflare_tracking::bodies::angular_radius_arcsec(rustflare_tracking::bodies::Body::Moon, unix) / rustflare_tracking::solar::angular_radius_arcsec(day)
+            };
+            rustflare_tracking::tracker::fit_occluder(frame, pos, radius, Some(radius * ratio)).map(|(c, r, _)| (c - pos, r))
+        };
+        // The whole disc lit and nothing across it counts towards the end of the eclipse. The detector's area radius of a whole disc is a little under
+        // the optics' (limb darkening, the threshold): a tenth under still counts; a crescent's (under 70 percent) does not
+        // (each detection counts once, and only a recent one: the detector does not run on the frame of every Moon fit)
+        if let Some(d) = self.last_detect.as_mut() {
+            if !d.3 && d.0.elapsed() < Duration::from_secs(3) && meas.is_none() && !d.1 && d.2 >= 0.9 * radius { self.occluder.whole_sun_seen(); d.3 = true; }
+        }
+        self.occluder.update(now, meas);
+        // The model's own prediction says the Moon has left: further from the Sun than the two discs could touch (with a margin for its error).
+        // Independent of the detector seeing the whole Sun three times, which a slow machine or a noisy frame can delay.
+        if let Some((p, r)) = self.occluder.predict(now) {
+            if p.len() > 1.5 * (radius + r) { self.occluder.reset(); }
+        }
+    }
+
+    /// The Moon's disc in picture coordinates: the Sun model's place plus the Moon's place against the Sun.
+    fn refresh_occluder_status(&mut self, now: Instant) {
+        self.status.occluder = match (self.status.sun, self.occluder.current(now)) {
+            (Some(s), Some(o)) if matches!(self.status.profile, "sun_ha" | "sun_white") => Some(crate::status::OccluderStatus { x: s.pos.x + o.offset.x, y: s.pos.y + o.offset.y, r: o.radius, predicted: o.predicted }),
+            _ => None,
+        };
+    }
+
     fn feed_sun_model(&mut self, meas: Option<SunLocation>, now: Instant, dims: (u32, u32)) -> Option<crate::sunmodel::Estimate> {
         // the image moves on purpose while slewing, calibrating or pulsing: follow the measurements then
         let free = self.mount_state.slewing == Some(true) || self.goto.is_some() || self.flip.is_some() || now < self.manual_slew_until
@@ -3131,9 +3703,14 @@ impl Engine {
             self.last_sun_event = Instant::now();
             self.event(if self.sun_held { "sun_predicted" } else { "sun_measured_again" }, json!({ "estimate": est.map(|e| json!({ "x": e.sun.pos.x, "y": e.sun.pos.y, "r": e.sun.radius, "since_measured_s": e.since_measured_s })), "measurement": meas.map(|f| json!({ "x": f.pos.x, "y": f.pos.y, "r": f.radius })) }));
         }
-        let sun = est.map(|e| e.sun);
+        // The Moon's edge is often out of the frame (a long lens: the disc is bigger than the picture), and the scope is slewed over it:
+        // a prediction from a measurement of long ago would draw a circle that is nowhere near the Moon. Show only what was measured lately.
+        // (not while the picture is too dark to measure: the Moon in the Earth's shadow is dim, not gone, and the model goes on predicting)
+        let stale = self.status.profile == "moon" && !dark && !self.dark_now && est.is_some_and(|e| e.predicted && e.since_measured_s > 10.0);
+        let sun = if stale { None } else { est.map(|e| e.sun) };
         self.corona.lock().unwrap().sun = sun.as_ref().map(|s| (s.pos.x, s.pos.y, s.radius));
         self.status.sun = sun;
+        self.refresh_occluder_status(now);
         est
     }
 
@@ -3143,13 +3720,23 @@ impl Engine {
         let Some(t) = self.tracker.as_mut() else { return };
         // frames still in flight after an exposure change (or a lane switch) are over- or under-exposed: not a real loss
         let settling = self.last_exposure_change.elapsed() < Duration::from_secs(3);
-        let res = if dark { Err(TrackError::Dark) } else { t.update(frame) };
+        let mut res = if dark { Err(TrackError::Dark) } else { t.update(frame) };
+        // "held": the fit jumped by more than half a radius and was ignored. A flash of it is a shadow; seconds of it is a tracker that has lost
+        // the target (the picture turned over, the scope moved, it locked on to something else) and reported nothing wrong for ever
+        match &res {
+            Ok(p) if p.held => {
+                let since = *self.held_since.get_or_insert(now);
+                if now.duration_since(since) > Duration::from_secs(3) { res = Err(TrackError::NoLimb); }
+            }
+            _ => self.held_since = None,
+        }
         let mode = t.mode();
         let anchor = mode == "anchor";
         let dims = (frame.width, frame.height);
         match res {
             Err(_) if settling && !self.lost => {
                 if !anchor && !dark { let d = detector.or_else(|| detect_target(profile, frame, hint, prev.as_ref())); self.feed_sun_model(d, now, dims); }
+                else if !anchor { self.feed_sun_model(None, now, dims); }
             }
             Ok(p) => {
                 self.fail_since = None;
@@ -3169,7 +3756,7 @@ impl Engine {
                         log::info!("tracking found again: guiding resumed");
                         self.event("guiding_resumed", json!({ "target": [target.x, target.y] }));
                         self.status.guiding.target = Some((target.x, target.y));
-                        self.guide = GuideState::Guiding(Guider::new(target, cal, self.guide_params));
+                        self.guide = GuideState::Guiding(Guider::new(target, cal, self.effective_guide_params()));
                         self.drift_model.clear();
                         self.dead = None;
                         self.status.error = None;
@@ -3198,7 +3785,14 @@ impl Engine {
                     let d = detector.or_else(|| detect_target(profile, frame, hint, prev.as_ref()));
                     if let Some(est) = self.feed_sun_model(d, now, dims) {
                         if let Some(ts) = self.status.tracking.as_mut() { ts.x = est.sun.pos.x; ts.y = est.sun.pos.y; ts.radius = Some(est.sun.radius); }
+                        // the model believes a fresh detection: the tracker, which has failed or been held, starts again from it (it used to try again
+                        // from its stale place for ever, and a Sun that had moved by more than half a radius was never found)
+                        if !est.predicted {
+                            if let Some(t) = self.tracker.as_mut() { t.reseed(est.sun.pos, est.sun.radius); }
+                        }
                     }
+                } else if !anchor {
+                    self.feed_sun_model(None, now, dims); // the model goes on predicting while the picture is too dark to measure
                 }
                 let since = *self.fail_since.get_or_insert(now);
                 if !self.fail_saved {
@@ -3245,7 +3839,13 @@ impl Engine {
         let Some(dr) = self.dead.as_ref() else { return };
         let GuideState::Guiding(g) = &self.guide else { self.dead = None; return };
         let (applied, target) = (g.applied(), g.target);
-        if dr.age(now) > Duration::from_secs(15 * 60) || dr.moved_px(applied) > 300.0 || !self.mount_tracking {
+        // How long a guess may go on: the guider hands over below a quarter of the light, which in a total solar eclipse is about 12 minutes before
+        // totality, then up to 7.5 minutes of totality and about 12 of egress: 45 minutes with a margin (it was 15). A total solar eclipse hides the
+        // Sun for up to 7.5 minutes, and the guider must carry it through. The learned
+        // drift is steady for that long (it is the mount's), and how far the pulses may have moved the picture is a fraction of the Sun's size
+        // (the drift may be a pixel a second or more at a fine scale), not a fixed number of pixels.
+        let moved_limit = self.status.sun.map_or(300.0, |s| (2.0 * s.radius).max(300.0));
+        if dr.age(now) > Duration::from_secs(45 * 60) || dr.moved_px(applied) > moved_limit || !self.mount_tracking {
             let held = self.calibration.map(|c| (target, c));
             self.event("dead_reckoning_gave_up", json!({ "age_s": dr.age(now).as_secs_f64(), "moved_px": dr.moved_px(applied) }));
             self.stop_guiding_quietly();
@@ -3254,6 +3854,13 @@ impl Engine {
             return;
         }
         let virt = dr.position(now, applied);
+        // the outline follows the best guess too, not the place where the Sun was last seen
+        self.sun_model.set_position(virt, now);
+        if let Some(cur) = self.sun_model.current() {
+            self.corona.lock().unwrap().sun = Some((cur.pos.x, cur.pos.y, cur.radius));
+            self.status.sun = Some(cur);
+            self.refresh_occluder_status(now);
+        }
         self.step_guide(now, GuideInput::Pos(virt));
     }
 
@@ -3438,8 +4045,14 @@ impl Engine {
     fn step_guide(&mut self, now: Instant, input: GuideInput) {
         let mut cmd = None;
         let mut failure = None;
+        let mut diverged = false;
         match &mut self.guide {
             GuideState::Off => {}
+            GuideState::Guiding(g) if g.diverged() => {
+                // the error grew after three corrections in a row: the mount is not moving the way the calibration says (axes reversed by a flip, a
+                // calibration that does not fit). Stop pulsing instead of pushing the Sun out of the frame.
+                diverged = true;
+            }
             GuideState::Guiding(g) => {
                 match input {
                     GuideInput::Pos(pos) => {
@@ -3461,6 +4074,11 @@ impl Engine {
                     self.event("calibration_done", json!(cal));
                     self.calibration = Some(cal);
                     self.cal_generation += 1;
+                    if let Some(ctx) = self.cal_context() {
+                        let now = chrono::Utc::now().timestamp();
+                        if let Err(e) = crate::calstore::save(self.storage.config_file(), &ctx, &cal, now) { log::warn!("the guiding calibration was not saved: {e}"); }
+                        self.cal_restore_tried = Some(ctx);
+                    }
                     self.guide = GuideState::Off;
                     cmd = Some(GuideCommand::STOP);
                 }
@@ -3472,12 +4090,26 @@ impl Engine {
                 }
             },
         }
+        if diverged {
+            self.event("guiding_diverged", json!({}));
+            self.guide = GuideState::Off;
+            self.guide_hold = None;
+            self.status.guiding.target = None;
+            self.status.guiding.error_px = None;
+            cmd = Some(GuideCommand::STOP);
+            failure = Some("guiding stopped: the error grew after three corrections in a row, so the mount is not moving the way the calibration says (a pier flip, or a calibration made on a bad measurement). Calibrate again.".into());
+        }
         if let Some(c) = cmd {
             self.pulsing = c != GuideCommand::STOP;
             if !self.pulsing { self.pulse_settle_until = now + Duration::from_millis(1500); }
             self.slog.note_pulse(c.primary, c.secondary);
+            // a pulse the guider just started has a length: a mount that takes it in the command (the HAE69C) ends the pulse itself
+            let pulse_for = if c != GuideCommand::STOP { if let GuideState::Guiding(g) = &self.guide { g.pulse_remaining(now) } else { None } } else { None };
             let r = match self.mount.as_mut() {
-                Some(m) => m.guide(RadPerSec(c.primary * SIDEREAL_RATE.0), RadPerSec(c.secondary * SIDEREAL_RATE.0)).map_err(s),
+                Some(m) => match pulse_for {
+                    Some(d) if d > Duration::ZERO => m.guide_for(RadPerSec(c.primary * SIDEREAL_RATE.0), RadPerSec(c.secondary * SIDEREAL_RATE.0), d).map_err(s),
+                    _ => m.guide(RadPerSec(c.primary * SIDEREAL_RATE.0), RadPerSec(c.secondary * SIDEREAL_RATE.0)).map_err(s),
+                },
                 None => Err("mount disconnected".to_string()),
             };
             if let Err(e) = r {
@@ -3700,6 +4332,7 @@ impl Engine {
             "controls": cam.map(|c| c.controls.iter().map(|c| (c.id.clone(), c.value)).collect::<std::collections::BTreeMap<_, _>>()),
             "mount": self.mount.as_ref().map(|m| m.info()),
             "mount_tracking": self.mount_tracking,
+            "focuser": self.focuser.as_ref().map(|f| json!({ "name": f.dev.name(), "position": f.state.position, "temperature_c": f.state.temperature_c })),
             "tracking": self.status.tracking,
             "details": extra,
         })
@@ -4407,8 +5040,14 @@ fn mem_available_mb() -> Option<u64> {
 /// means direct reclaim, which is a stall inside whatever thread needed the memory). Issue #86.
 /// Is the picture far darker than it has been for the last minute (a shadow over the telescope, thick cloud), with the exposure unchanged?
 /// Then the limb fit would only find edges in noise, so nothing is measured and the Sun is reported lost at once.
-fn picture_is_dark(settled: bool, reference: f64, mean: f64) -> bool {
-    settled && reference > 0.01 && mean < 0.25 * reference
+fn picture_is_dark(settled: bool, reference: f64, mean: f64, was_dark: bool) -> bool {
+    // Under a quarter of the usual light the tracker is handed over to dead reckoning on the drift learned before; it takes a bit more (30 percent) to
+    // come back. Cloud, a shadow, a tree and an eclipse all take light away, and below this the target is either gone or too thin to fit: in the end-to-end
+    // simulation a tracker kept on a bright crescent was 36 px off at 8 percent lit and 66 px at 15 percent, and the guider followed it. (Letting a bright
+    // crescent be tracked down to a tenth of the light, as the first review of the tracking page proposed, was tried and made it worse.) The crescent
+    // that returns after totality is as thin as the one that left, hence the hysteresis.
+    let thr = if was_dark { 0.30 } else { 0.25 };
+    settled && reference > 0.01 && mean < thr * reference
 }
 
 #[cfg(test)]
@@ -4416,11 +5055,15 @@ mod dark_tests {
     use super::picture_is_dark;
     #[test]
     fn a_picture_that_falls_to_a_quarter_of_its_usual_light_is_dark_but_not_while_the_exposure_just_changed() {
-        assert!(picture_is_dark(true, 0.064, 0.003), "the 2026-11-26 shadow: 0.064 to 0.003");
-        assert!(picture_is_dark(true, 0.4, 0.09));
-        assert!(!picture_is_dark(true, 0.4, 0.2), "thin cloud halving the light is not darkness");
-        assert!(!picture_is_dark(false, 0.4, 0.01), "just after an exposure change the level is meaningless");
-        assert!(!picture_is_dark(true, 0.005, 0.0001), "no reference yet, or a night sky: nothing to compare with");
+        assert!(picture_is_dark(true, 0.064, 0.003, false), "the 2026-11-26 shadow: 0.064 to 0.003");
+        assert!(picture_is_dark(true, 0.4, 0.09, false));
+        assert!(!picture_is_dark(true, 0.4, 0.2, false), "thin cloud halving the light is not darkness");
+        assert!(!picture_is_dark(false, 0.4, 0.01, false), "just after an exposure change the level is meaningless");
+        assert!(!picture_is_dark(true, 0.005, 0.0001, false), "no reference yet, or a night sky: nothing to compare with");
+        // the hysteresis: the crescent that returns after totality must be brighter than the one that went before it is trusted again
+        assert!(!picture_is_dark(true, 0.4, 0.11, false));
+        assert!(picture_is_dark(true, 0.4, 0.11, true), "27 percent of the light is not enough to resume after being dark");
+        assert!(!picture_is_dark(true, 0.4, 0.13, true));
     }
 }
 
@@ -4789,6 +5432,7 @@ fn detect_target(profile: &str, frame: &Frame, hint: Option<f64>, prev: Option<&
     match profile {
         "other" => None,
         "planet" => locate_planet(frame, prev.map(|p| (p.pos, p.radius))),
+        "moon" => rustflare_tracking::tracker::locate_moon(frame, hint),
         _ => locate_sun(frame, hint),
     }
 }
@@ -4854,6 +5498,192 @@ mod roi_tests {
         h.call(Command::CaptureBursts { name: None, frames: Some(2000), seconds: None, interval_s: None, bursts: Some(1), format: None, on_full: None, home_when_done: false }).await.ok();
         let err = h.call(Command::SetRoi { fraction: None, region: r(0, 0, 640, 480) }).await.unwrap_err();
         assert!(err.contains("capture is running"), "{err}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Picks the focus from a sweep of (position, score, error): the sharpest point, refined by a parabola through it and its neighbours.
+/// Returns where to go (None when the scores show no peak at all) and what to tell the owner.
+fn analyse_sweep(points: &[[f64; 3]], start: u32) -> (Option<u32>, String) {
+    let n = points.len();
+    let (mut bi, mut hi, mut lo) = (0usize, f64::MIN, f64::MAX);
+    for (i, p) in points.iter().enumerate() {
+        if p[1] > hi { hi = p[1]; bi = i; }
+        lo = lo.min(p[1]);
+    }
+    if n < 3 || !(hi > 0.0) || hi < 1.25 * lo.max(1e-9) {
+        return (None, format!("No clear peak: the scores hardly changed across the sweep. Is the target in view, the cap off and the exposure right? The focuser went back to {start}."));
+    }
+    let noise = points[bi][2];
+    let a = bi.saturating_sub(2);
+    let b = (bi + 2).min(n - 1);
+    let w = &points[a..=b];
+    // least squares parabola y = c0 + c1 x + c2 x^2 on x centred on the best point
+    let x0 = points[bi][0];
+    let (mut s0, mut s1, mut s2, mut s3, mut s4, mut t0, mut t1, mut t2) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    for p in w {
+        let x = (p[0] - x0) / 100.0;
+        s0 += 1.0; s1 += x; s2 += x * x; s3 += x * x * x; s4 += x * x * x * x;
+        t0 += p[1]; t1 += x * p[1]; t2 += x * x * p[1];
+    }
+    // solve the 3x3 normal equations by Cramer's rule
+    let det = |m: [[f64; 3]; 3]| m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let m = [[s0, s1, s2], [s1, s2, s3], [s2, s3, s4]];
+    let d = det(m);
+    let mut best = x0;
+    if w.len() >= 3 && d.abs() > 1e-9 {
+        let c1 = det([[s0, t0, s2], [s1, t1, s3], [s2, t2, s4]]) / d;
+        let c2 = det([[s0, s1, t0], [s1, s2, t1], [s2, s3, t2]]) / d;
+        if c2 < 0.0 {
+            let v = x0 + (-c1 / (2.0 * c2)) * 100.0;
+            best = v.clamp(w[0][0], w[w.len() - 1][0]);
+        }
+    }
+    let target = best.round().max(0.0) as u32;
+    let edge = bi == 0 || bi == n - 1;
+    let mut msg = format!("Focus at {target} (score {:.2} at the best point, {:.2} at the weakest; {n} points).", hi, lo);
+    if edge { msg.push_str(" The sharpest point was at the end of the sweep, so the true focus may lie further that way: run it again from here, with a wider range."); }
+    else if hi - lo < 2.0 * noise { msg.push_str(" The difference between the best and the weakest point is within the noise: treat the result with care."); }
+    (Some(target), msg)
+}
+
+#[cfg(test)]
+mod focuser_tests {
+    use super::*;
+
+    fn engine(name: &str) -> (Handle, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rustflare-focuser-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
+        let (h, _jh) = spawn(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()));
+        (h, dir)
+    }
+
+    async fn status(h: &Handle) -> crate::status::FocuserStatus {
+        h.status.borrow().focuser.clone().expect("a focuser is open")
+    }
+
+    async fn settled(h: &Handle) -> crate::status::FocuserStatus {
+        for _ in 0..80 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let f = status(h).await;
+            if !f.moving { return f; }
+        }
+        panic!("the focuser never stopped");
+    }
+
+    #[tokio::test]
+    async fn autofocus_sweeps_finds_the_peak_goes_there_from_below_and_refuses_what_it_should() {
+        let (h, dir) = engine("af");
+        assert!(h.call(Command::AutofocusStart { span: None, points: None }).await.is_err());
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        // a tracking mount keeps the Sun in the scoring window (untracked, the simulated Sun drifts out of it in seconds)
+        h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+        h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+        h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
+        // the simulated telescope is in focus at 4300; the focuser starts at 4000
+        h.call(Command::AutofocusStart { span: Some(500), points: Some(9) }).await.unwrap();
+        // while it runs, moving by hand is refused
+        assert!(h.call(Command::FocuserMove { to: Some(4100), by: None }).await.unwrap_err().contains("autofocus is running"));
+        assert!(h.call(Command::AutofocusStart { span: None, points: None }).await.unwrap_err().contains("already running"));
+        let mut last = None;
+        for _ in 0..600 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let a = status(&h).await.autofocus.clone().unwrap();
+            if a.state != "running" { last = Some(a); break; }
+        }
+        let a = last.expect("the sweep ended");
+        assert_eq!(a.state, "done", "{}", a.message);
+        let best = a.best.unwrap() as i64;
+        assert!((best - 4300).abs() <= 60, "found {best}: {} points {:?}", a.message, a.points);
+        assert_eq!(a.points.len(), 9);
+        let f = settled(&h).await;
+        assert!((f.position as i64 - best).abs() <= 2, "the focuser went to the peak: {} vs {best}", f.position);
+        h.call(Command::CloseFocuser).await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_analysis_finds_a_peak_between_points_and_says_when_there_is_none() {
+        // a parabola peaking at 4300, measured every 100 steps
+        let pts: Vec<[f64; 3]> = (0..9).map(|i| { let x = 3900.0 + 100.0 * i as f64; [x, 10.0 - (x - 4310.0).powi(2) / 20_000.0, 0.1] }).collect();
+        let (t, msg) = analyse_sweep(&pts, 4000);
+        assert!((t.unwrap() as i64 - 4310).abs() <= 3, "{t:?} {msg}");
+        // the peak at the end of the sweep says so
+        let rising: Vec<[f64; 3]> = (0..9).map(|i| [3900.0 + 100.0 * i as f64, 1.0 + i as f64, 0.1]).collect();
+        let (t, msg) = analyse_sweep(&rising, 4000);
+        assert_eq!(t, Some(4700));
+        assert!(msg.contains("end of the sweep"), "{msg}");
+        // flat scores: no peak, back to the start
+        let flat: Vec<[f64; 3]> = (0..9).map(|i| [3900.0 + 100.0 * i as f64, 5.0, 0.1]).collect();
+        let (t, msg) = analyse_sweep(&flat, 4000);
+        assert_eq!(t, None);
+        assert!(msg.contains("No clear peak"), "{msg}");
+    }
+
+    #[tokio::test]
+    async fn the_simulated_focuser_opens_moves_stops_and_keeps_its_settings() {
+        let (h, dir) = engine("sim");
+        let list = h.call(Command::ListFocusers).await.unwrap();
+        assert_eq!(list[0]["id"], "sim_eaf");
+        assert!(h.call(Command::FocuserMove { to: Some(100), by: None }).await.unwrap_err().contains("no focuser open"));
+        h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
+        let f = status(&h).await;
+        assert_eq!((f.position, f.max_step, f.hardware_max_step, f.moving), (4000, 8000, 65_000, false));
+
+        // to a position, and the status follows the move to the end
+        let r = h.call(Command::FocuserMove { to: Some(4200), by: None }).await.unwrap();
+        assert_eq!(r["target"], 4200);
+        assert!(status(&h).await.moving);
+        let f = settled(&h).await;
+        assert_eq!(f.position, 4200);
+
+        // by a number of steps, inward; and clamped at the ends instead of refused
+        h.call(Command::FocuserMove { to: None, by: Some(-150) }).await.unwrap();
+        assert_eq!(settled(&h).await.position, 4050);
+        let r = h.call(Command::FocuserMove { to: None, by: Some(20_000) }).await.unwrap();
+        assert_eq!(r["target"], 8000, "by is clamped to the maximum");
+        h.call(Command::FocuserHalt).await.unwrap();
+        let held = settled(&h).await;
+        assert!(held.position < 8000 && held.target.is_none());
+
+        // beyond the maximum is refused; both or neither of to and by is refused
+        assert!(h.call(Command::FocuserMove { to: Some(9000), by: None }).await.unwrap_err().contains("beyond the maximum"));
+        assert!(h.call(Command::FocuserMove { to: None, by: None }).await.unwrap_err().contains("where to"));
+        assert!(h.call(Command::FocuserMove { to: Some(1), by: Some(1) }).await.unwrap_err().contains("where to"));
+
+        // settings: the maximum, backlash and direction are kept; a new zero is refused while moving and applied when still
+        h.call(Command::FocuserSettings { max_step: Some(12_000), backlash: Some(40), reverse: Some(true), beep: None, position: None }).await.unwrap();
+        let f = status(&h).await;
+        assert_eq!((f.max_step, f.backlash, f.reverse), (12_000, 40, true));
+        assert!(h.call(Command::FocuserSettings { max_step: Some(70_000), backlash: None, reverse: None, beep: None, position: None }).await.is_err());
+        h.call(Command::FocuserSettings { max_step: None, backlash: None, reverse: None, beep: None, position: Some(0) }).await.unwrap();
+        assert_eq!(status(&h).await.position, 0);
+
+        // the position is remembered for the active optical setup, and only when there is one
+        assert!(h.call(Command::FocuserSavePosition).await.unwrap_err().contains("no optical setup is active"));
+        h.call(Command::SaveSetup { name: "Test train".into(), body: json!({}) }).await.unwrap();
+        h.call(Command::FocuserMove { to: Some(1234), by: None }).await.unwrap();
+        settled(&h).await;
+        h.call(Command::FocuserSavePosition).await.unwrap();
+        let f = status(&h).await;
+        assert_eq!((f.setup.as_deref(), f.setup_position), (Some("Test train"), Some(1234)));
+        // updating the setup keeps it
+        h.call(Command::SaveSetup { name: "Test train".into(), body: json!({ "notes": "x" }) }).await.unwrap();
+        assert_eq!(status(&h).await.setup_position, Some(1234));
+
+        h.call(Command::CloseFocuser).await.unwrap();
+        assert!(h.status.borrow().focuser.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_simulated_focuser_is_not_remembered_for_the_next_start() {
+        let (h, dir) = engine("startup");
+        h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
+        let cfg = std::fs::read_to_string(dir.join("cfg.json")).unwrap_or_default();
+        assert!(!cfg.contains("sim_eaf"), "{cfg}");
         let _ = std::fs::remove_dir_all(dir);
     }
 }

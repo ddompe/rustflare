@@ -14,7 +14,7 @@ For the person using the app at the telescope. Task by task, in plain language. 
 
 - [Getting started](guide/getting-started.md): install on the Pi and connect from the phone
 - [The screen](guide/screen.md): the live view, the Tools sheet, overlays, the Start strip and **Hide controls**
-- The tabs: [Camera](guide/camera.md), [Aim](guide/aim.md), [Track](guide/track.md), [Record](guide/record.md), [More](guide/more.md)
+- The tabs: [Camera](guide/camera.md), [Focus](guide/camera.md#focus-assist), [Aim](guide/aim.md), [Track](guide/track.md), [Record](guide/record.md), [More](guide/more.md)
 - [What are you imaging (profiles)](guide/profiles.md): Sun, Moon, planets
 - [After each burst](guide/recording-modes.md) and [Stacking](guide/stacking.md): video, stacks, or both
 - [Setting up the Pi](guide/pi-setup.md): the capture drive, memory, services

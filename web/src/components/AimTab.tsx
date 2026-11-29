@@ -503,10 +503,10 @@ export function AimTab({ status, next, openMore, focus, onClockOpen }: { status:
         <Switch label={`${RATE_NAME[m.rate ?? 'solar']} tracking`} checked={m.tracking} disabled={parked} onChange={(on) => run(() => api('POST', '/mount/tracking', { enabled: on }))} hint={m.tracking ? shortInfo(m.info) : `${shortInfo(m.info)}. Off: the target will drift out of view.`} />
         <div className="seg" role="group" aria-label="Tracking rate" aria-describedby="rate-note">
           {(['solar', 'lunar', 'sidereal'] as const).map((r) => (
-            <button key={r} type="button" className={(m.rate ?? 'solar') === r ? 'on' : ''} aria-pressed={(m.rate ?? 'solar') === r} disabled={parked} onClick={() => run(() => api('POST', '/mount/tracking', { enabled: true, rate: r }))}>{RATE_NAME[r]}</button>
+            <button key={r} type="button" className={(m.rate ?? 'solar') === r ? 'on' : ''} aria-pressed={(m.rate ?? 'solar') === r} disabled={parked} onClick={() => run(() => api('POST', '/mount/tracking', { rate: r }))}>{RATE_NAME[r]}</button>
           ))}
         </div>
-        <p className="hint-text" id="rate-note">{m.tracking ? 'Choosing a rate sets how fast the mount tracks.' : 'Tracking is off. Choosing a rate switches tracking on at that rate.'}</p>
+        <p className="hint-text" id="rate-note">{m.tracking ? 'Choosing a rate sets how fast the mount tracks.' : 'Tracking is off. Choosing a rate sets it for later and does not switch tracking on.'}</p>
         {wantRate && wantRate !== (m.rate ?? 'solar') && !parked && (
           <div className="needs" role="note">
             Tracking is {RATE_NAME[m.rate ?? 'solar']}. Switch to {RATE_FOR[wantRate]}?

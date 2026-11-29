@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use rustflare_core::{Mat2, Vec2};
 
-#[derive(Copy, Clone, Debug, PartialEq, Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct Calibration {
     /// Image-space unit vector of positive primary-axis motion.
     pub primary_dir: Vec2,
@@ -122,11 +122,26 @@ pub struct Guider {
     last_judge: Option<Instant>,
     /// Sparse mode: the large offset seen at the previous judgement, to be confirmed by the next before acting on it.
     pending_offset: Option<(Instant, Vec2)>,
+    /// Divergence watchdog: the averaged offset (pixels) at the last judgement, whether pulses were sent for it, and in how many judgements in a
+    /// row the offset was larger than before although pulses had been sent. A mount that moves the wrong way (axes reversed by a flip, a
+    /// calibration that does not fit) makes every correction worse; seeing and drift cannot do that three times running.
+    last_offset_len: Option<f64>,
+    last_sent: bool,
+    growing: u32,
+    diverged: bool,
 }
+
+/// Judgements in a row with a growing offset after pulses that mean the guider is making it worse.
+const DIVERGE_AFTER: u32 = 3;
 
 impl Guider {
     pub fn new(target: Vec2, cal: Calibration, params: GuideParams) -> Guider {
-        Guider { target, cal, params, samples: VecDeque::new(), pending: VecDeque::new(), pulse_end: None, judge_after: None, filtered_error: None, quick: false, applied: Vec2::default(), sparse: false, drift: None, last_judge: None, pending_offset: None }
+        Guider { target, cal, params, samples: VecDeque::new(), pending: VecDeque::new(), pulse_end: None, judge_after: None, filtered_error: None, quick: false, applied: Vec2::default(), sparse: false, drift: None, last_judge: None, pending_offset: None, last_offset_len: None, last_sent: false, growing: 0, diverged: false }
+    }
+
+    /// The error kept growing after corrections, three judgements in a row: the guider should stop, the mount is not doing what the calibration says.
+    pub fn diverged(&self) -> bool {
+        self.diverged
     }
 
     /// Image motion the guide pulses so far were meant to cause, in pixels (from the calibration).
@@ -155,6 +170,11 @@ impl Guider {
     }
 
     /// Time keeping only: ends or continues a running pulse. Call on frames that carry no measurement.
+    /// How much longer the pulse just started (or running) lasts: what a mount that takes the length in its command is asked for.
+    pub fn pulse_remaining(&self, now: Instant) -> Option<Duration> {
+        self.pulse_end.map(|e| e.saturating_duration_since(now))
+    }
+
     pub fn tick(&mut self, now: Instant) -> Option<GuideCommand> {
         let end = self.pulse_end?;
         if now < end {
@@ -214,6 +234,16 @@ impl Guider {
         let mean = self.samples.iter().fold(Vec2::default(), |a, (_, p)| a + *p) * (1.0 / n);
         let offset = self.target - mean;
         self.filtered_error = Some(offset);
+        // watchdog: did the offset grow after the pulses sent for the last one? (by more than the seeing could explain)
+        let len = offset.len();
+        if let Some(prev) = self.last_offset_len.filter(|_| self.last_sent) {
+            if len > 1.15 * prev + 3.0 { self.growing += 1 } else { self.growing = 0 }
+            if self.growing >= DIVERGE_AFTER && len > 3.0 * self.params.deadband_px { self.diverged = true; }
+        } else {
+            self.growing = 0;
+        }
+        self.last_offset_len = Some(len);
+        self.last_sent = false;
         // feed-forward: where the Sun will be half-way to the next judgement, if nothing is done
         let interval = self.last_judge.map_or(self.params.min_interval, |t| now.duration_since(t)).clamp(self.params.min_interval, Duration::from_secs(120));
         self.last_judge = Some(now);
@@ -269,6 +299,7 @@ impl Guider {
             self.applied = self.applied + dir * (self.cal.rate[i] * v * dur.as_secs_f64());
         }
         let (cmd, dur) = self.pending.pop_front()?;
+        self.last_sent = true;
         self.pulse_end = Some(now + dur);
         self.samples.clear();
         Some(cmd)
@@ -469,7 +500,18 @@ impl Calibrator {
                     CalAction::Guide(self.cmd(1))
                 } else {
                     match Calibration::from_motion(self.motion[0].unwrap(), self.motion[1].unwrap(), self.move_time.as_secs_f64(), self.speed) {
-                        Some(c) => CalAction::Done(c),
+                        Some(c) => {
+                            // RA and Dec are perpendicular on the sky, so on the picture too (a mirror or a rotation does not change that):
+                            // axes far from 90 degrees mean the tracker followed something else while the mount moved (a partial edge, the
+                            // terminator, a cloud edge), and every later pulse would go the wrong way
+                            let dot = c.primary_dir.x * c.secondary_dir.x + c.primary_dir.y * c.secondary_dir.y;
+                            let apart = dot.clamp(-1.0, 1.0).acos().to_degrees();
+                            if (90.0 - apart).abs() > 25.0 || c.rate.iter().any(|r| !(r.is_finite() && *r > 0.0)) {
+                                CalAction::Failed(format!("the two axes came out {apart:.0} degrees apart and they should be near 90: the tracker did not follow one feature while the mount moved. Calibrate on a sharp feature (a crater or the whole disc), not on a partial edge"))
+                            } else {
+                                CalAction::Done(c)
+                            }
+                        }
                         None => CalAction::Failed("axis directions are parallel; calibration unusable".into()),
                     }
                 }
@@ -489,11 +531,11 @@ mod tests {
 
     /// Fake world: the true image position integrates drift + commanded guide motion in 100 ms steps;
     /// measurements add seeing jitter (deterministic pseudo-random, uniform within +-`jitter` px).
-    struct World { t0: Instant, now: Instant, pos: Vec2, cmd: GuideCommand, cmd_age: f64, drift: Vec2, jitter: f64, rng: u64 }
+    struct World { t0: Instant, now: Instant, pos: Vec2, cmd: GuideCommand, cmd_age: f64, drift: Vec2, jitter: f64, rng: u64, axes: Option<(Vec2, Vec2)> }
     impl World {
         fn new(drift: Vec2, jitter: f64) -> World {
             let t = Instant::now();
-            World { t0: t, now: t, pos: Vec2::new(640.0, 480.0), cmd: GuideCommand::STOP, cmd_age: 0.0, drift, jitter, rng: 0x2545F4914F6CDD1D }
+            World { t0: t, now: t, pos: Vec2::new(640.0, 480.0), cmd: GuideCommand::STOP, cmd_age: 0.0, drift, jitter, rng: 0x2545F4914F6CDD1D, axes: None }
         }
         fn noise(&mut self) -> f64 {
             self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
@@ -502,7 +544,7 @@ mod tests {
         /// Sends a command to the mount: it restarts the mount's own 3 s timer.
         fn issue(&mut self, c: GuideCommand) { self.cmd = c; self.cmd_age = 0.0; }
         fn tick(&mut self) {
-            let (p, q) = axis_dirs();
+            let (p, q) = self.axes.unwrap_or_else(axis_dirs);
             // like the real mount: a guide command runs for at most 3 s on its own
             self.cmd_age += 0.1;
             let c = if self.cmd_age > 3.0 { GuideCommand::STOP } else { self.cmd };
@@ -512,6 +554,36 @@ mod tests {
         /// What the tracker would report: the true position plus seeing jitter.
         fn measured(&mut self) -> Vec2 { let (nx, ny) = (self.noise(), self.noise()); self.pos + Vec2::new(nx, ny) }
         fn elapsed(&self) -> f64 { self.now.duration_since(self.t0).as_secs_f64() }
+    }
+
+    /// The Moon calibration that sent the guider the wrong way for a whole session: the tracker followed a partial edge, and the two
+    /// axes came out 128 degrees apart. It must be refused with a message that says what to do, not stored.
+    #[test]
+    fn a_calibration_whose_axes_are_not_near_perpendicular_is_refused() {
+        let mut w = World::new(Vec2::new(0.0, 0.0), 0.0);
+        let a = 128f64.to_radians();
+        w.axes = Some((Vec2::new(1.0, 0.0), Vec2::new(a.cos(), a.sin())));
+        let mut c = Calibrator::new();
+        for _ in 0..1000 {
+            let m = w.measured();
+            match c.step(w.now, m) {
+                CalAction::Guide(g) => w.issue(g),
+                CalAction::Done(cal) => panic!("accepted axes {cal:?}"),
+                CalAction::Failed(e) => { assert!(e.contains("128 degrees apart") && e.contains("near 90"), "{e}"); return; }
+                CalAction::None => {}
+            }
+            w.tick();
+        }
+        panic!("calibration never finished");
+    }
+
+    #[test]
+    fn perpendicular_axes_a_little_off_are_still_accepted() {
+        let mut w = World::new(Vec2::new(0.0, 0.0), 0.0);
+        let a = 80f64.to_radians();
+        w.axes = Some((Vec2::new(1.0, 0.0), Vec2::new(a.cos(), a.sin())));
+        let cal = calibrate(&mut w);
+        assert!(cal.primary_dir.x * cal.secondary_dir.x + cal.primary_dir.y * cal.secondary_dir.y < 0.25);
     }
 
     fn calibrate(w: &mut World) -> Calibration {
@@ -556,6 +628,29 @@ mod tests {
         for r in cal.rate {
             assert!((r - PX_PER_SIDEREAL).abs() < 1.5, "measured {r} px/s at 1x sidereal, expected {PX_PER_SIDEREAL}");
         }
+    }
+
+    #[test]
+    fn a_guider_whose_corrections_make_it_worse_says_so_and_a_healthy_one_does_not() {
+        // healthy: no flag over several minutes of drift under seeing
+        let mut w = World::new(TRACKING_DRIFT, 3.5);
+        let cal = calibrate(&mut w);
+        let mut g = Guider::new(w.pos, cal, GuideParams::default());
+        run(&mut w, &mut g, 300.0, 0.0);
+        assert!(!g.diverged(), "a healthy guider was flagged");
+        // the mount now moves the opposite way to what the calibration says (a flip that was not recalibrated)
+        let (p, q) = axis_dirs();
+        w.axes = Some((p * -1.0, q * -1.0));
+        w.pos = w.pos + Vec2::new(30.0, 25.0);
+        let mut found = false;
+        let start = w.elapsed();
+        while w.elapsed() - start < 400.0 && !found {
+            let m = w.measured();
+            if let Some(c) = g.step(w.now, m) { w.issue(c); }
+            w.tick();
+            found = g.diverged();
+        }
+        assert!(found, "reversed axes were not noticed");
     }
 
     #[test]

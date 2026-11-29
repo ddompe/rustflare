@@ -161,6 +161,7 @@ h3, .subhead { font-size: .8rem; text-transform: uppercase; letter-spacing: .06e
 .ctl { margin: .9rem 0 1.1rem; }
 .ctl-head { display: flex; justify-content: space-between; align-items: baseline; gap: .5rem; }
 .ctl-head label { font-weight: 700; }
+.ctl-num { width: 5.5rem; min-height: 44px; text-align: right; }
 .ctl-val { font-size: 1.35rem; font-weight: 750; font-variant-numeric: tabular-nums; }
 input[type=range] { -webkit-appearance: none; appearance: none; width: 100%; height: 44px; background: transparent; margin: .15rem 0; touch-action: pan-y; }
 input[type=range]::-webkit-slider-runnable-track { height: 10px; border-radius: 5px; background: var(--track); }
@@ -1124,3 +1125,32 @@ progress.buf { height: .5rem; }
 @media (max-height: 520px) and (max-width: 700px) { .helpbtn { display: none; } }
 
 .tour-missing { margin: -.4rem 0 .8rem; font-size: .88rem; color: var(--muted); }
+
+/* tabs: a line icon above the label. The tab bar sits in the side panel on a landscape phone, where six tabs are 50 to 65 px wide each: there the icon is
+   shown alone and the label stays as the accessible name (aria-label), as the tests and screen readers need */
+.tabs button { flex-direction: column; gap: .1rem; font-size: .8rem; }
+.tabs button .tabico { width: 18px; height: 18px; flex: none; }
+/* six tabs on a 360 to 430 px wide phone are 60 to 72 px each: the label is smaller there so a wide font (DejaVu Sans, Verdana) does not clip it */
+@media (max-width: 480px) { .tabs button { font-size: .68rem; padding: 0 1px; gap: .05rem; } .tabs button .tone-icon { width: 11px; height: 11px; } }
+@media (max-height: 520px) {
+  .tabs button > span:not(.sr-only) { display: none; }
+  .tabs button .tabico { width: 22px; height: 22px; }
+}
+
+/* the focuser panel on the Focus tab */
+.focuser-line { margin: 0 0 .4rem; }
+.focuser-pos output { display: block; font-size: 1.15rem; }
+.focuser-bar { height: 8px; border-radius: 4px; background: var(--raised); margin: .3rem 0 .6rem; overflow: hidden; }
+.focuser-bar > div { height: 100%; background: var(--accent); }
+.focuser-setup { margin-top: .6rem; }
+.focuser .btnrow .field { flex: 1; margin: 0; }
+.focuser .btnrow { margin-top: .6rem; align-items: flex-end; }
+.focuser .btnrow button { line-height: 1.2; }
+.focuser-setup .hint-text { margin: .5rem 0 0; }
+.focuser-step { margin-top: .6rem; }
+
+.focuser-af { margin-top: .8rem; }
+.focuser-af h4 { margin: 0 0 .3rem; font-size: .95rem; }
+.af-result p { margin: .2rem 0; }
+.af-curve { width: 100%; height: auto; color: var(--muted); display: block; margin-top: .3rem; }
+.af-failed b { color: var(--warn, #c0392b); }

@@ -4,11 +4,15 @@ mod api;
 #[cfg(test)]
 mod bench;
 mod calkey;
+mod calstore;
 mod catalog;
 mod asynclog;
 mod config;
 mod cooler;
 mod engine;
+mod occluder;
+#[cfg(test)]
+mod eclipse_tests;
 mod browse;
 mod files;
 mod layout;

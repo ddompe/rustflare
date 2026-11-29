@@ -34,6 +34,15 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/ws", get(ws))
         .route("/api/cameras", get(|s: State<AppState>| run(s, Command::ListCameras)))
         .route("/api/camera/open", post(camera_open))
+        .route("/api/focusers", get(|s: State<AppState>| run(s, Command::ListFocusers)))
+        .route("/api/focuser/open", post(focuser_open))
+        .route("/api/focuser/close", post(|s| run(s, Command::CloseFocuser)))
+        .route("/api/focuser/move", post(focuser_move))
+        .route("/api/focuser/halt", post(|s| run(s, Command::FocuserHalt)))
+        .route("/api/focuser/save-position", post(|s| run(s, Command::FocuserSavePosition)))
+        .route("/api/focuser/autofocus", post(autofocus_start))
+        .route("/api/focuser/autofocus/stop", post(|s| run(s, Command::AutofocusStop)))
+        .route("/api/focuser/settings", put(focuser_settings))
         .route("/api/camera/close", post(|s| run(s, Command::CloseCamera)))
         .route("/api/camera/control", put(camera_control))
         .route("/api/camera/cooler", put(camera_cooler))
@@ -109,6 +118,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/datasheet/:kind", get(datasheet))
         .route("/api/files/stats", get(file_stats))
         .route("/api/files/list", get(crate::browse::files_list))
+        .route("/api/files/search", get(crate::browse::files_search))
         .route("/api/files/archive", get(crate::browse::files_archive))
         .route("/api/files/delete", post(file_delete))
         .route("/api/optics", put(optics_put))
@@ -158,6 +168,33 @@ async fn ws_loop(mut sock: WebSocket, mut rx: tokio::sync::watch::Receiver<crate
 struct OpenCamera { driver: String, id: String }
 async fn camera_open(s: State<AppState>, Json(b): Json<OpenCamera>) -> Res {
     run(s, Command::OpenCamera { driver: b.driver, id: b.id }).await
+}
+
+#[derive(Deserialize)]
+struct OpenFocuserBody { driver: String, id: String }
+async fn focuser_open(s: State<AppState>, Json(b): Json<OpenFocuserBody>) -> Res {
+    run(s, Command::OpenFocuser { driver: b.driver, id: b.id }).await
+}
+
+#[derive(Deserialize)]
+struct FocuserMoveBody { to: Option<u32>, by: Option<i32> }
+/// Moves the focuser to a position (`to`) or by some steps (`by`, negative is inward); it returns at once and the status follows the move.
+async fn focuser_move(s: State<AppState>, Json(b): Json<FocuserMoveBody>) -> Res {
+    run(s, Command::FocuserMove { to: b.to, by: b.by }).await
+}
+
+#[derive(Deserialize)]
+struct AutofocusBody { span: Option<u32>, points: Option<u32> }
+/// Sweeps the focuser across `span` steps either side of where it is (default 400) in `points` steps (default 9), scores each position with the
+/// focus assist and goes to the peak. The status (`focuser.autofocus`) follows it. Send `{}` for the defaults.
+async fn autofocus_start(s: State<AppState>, Json(b): Json<AutofocusBody>) -> Res {
+    run(s, Command::AutofocusStart { span: b.span, points: b.points }).await
+}
+
+#[derive(Deserialize)]
+struct FocuserSettingsBody { max_step: Option<u32>, backlash: Option<u32>, reverse: Option<bool>, beep: Option<bool>, position: Option<u32> }
+async fn focuser_settings(s: State<AppState>, Json(b): Json<FocuserSettingsBody>) -> Res {
+    run(s, Command::FocuserSettings { max_step: b.max_step, backlash: b.backlash, reverse: b.reverse, beep: b.beep, position: b.position }).await
 }
 
 #[derive(Deserialize)]
@@ -231,7 +268,7 @@ async fn mount_scan() -> Res {
 }
 
 #[derive(Deserialize)]
-struct TrackBody { enabled: bool, rate: Option<rustflare_core::TrackingRate> }
+struct TrackBody { enabled: Option<bool>, rate: Option<rustflare_core::TrackingRate> }
 async fn mount_tracking(s: State<AppState>, Json(b): Json<TrackBody>) -> Res {
     run(s, Command::MountTracking { enabled: b.enabled, rate: b.rate }).await
 }

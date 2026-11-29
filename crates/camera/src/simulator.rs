@@ -14,6 +14,16 @@ const CTRL_ZOOM: &str = "sim_zoom";
 const CTRL_DEFOCUS: &str = "sim_defocus";
 const CTRL_PHASE: &str = "sim_phase";
 const CTRL_SEEING: &str = "sim_seeing";
+/// Scene 0 with the Moon crossing the Sun: 0 before the first contact, 0.5 in the middle (the disc covered), 1 after the last contact.
+const CTRL_ECLIPSE: &str = "sim_eclipse";
+/// Scene 2 (the Moon) in the Earth's shadow: 0 before the umbra touches it, 0.5 in the middle (total), 1 after. The shadow has no edge to speak of:
+/// the picture darkens by a gradient, and in totality the Moon is a dim coppery disc.
+const CTRL_LUNAR_ECLIPSE: &str = "sim_lunar_eclipse";
+/// The Moon is bigger on the sky than the Sun (10 percent here, more than the real 1 to 7), so the disc is covered for a while in the middle (a
+/// total eclipse) even when the whole eclipse is run in a minute or two.
+const MOON_RADIUS: f64 = 330.0;
+/// The Moon's radius over the Sun's in the simulated eclipse (what the ephemeris says on a real sky).
+pub const MOON_TO_SUN_RADIUS: f64 = MOON_RADIUS / DISC_RADIUS;
 /// Scene 3: the planet's radius at zoom 1, pixels.
 const PLANET_RADIUS: f64 = 25.0;
 const PIXEL_SIZE_UM: f64 = 3.75;
@@ -41,7 +51,7 @@ impl CameraDriver for SimulatorDriver {
         if !["sim0", "sim_osc", "sim_cooled"].contains(&id) {
             return Err(Error::NotFound(format!("simulator camera {id}")));
         }
-        Ok(Box::new(SimCamera { colour: id != "sim0", cooler: (id == "sim_cooled").then(SimCooler::new), sky: self.sky.clone(), exposure_us: 2000.0, gain: 100.0, offset: 10.0, high_bit: true, scene: 0, roi: None, zoom: 1.0, defocus: 0.0, phase: 0.5, seeing: 0.0, rng: 0x9E3779B97F4A7C15 }))
+        Ok(Box::new(SimCamera { colour: id != "sim0", cooler: (id == "sim_cooled").then(SimCooler::new), sky: self.sky.clone(), exposure_us: 2000.0, gain: 100.0, offset: 10.0, high_bit: true, scene: 0, roi: None, zoom: 1.0, defocus: 0.0, phase: 0.5, seeing: 0.0, eclipse: 0.0, lunar_eclipse: 0.0, rng: 0x9E3779B97F4A7C15 }))
     }
 }
 
@@ -95,6 +105,8 @@ struct SimCamera {
     phase: f64,
     /// Scene 3 (planet): random displacement of the whole picture each frame, pixels (the seeing).
     seeing: f64,
+    eclipse: f64,
+    lunar_eclipse: f64,
     rng: u64,
 }
 
@@ -135,6 +147,8 @@ impl Camera for SimCamera {
             c(CTRL_DEFOCUS, "Sim defocus (px)", 0.0, 30.0, 0.5, self.defocus, None, false),
             c(CTRL_PHASE, "Sim Moon phase (0 new, 0.5 full)", 0.0, 1.0, 0.05, self.phase, None, false),
             c(CTRL_SEEING, "Sim seeing jitter (px)", 0.0, 10.0, 0.5, self.seeing, None, false),
+            c(CTRL_ECLIPSE, "Sim eclipse (0 before, 0.5 total, 1 last contact, up to 1.2 the Moon moving on)", 0.0, 1.2, 0.001, self.eclipse, None, false),
+            c(CTRL_LUNAR_ECLIPSE, "Sim lunar eclipse (0 before, 0.5 total, 1 after)", 0.0, 1.0, 0.001, self.lunar_eclipse, None, false),
         ])
     }
 
@@ -151,6 +165,8 @@ impl Camera for SimCamera {
             }
             CTRL_PHASE => self.phase = value.clamp(0.0, 1.0),
             CTRL_SEEING => self.seeing = value.clamp(0.0, 10.0),
+            CTRL_ECLIPSE => self.eclipse = value.clamp(0.0, 1.2),
+            CTRL_LUNAR_ECLIPSE => self.lunar_eclipse = value.clamp(0.0, 1.0),
             CTRL_ZOOM => self.zoom = value.clamp(0.5, 4.0),
             CTRL_DEFOCUS => self.defocus = value.clamp(0.0, 30.0),
             _ => return Err(Error::Invalid(format!("unknown control {id}"))),
@@ -174,15 +190,18 @@ impl Camera for SimCamera {
         let bpp = if self.high_bit { 2 } else { 1 };
         let mut data = Vec::with_capacity(W as usize * H as usize * bpp);
 
+        // the simulated focuser (when one is open) blurs the picture away from its best position
+        let defocus = (self.defocus + rustflare_core::sim::sim_focus_blur()).min(30.0);
         for y in 0..H {
             for x in 0..W {
                 let signal = if self.scene >= 2 {
                     let (dx, dy) = (x as f64 - cx, y as f64 - cy);
                     if self.scene == 2 {
-                        moon_signal(dx, dy, radius, self.phase, level)
-                    } else if self.defocus > 0.1 && dx * dx + dy * dy < (1.4 * radius + 2.0 * self.defocus).powi(2) {
+                        let m = moon_signal(dx, dy, radius, self.phase, level);
+                        if self.lunar_eclipse > 0.0 { m * umbra_factor(dx, dy, radius, self.lunar_eclipse) } else { m }
+                    } else if defocus > 0.1 && dx * dx + dy * dy < (1.4 * radius + 2.0 * defocus).powi(2) {
                         // out of focus: the planet seen through a disc of confusion (9 samples), which softens the limb and the bands
-                        let k = self.defocus * 0.7;
+                        let k = defocus * 0.7;
                         let mut sum = planet_signal(dx, dy, radius, level);
                         for i in 0..8 {
                             let a = i as f64 * std::f64::consts::FRAC_PI_4;
@@ -195,7 +214,7 @@ impl Camera for SimCamera {
                 } else if self.scene == 0 {
                     let (dx, dy) = (x as f64 - cx, y as f64 - cy);
                     let r2 = (dx * dx + dy * dy) / (radius * radius);
-                    let blur = self.defocus;
+                    let blur = defocus;
                     if blur > 0.1 && r2 < (1.0 + 8.0 * blur / radius).powi(2) {
                         // out of focus: the limb is a soft ramp and the surface detail loses contrast
                         let rr = r2.sqrt() * radius;
@@ -222,6 +241,12 @@ impl Camera for SimCamera {
                     let (dx, dy) = ((x as f64 - W as f64 / 2.0) / (W as f64 / 2.0), (y as f64 - H as f64 / 2.0) / (H as f64 / 2.0));
                     (1.0 - 0.15 * (dx * dx + dy * dy)) * level
                 };
+                // an eclipse: the Moon covers part of the Sun; where it is, the picture is dark; just outside the Sun's limb there are prominences
+                // (bright in H-alpha) that show wherever the Moon does not cover them, and a faint corona
+                let signal = if self.scene == 0 && self.eclipse > 0.0 {
+                    let (dx, dy) = (x as f64 - cx, y as f64 - cy);
+                    eclipse_signal(signal, dx, dy, radius, self.eclipse, level)
+                } else { signal };
                 // colour sensor: each photosite sees one channel of a warm Sun (R 1.0, G 0.8, B 0.55)
                 let tint = match self.scene { 2 => [1.0, 0.95, 0.95, 0.9], 3 => [1.0, 0.7, 0.7, 0.4], _ => [1.0, 0.8, 0.8, 0.55] };
                 let signal = if self.colour { signal * tint[((y & 1) * 2 + (x & 1)) as usize] } else { signal };
@@ -296,6 +321,52 @@ impl Camera for SimCamera {
 
 /// Scene 2: the Moon. A grey sphere lit from a direction set by the phase (0 new, 0.5 full): the terminator is a soft, curved edge, the
 /// maria are dark blobs and a few craters are small bright rings, all fixed on the disc. Earthshine lights the dark part faintly.
+/// Where the Moon's centre is relative to the Sun's, in pixels, at `progress` (0 to 1): it crosses from the right to the left along a line a few
+/// pixels above the Sun's centre, so the disc is covered in the middle for a while.
+pub fn moon_offset(progress: f64, sun_radius: f64) -> (f64, f64) {
+    let reach = sun_radius + MOON_RADIUS * sun_radius / 300.0;
+    ((1.0 - 2.0 * progress) * reach, -3.0)
+}
+
+/// The Sun's signal `sun` with the Moon over it and the prominences and corona around it.
+fn eclipse_signal(sun: f64, dx: f64, dy: f64, radius: f64, progress: f64, level: f64) -> f64 {
+    let (mx, my) = moon_offset(progress, radius);
+    let moon_r = MOON_RADIUS * radius / 300.0;
+    let under_moon = ((dx - mx).powi(2) + (dy - my).powi(2)).sqrt() < moon_r;
+    let r = (dx * dx + dy * dy).sqrt();
+    // prominences: three small bright blobs standing on the limb
+    let mut prom = 0.0;
+    for deg in [35.0f64, 150.0, 250.0] {
+        let a = deg.to_radians();
+        let (px, py) = ((radius * 1.012) * a.cos(), -(radius * 1.012) * a.sin());
+        prom += 0.45 * (-(((dx - px) / (0.045 * radius)).powi(2) + ((dy - py) / (0.045 * radius)).powi(2))).exp();
+    }
+    // the corona shows only when most of the disc is covered
+    let cover = ((moon_r + radius - mx.hypot(my)) / (2.0 * radius)).clamp(0.0, 1.0);
+    let corona = if r > radius { 0.05 * cover.powi(6) * (radius / r).powf(2.5) } else { 0.0 };
+    if under_moon { 0.002 * level } else if r < radius { sun } else { (sun.max(0.002 * level) + (prom + corona) * level).min(1.0) }
+}
+
+/// The Earth's shadow's centre relative to the Moon's, at `progress`: it comes from the left along the Moon's equator and passes the middle.
+pub fn umbra_offset(progress: f64, moon_radius: f64) -> (f64, f64) {
+    let reach = UMBRA_RADIUS * moon_radius + moon_radius;
+    (-(1.0 - 2.0 * progress) * reach, 0.0)
+}
+/// The umbra is 2.6 Moon radii across at the Moon's distance (a radius of 1.3 in Moon radii); its edge is a gradient over about half a radius.
+const UMBRA_RADIUS: f64 = 1.3;
+
+/// How much light the Moon keeps at a point `(dx, dy)` from its centre, in the shadow: 1 outside it, a gradient across its edge, about 3 percent
+/// inside (the red light bent round the Earth), and a few percent less in the penumbra just outside.
+fn umbra_factor(dx: f64, dy: f64, radius: f64, progress: f64) -> f64 {
+    let (ux, uy) = umbra_offset(progress, radius);
+    let q = ((dx - ux).powi(2) + (dy - uy).powi(2)).sqrt() / radius; // in Moon radii from the shadow's centre
+    let edge = ((q - UMBRA_RADIUS) / 0.5).clamp(-1.0, 1.0); // -1 inside, +1 outside
+    let t = 0.5 + 0.5 * edge; // 0 inside, 1 outside
+    let smooth = t * t * (3.0 - 2.0 * t);
+    let penumbra = 1.0 - 0.15 * (1.0 - ((q - UMBRA_RADIUS - 0.5) / 1.0).clamp(0.0, 1.0));
+    (0.03 + 0.97 * smooth) * penumbra
+}
+
 fn moon_signal(dx: f64, dy: f64, radius: f64, phase: f64, level: f64) -> f64 {
     let (u, v) = (dx / radius, dy / radius);
     let r2 = u * u + v * v;

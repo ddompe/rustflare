@@ -24,11 +24,15 @@ export interface MountSiteTime {
   time_ok: boolean | null; place_ok: boolean | null; ok: boolean; why: string
 }
 export interface Startup { enabled: boolean; camera: string | null; mount: string | null; retrying: boolean }
+export interface Autofocus { state: 'running' | 'done' | 'failed' | 'stopped'; message: string; step: number; of: number; points: [number, number, number][]; best: number | null; start: number }
+
 export interface Status {
   /** The software version (a local build adds its commit): shown in the corner of the status bar. */
   version?: string
   site?: { latitude: number; longitude: number } | null
   sky_targets?: { id: string; name: string; altitude_deg: number; azimuth_deg: number; ra_hours: number; dec_deg: number }[]
+  /** In an eclipse: the Moon's disc against the Sun's, in picture pixels (`predicted`: carried on from earlier frames, as in totality). */
+  occluder?: { x: number; y: number; r: number; predicted: boolean } | null
   sky_sun?: { altitude_deg: number; azimuth_deg: number; ra_hours: number; dec_deg: number; hour_angle_h: number; minutes_to_meridian: number } | null
   /** What the profile images (null for Other, and for Planet until a planet was gone to). */
   target?: { id: string; name: string } | null
@@ -42,6 +46,8 @@ export interface Status {
   last_flip?: unknown
   guide_params?: { window_s: number; deadband_px: number; gain: number; speed: number; fast_speed: number; fast_above_px: number }
   coronagraph?: { enabled: boolean; scale: number }
+  /** The focuser, when one is open. */
+  focuser?: { driver: string; id: string; name: string; position: number; target: number | null; moving: boolean; hand_control: boolean; temperature_c: number | null; max_step: number; hardware_max_step: number; backlash: number; reverse: boolean; beep: boolean; setup: string | null; setup_position: number | null; autofocus: Autofocus | null } | null
   focus?: { enabled: boolean; live: number | null; lucky: number | null; lucky_err: number | null; best: number | null; best_err: number | null; best_age_s: number | null; history: [number, number, number][]; note: string | null }
   colour?: { mode: string; r: number; b: number; applied: [number, number, number] }
   session_log?: { lost_frames: boolean; lost_saved: number; enabled: boolean; lines: number; frames: number; bytes: number; file: string | null }

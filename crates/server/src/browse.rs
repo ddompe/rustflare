@@ -77,9 +77,7 @@ struct StackLinks {
 
 fn stack_links(root: &Path) -> StackLinks {
     let mut l = StackLinks { by_source: HashMap::new(), by_output: HashMap::new() };
-    let Ok(text) = std::fs::read_to_string(root.join("stacks/manifest.json")) else { return l };
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) else { return l };
-    for m in items {
+    for m in rustflare_stack::session::manifest_values(&root.join("stacks")) {
         let (Some(src), Some(out)) = (m["source"].as_str(), m["output"].as_str()) else { continue };
         let out = format!("stacks/{out}");
         let info = json!({ "frames": m["frames"], "kept": m["kept"], "seconds": m["seconds"], "dark": m["dark_applied"], "flat": m["flat_applied"] });
@@ -152,6 +150,55 @@ fn list(root: &Path, rel: &str) -> Result<Value, String> {
         entries.push(e);
     }
     Ok(json!({ "path": rel, "entries": entries }))
+}
+
+const SEARCH_MAX: usize = 200;
+const SEARCH_DEPTH: usize = 6;
+
+/// Every file and folder on the drive whose name holds `q` (any case), at most `SEARCH_MAX`, newest first, in the shape `list` gives.
+fn search(root: &Path, q: &str) -> Result<Value, String> {
+    let needle = q.trim().to_lowercase();
+    if needle.chars().count() < 2 {
+        return Err("type at least 2 letters to search".into());
+    }
+    let links = stack_links(root);
+    let mut budget = WALK_CAP;
+    let mut out: Vec<Value> = vec![];
+    let mut todo: Vec<(PathBuf, String, usize)> = vec![(root.to_path_buf(), String::new(), 0)];
+    'all: while let Some((dir, rel, depth)) = todo.pop() {
+        let Ok(rd) = std::fs::read_dir(&dir) else { continue };
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if hidden(&name) { continue; }
+            let Ok(md) = e.metadata() else { continue };
+            let rpath = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
+            let is_dir = md.is_dir();
+            if is_dir && depth < SEARCH_DEPTH { todo.push((e.path(), rpath.clone(), depth + 1)); }
+            if !name.to_lowercase().contains(&needle) { continue; }
+            let kind = classify(&rpath, &name, is_dir, depth);
+            let (size, files, capped) = if is_dir { walk(&e.path(), &mut budget) } else { (md.len(), 1, false) };
+            let mut v = json!({ "name": name, "path": rpath, "dir": is_dir, "type": kind, "size": size, "files": files, "capped": capped, "modified": mtime(&md) });
+            if let Some(l) = links.by_source.get(&rpath) { v["stack"] = l.clone(); }
+            if let Some(l) = links.by_output.get(&rpath) { v["from"] = l.clone(); }
+            out.push(v);
+            if out.len() >= SEARCH_MAX { break 'all; }
+        }
+    }
+    out.sort_by(|a, b| b["modified"].as_i64().unwrap_or(0).cmp(&a["modified"].as_i64().unwrap_or(0)));
+    Ok(json!({ "query": q.trim(), "entries": out, "capped": out.len() >= SEARCH_MAX }))
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery { q: String }
+
+/// `GET /api/files/search?q=<text>`: names containing the text, in every folder of the drive.
+pub async fn files_search(State(st): State<AppState>, Query(q): Query<SearchQuery>) -> Response {
+    let root = st.storage.dir();
+    match tokio::task::spawn_blocking(move || search(&root, &q.q)).await {
+        Ok(Ok(v)) => Json(v).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
 }
 
 /// `GET /api/files/list?path=<folder>`: one folder of the drive ("" is the top).
@@ -438,6 +485,27 @@ mod tests {
             assert_eq!(std::fs::read(x.join("day/a.bin")).unwrap(), vec![7u8; 1000]);
             assert_eq!(std::fs::read(x.join("day/sub/b.bin")).unwrap(), vec![9u8; 512]);
         }
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn search_finds_names_in_every_folder_newest_first_and_refuses_one_letter() {
+        let d = std::env::temp_dir().join(format!("rustflare-search-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("2026-11-22/saturn_cam_setup")).unwrap();
+        std::fs::create_dir_all(d.join("2026-11-29/moon_cam_setup")).unwrap();
+        std::fs::create_dir_all(d.join("stacks/2026-11-29")).unwrap();
+        std::fs::write(d.join("2026-11-22/saturn_cam_setup/burst_101010Z_Saturn_b001.ser"), b"x").unwrap();
+        std::fs::write(d.join("2026-11-29/moon_cam_setup/burst_141414Z_moon_b001.ser"), b"x").unwrap();
+        std::fs::write(d.join("stacks/2026-11-29/stack_burst_141414Z_moon_b001.fits"), b"x").unwrap();
+        std::fs::write(d.join("notes.txt"), b"x").unwrap();
+        let r = search(&d, "MOON").unwrap();
+        let paths: Vec<&str> = r["entries"].as_array().unwrap().iter().map(|e| e["path"].as_str().unwrap()).collect();
+        assert!(paths.contains(&"2026-11-29/moon_cam_setup") && paths.contains(&"2026-11-29/moon_cam_setup/burst_141414Z_moon_b001.ser") && paths.contains(&"stacks/2026-11-29/stack_burst_141414Z_moon_b001.fits"), "{paths:?}");
+        assert!(!paths.iter().any(|p| p.contains("saturn")) && !paths.contains(&"notes.txt"), "{paths:?}");
+        let r = search(&d, "saturn").unwrap();
+        assert_eq!(r["entries"].as_array().unwrap().len(), 2, "the folder and the recording");
+        assert!(search(&d, "m").is_err());
         let _ = std::fs::remove_dir_all(&d);
     }
 }

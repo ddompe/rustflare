@@ -7,7 +7,7 @@ import { AFTER_MODE_NAME } from '../vocab'
 import { clockNote, clockShort, sendReason } from '../mountclock'
 import { Saved, sizeText } from '../saved'
 
-export type TabId = 'camera' | 'aim' | 'track' | 'record' | 'more'
+export type TabId = 'camera' | 'focus' | 'aim' | 'track' | 'record' | 'more'
 
 type ChipTone = 'ok' | 'warn' | 'bad' | 'info' | 'off'
 /** `value` is the big numeral (readable at arm's length in sunlight); `label` says what it is. */

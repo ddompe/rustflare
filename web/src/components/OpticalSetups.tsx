@@ -68,6 +68,21 @@ function differs(s: OpticalSetup, status: Status | null): boolean {
   return !same(s.focal_length_mm, o.focal_length_mm) || !same(s.focal_multiplier, o.focal_multiplier) || !same(s.pixel_size_um, o.pixel_size_override_um) || s.binning !== o.binning || (!!s.profile && s.profile !== profileOf(status))
 }
 
+/** What differs from the saved setup, in words: ": profile Moon (saved: Planet), binning 2 (saved: 1)" */
+function changes(s: OpticalSetup | undefined, status: Status | null): string {
+  const o = status?.optics
+  if (!s || !o) return ''
+  const same = (a: number | null, b: number | null) => (a == null || b == null ? a === b : Math.abs(a - b) < 1e-6)
+  const v = (x: number | null) => (x == null ? 'none' : String(x))
+  const out: string[] = []
+  if (!same(s.focal_length_mm, o.focal_length_mm)) out.push(`focal length ${v(o.focal_length_mm)} mm (saved: ${v(s.focal_length_mm)})`)
+  if (!same(s.focal_multiplier, o.focal_multiplier)) out.push(`Barlow/reducer ${o.focal_multiplier}× (saved: ${s.focal_multiplier}×)`)
+  if (!same(s.pixel_size_um, o.pixel_size_override_um)) out.push(`pixel size ${v(o.pixel_size_override_um)} (saved: ${v(s.pixel_size_um)})`)
+  if (s.binning !== o.binning) out.push(`binning ${o.binning} (saved: ${s.binning})`)
+  if (s.profile && s.profile !== profileOf(status)) out.push(`profile ${profileLabel(profileOf(status))} (saved: ${profileLabel(s.profile as ProfileId)})`)
+  return out.length ? `: ${out.join(', ')}` : ''
+}
+
 const useList = (reloadOn: unknown[]) => {
   const [list, setList] = useState<OpticalSetup[]>([])
   const reload = async () => { const r = await api<SetupList>('GET', '/optics/setups'); setList(r.setups); return r.setups }
@@ -115,7 +130,7 @@ export function OpticalSetupPicker({ status, openManager, modalOpen }: { status:
       </div>
       {active && modified && (
         <p className="hint-text setup-modified">
-          <ToneIcon tone="warn" size={12} /> Changed since “{active}” was saved.{' '}
+          <ToneIcon tone="warn" size={12} /> Changed since “{active}” was saved{changes(list.find((x) => x.name === active), status)}.{' '}
           <button type="button" className="quiet" disabled={busy || recording} aria-describedby={recording ? `${id}-why` : undefined} onClick={() => apply(active, 'restored')}>Revert</button>
         </p>
       )}

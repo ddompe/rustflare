@@ -1,0 +1,100 @@
+import { expect, test } from '@playwright/test'
+import { eclipseShape } from '../src/eclipseShape'
+import { resetSimulators, stopCapture } from './reset'
+
+// The Sun's silhouette in an eclipse: the Sun's disc with the Moon's cut out of it.
+
+test.describe('the silhouette of a partly covered Sun', () => {
+  const sun = { x: 640, y: 480, r: 300 }
+
+  test('no Moon on the Sun, a bite, totality and a ring', () => {
+    expect(eclipseShape(sun, { x: 1400, y: 480, r: 300 }).kind).toBe('none')
+    expect(eclipseShape(sun, { x: 640 + 300 + 318, y: 480, r: 318 }).kind).toBe('none') // touching: first contact
+    expect(eclipseShape(sun, { x: 640 + 8, y: 480 - 3, r: 318 }).kind).toBe('covered')
+    expect(eclipseShape(sun, { x: 640 + 5, y: 480, r: 200 }).kind).toBe('annular')
+    expect(eclipseShape(sun, { x: 640 + 400, y: 480, r: 318 }).kind).toBe('cut')
+  })
+
+  test('the lit edge runs along the Sun away from the Moon and along the Moon inside the Sun', () => {
+    // the Moon from the right, covering a third of the Sun's width (200 of 600 px)
+    const moon = { x: 640 + 300 + 280 - 200, y: 480, r: 280 }
+    const s = eclipseShape(sun, moon)
+    if (s.kind !== 'cut') throw new Error(s.kind)
+    // the path: M p1 A (Sun) p2 A (Moon) p1 Z
+    const m = /^M([\d.-]+) ([\d.-]+)A300\.0 300\.0 0 ([01]) 1 ([\d.-]+) ([\d.-]+)A280\.0 280\.0 0 ([01]) 0 ([\d.-]+) ([\d.-]+)Z$/.exec(s.lit)
+    if (!m) throw new Error(s.lit)
+    const [p1, p2] = [[+m[1], +m[2]], [+m[4], +m[5]]]
+    // both ends are on both circles (the two edges cross there)
+    for (const p of [p1, p2]) {
+      expect(Math.hypot(p[0] - sun.x, p[1] - sun.y)).toBeCloseTo(300, 0)
+      expect(Math.hypot(p[0] - moon.x, p[1] - moon.y)).toBeCloseTo(280, 0)
+    }
+    // the Moon covers less than half of the Sun: the Sun's arc is the long way round, the Moon's the short way
+    expect(m[3]).toBe('1')
+    expect(m[6]).toBe('0')
+    // the crossings are on the Moon's side of the Sun's centre, and one is above the line of centres, one below
+    expect(p1[0]).toBeGreaterThan(sun.x)
+    expect(Math.sign(p1[1] - 480)).not.toBe(Math.sign(p2[1] - 480))
+    // mirrored (the Moon from the left): the same shape the other way round
+    const left = eclipseShape(sun, { x: 640 - (300 + 280 - 200), y: 480, r: 280 })
+    if (left.kind !== 'cut') throw new Error(left.kind)
+    expect(left.lit).toMatch(/A300\.0 300\.0 0 1 1 .*A280\.0 280\.0 0 0 0 /)
+    // deep under a smaller Moon (500 of the Sun's 600 px): what is left is a crescent. The Sun's arc is still the long way round (the Moon's centre is
+    // only 80 px from the Sun's) and the Moon's arc inside the Sun is the long way too
+    const deep = eclipseShape(sun, { x: 640 + 300 + 280 - 500, y: 480, r: 280 })
+    if (deep.kind !== 'cut') throw new Error(deep.kind)
+    expect(deep.lit).toMatch(/A300\.0 300\.0 0 1 1 .*A280\.0 280\.0 0 1 0 /)
+    // deep under a bigger Moon: the Sun's arc is the short way round and the Moon's arc inside the Sun too (a thin crescent at the Sun's edge)
+    const thin = eclipseShape(sun, { x: 640 + 60, y: 480, r: 330 })
+    if (thin.kind !== 'cut') throw new Error(thin.kind)
+    expect(thin.lit).toMatch(/A300\.0 300\.0 0 0 1 .*A330\.0 330\.0 0 0 0 /)
+  })
+})
+
+test.describe('an eclipse in the live view (simulated Moon crossing the simulated Sun)', () => {
+  test.beforeEach(async ({ page }) => { await resetSimulators(page) })
+  test.afterEach(async ({ page }) => {
+    await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: 0 } })
+    await page.request.put('/api/optics', { data: { focal_length_mm: null, focal_multiplier: 1, pixel_size_um: null, binning: 1 } })
+    await stopCapture(page)
+  })
+  const status = async (page: import('@playwright/test').Page) => (await (await page.request.get('/api/status')).json()) as { sun: { pos: { x: number; y: number }; radius: number } | null; occluder: { x: number; y: number; r: number; predicted: boolean } | null }
+
+  test('the Moon is drawn as it covers the Sun, and the lit part follows the cut', async ({ page }) => {
+    test.setTimeout(90_000)
+    // the optics that make the simulated 300 px disc the size the engine expects
+    expect((await page.request.put('/api/optics', { data: { focal_length_mm: 242, focal_multiplier: 1, pixel_size_um: null, binning: 1 } })).ok()).toBe(true)
+    await page.goto('/')
+    await expect.poll(async () => (await status(page)).sun?.radius ?? 0, { timeout: 15_000 }).toBeGreaterThan(250)
+    expect((await status(page)).occluder).toBeNull() // no Moon yet
+    await expect(page.locator('[data-moon]')).toHaveCount(0)
+    // a third of the Sun covered
+    await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: 0.17 } })
+    await expect.poll(async () => (await status(page)).occluder?.r ?? 0, { timeout: 20_000 }).toBeGreaterThan(250)
+    const s = await status(page)
+    // the Moon's centre is to the right of the Sun's (it comes from the right) and about as big
+    expect(s.occluder!.x).toBeGreaterThan(s.sun!.pos.x + 200)
+    expect(s.occluder!.r).toBeGreaterThan(300)
+    await expect(page.locator('[data-moon="measured"]')).toHaveCount(1)
+    await expect(page.locator('[data-lit]')).toHaveCount(1)
+    await expect(page.locator('[data-eclipse="cut"]')).toHaveCount(1)
+    // on into the middle of the eclipse at the Moon's own pace (a Moon that jumped would be a different Moon): the model learns its speed while it
+    // can see the bite, then the disc is covered, the Moon is carried on and drawn as predicted, and the lit part is gone
+    // (the simulated Moon keeps its pace through the middle, as the real one does, and the covered moment is caught as it passes: the model carries
+    // the Moon on at its speed, so it covers the Sun only while it passes the middle)
+    let covered = false
+    for (let p = 0.19; p <= 0.58 && !covered; p += 0.01) {
+      await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: p } })
+      await page.waitForTimeout(450)
+      if (await page.locator('[data-eclipse="covered"]').count() > 0) {
+        covered = true
+        await expect(page.locator('[data-lit]')).toHaveCount(0)
+        await expect(page.locator('[data-moon]')).toHaveCount(1)
+      }
+    }
+    expect(covered, 'the Sun was seen covered by the carried Moon').toBe(true)
+    // after the last contact the Moon is gone from the picture and from the status
+    await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: 0 } })
+    await expect(page.locator('[data-lit]')).toHaveCount(0)
+  })
+})

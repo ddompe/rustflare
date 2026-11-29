@@ -123,6 +123,17 @@ impl SunModel {
         self.state.map(|s| SunLocation { pos: s.pos, radius: s.radius, partial: s.partial, radius_from_optics: None, fit_rms: None })
     }
 
+    /// Puts the estimate at `p`: the best guess from somewhere else (the guider's dead reckoning while the Sun is hidden: the last good place
+    /// moved on by the learned drift and the pulses). The model's own drift is about zero while a guider holds the Sun still, so left to itself
+    /// it would stand where the Sun was last seen while the Sun moves on.
+    pub fn set_position(&mut self, p: Vec2, now: Instant) {
+        if let Some(s) = self.state.as_mut() {
+            s.pos = p;
+            s.anchor = p;
+            s.at = now;
+        }
+    }
+
     /// Moves the estimate by `d` pixels: a relative displacement seen in frames that cannot give a position of their own
     /// (the long exposures of a lane recording, whose saturated disc is biased but moves with the Sun).
     pub fn shift(&mut self, d: Vec2) {

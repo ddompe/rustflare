@@ -46,10 +46,15 @@ const TYPE_LABEL: Record<string, string> = {
 const size = (b: number) => (b > 1e12 ? `${(b / 1e12).toFixed(2)} TB` : b > 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b > 0 ? `${Math.max(1, Math.round(b / 1e3))} kB` : '0 kB')
 /** The modified time in this device's own zone, with the zone named: the file names and the day folders are in UTC. */
 const when = (s: number | null) => (s ? new Date(s * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }) : '')
-/** "seq_051747Z.ser" is named in UTC (05:17:47 UTC); a day folder is a UTC date. The names are not changed, they are explained. */
-const utcNote = (name: string, type: string): string => {
+/** "seq_051747Z.ser" is named in UTC (05:17:47 UTC); a day folder is a UTC date. The names are not changed, they are explained, and the
+ * time is also given in this device's own zone when the day is known (from the file's path, `2026-11-29/...` or `stacks/2026-11-29/...`). */
+const utcNote = (name: string, type: string, path = ''): string => {
   const m = /_(\d\d)(\d\d)(\d\d)Z/.exec(name)
-  if (m) return `named in UTC: ${m[1]}:${m[2]}:${m[3]} UTC`
+  if (m) {
+    const day = /(?:^|\/)(\d{4})-(\d\d)-(\d\d)(?:\/|$)/.exec(path)
+    const local = day ? new Date(Date.UTC(+day[1], +day[2] - 1, +day[3], +m[1], +m[2], +m[3])).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short' }) : ''
+    return `${local ? `${local} your time · ` : ''}named in UTC: ${m[1]}:${m[2]}:${m[3]} UTC`
+  }
   return type === 'day' || /^\d{4}-\d\d-\d\d$/.test(name) ? 'UTC date' : ''
 }
 const parentOf = (p: string) => p.split('/').slice(0, -1).join('/')
@@ -119,6 +124,9 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
   const [sel, setSel] = useState<Set<string>>(new Set())
   const [sort, setSort] = useState<'name' | 'new' | 'big'>('name')
   const [q, setQ] = useState('')
+  const [hour, setHour] = useState<number | null>(null) // local hour of the day, to jump to in a folder with many items
+  const [found, setFound] = useState<{ query: string; entries: Entry[]; capped: boolean } | null>(null) // the result of a search across all folders
+  const [searching, setSearching] = useState(false)
   const [checking, setChecking] = useState(false)
   const [ask, setAsk] = useState(false)
   const [peek, setPeek] = useState<number | null>(null)
@@ -143,7 +151,7 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
   const closeRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
-  const go = (p: string) => { setLimit(120); setPeek(null); setCwd(p); setSel(new Set()); setAsk(false); setErr(null); setQ(''); sessionStorage.setItem('rf-fm-cwd', p); listRef.current?.scrollTo(0, 0) }
+  const go = (p: string) => { setHour(null); setFound(null); setLimit(120); setPeek(null); setCwd(p); setSel(new Set()); setAsk(false); setErr(null); setQ(''); sessionStorage.setItem('rf-fm-cwd', p); listRef.current?.scrollTo(0, 0) }
 
 
   // a remembered folder that no longer exists (deleted, other drive): say so, and go back to the top
@@ -151,16 +159,28 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
 
   const entries = data?.entries ?? []
   const shown = useMemo(() => {
-    const f = entries.filter((e) => !q || e.name.toLowerCase().includes(q.toLowerCase()))
+    const f = entries.filter((e) => (!q || e.name.toLowerCase().includes(q.toLowerCase())) && (hour == null || (e.modified != null && new Date(e.modified * 1000).getHours() === hour)))
     const dates = entries.filter((e) => e.dir).length > 0 && entries.filter((e) => e.dir).every((e) => /^\d{4}-\d\d-\d\d$/.test(e.name))
     const by = (a: Entry, b: Entry) => (sort === 'big' ? b.size - a.size : sort === 'new' ? (b.modified ?? 0) - (a.modified ?? 0) : cwd === '' || (dates && a.dir && b.dir) ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name, undefined, { numeric: true }))
     return f.sort((a, b) => (cwd === '' ? rank(a) - rank(b) : Number(b.dir) - Number(a.dir)) || by(a, b))
-  }, [entries, q, sort, cwd])
+  }, [entries, q, sort, cwd, hour])
 
   const stacksShown = useMemo(() => shown.filter((e) => e.type === 'stack'), [shown])
   const grid = view === 'grid' && stacksShown.length > 0
   const visible = shown.slice(0, limit)
-  useEffect(() => { setLimit(120) }, [q, sort])
+  useEffect(() => { setLimit(120) }, [q, sort, hour])
+  const hours = useMemo(() => {
+    const files = entries.filter((e) => !e.dir && e.modified != null)
+    if (files.length < 30) return []
+    const n = new Map<number, number>()
+    for (const e of files) { const h = new Date(e.modified! * 1000).getHours(); n.set(h, (n.get(h) ?? 0) + 1) }
+    return n.size > 1 ? [...n.entries()].sort((a, b) => a[0] - b[0]) : []
+  }, [entries])
+  const search = async () => {
+    setSearching(true); setErr(null)
+    try { setFound(await api('GET', `/files/search?q=${encodeURIComponent(q.trim())}`)) } catch (e) { setErr((e as Error).message) }
+    setSearching(false)
+  }
   const check = async (p: string) => {
     try { const s = await api<Stats>('GET', `/files/stats?path=${encodeURIComponent(p)}`); setStats((x) => ({ ...x, [p]: s })) }
     catch (e) { setStats((x) => ({ ...x, [p]: { error: e instanceof Error ? e.message : String(e) } })) }
@@ -193,11 +213,11 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
     load()
   }
 
-  const row = (f: Entry) => {
+  const row = (f: Entry, inSearch = false) => {
     const st = stats[f.path]
     const s = okStat(f.path)
     const info = f.from?.info ?? f.stack?.info
-    const protectedTop = cwd === '' && ['stacks', 'logs', 'day'].includes(f.type)
+    const protectedTop = inSearch || (cwd === '' && ['stacks', 'logs', 'day'].includes(f.type))
     return (
       <li key={f.path} className={`fm-row ${sel.has(f.path) ? 'sel' : ''} ${protectedTop ? 'nocheck' : ''} ${f.type === 'stacks' ? 'hero' : ''}`} data-type={f.type}>
         {protectedTop ? null : <label className="fm-check"><input type="checkbox" checked={sel.has(f.path)} onChange={() => toggle(f.path)} aria-label={`Select ${f.name}`} /></label>}
@@ -213,7 +233,7 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
             {s && !s.complete && <span className="tag warn" title="The file ends early: the recording was cut off">Incomplete</span>}
           </div>
           <div className="muted fm-sub">
-            {f.type === 'stacks' && <>Your finished stacks, by day · </>}{when(f.modified)}{f.modified ? ' · ' : ''}{f.dir ? `${plural(f.files, 'file')} · ` : ''}{f.capped ? 'at least ' : ''}{size(f.size)}{utcNote(f.name, f.type) ? ` · ${utcNote(f.name, f.type)}` : ''}
+            {inSearch && <>in {parentOf(f.path) || 'the top'} · </>}{f.type === 'stacks' && <>Your finished stacks, by day · </>}{when(f.modified)}{f.modified ? ' · ' : ''}{f.dir ? `${plural(f.files, 'file')} · ` : ''}{f.capped ? 'at least ' : ''}{size(f.size)}{utcNote(f.name, f.type, f.path) ? ` · ${utcNote(f.name, f.type, f.path)}` : ''}
             {f.type === 'stack' && info && <> · best {info.kept} of {info.frames} frames{info.seconds ? ` · stacked in ${info.seconds.toFixed(0)} s` : ''}{info.dark || info.flat ? ` · ${[info.dark && 'dark', info.flat && 'flat'].filter(Boolean).join(' + ')} applied` : ' · no dark or flat'}</>}
             {s && <> · {s.width}×{s.height} · {s.depth}-bit · {s.frames_present}/{s.frames} frames{s.fps ? ` · ${s.fps.toFixed(1)} fps` : ''}{s.duration_s ? ` · ${s.duration_s.toFixed(1)} s` : ''} · brightness {Math.round(s.mean_avg * 100)}% (min {Math.round(s.mean_min * 100)}, max {Math.round(s.mean_max * 100)})</>}
             {st && 'error' in st && <> · {st.error}</>}
@@ -258,8 +278,15 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
           {g.values.map((v) => <button type="button" key={v} className="small" aria-pressed={q === v} onClick={() => setQ(q === v ? '' : v)}>{v}</button>)}
         </div>
       ))}
+      {hours.length > 0 && !found && (
+        <div className="fm-chips" role="group" aria-label="Jump to an hour">
+          <span className="muted">Hour</span>
+          {hours.map(([h, n]) => <button type="button" key={h} className="small" aria-pressed={hour === h} onClick={() => setHour(hour === h ? null : h)}>{String(h).padStart(2, '0')}:00 · {n}</button>)}
+        </div>
+      )}
       <div className="fm-bar">
-        <input type="search" className="fm-find" placeholder="Filter this folder" aria-label="Filter this folder by name" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input type="search" className="fm-find" placeholder="Filter this folder" aria-label="Filter this folder by name" value={q} onChange={(e) => { setQ(e.target.value); setFound(null) }} />
+        {q.trim().length >= 2 && <button type="button" disabled={searching} onClick={search}>{searching ? 'Searching…' : 'Search all folders'}</button>}
         <label className="fm-sort">Sort <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
           <option value="name">Name</option><option value="new">Newest first</option><option value="big">Largest first</option>
         </select></label>
@@ -284,6 +311,12 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
           onKeyDown={(e) => { if (e.key === 'ArrowLeft') { e.preventDefault(); setW(treeW - 20) } else if (e.key === 'ArrowRight') { e.preventDefault(); setW(treeW + 20) } else if (e.key === 'Home') { e.preventDefault(); setW(240) } }}
         />
         <div className="fm-list" ref={listRef}>
+          {found && (
+            <>
+              <div className="hint-text" role="status">{found.entries.length === 0 ? `Nothing on the drive has “${found.query}” in its name.` : `${plural(found.entries.length, 'match')} for “${found.query}” in all folders${found.capped ? ' (the newest are shown)' : ''}, newest first.`} <button type="button" className="linklike" onClick={() => setFound(null)}>Back to this folder</button></div>
+              <ul className="fm" aria-label="Search results">{found.entries.map((f) => row(f, true))}</ul>
+            </>
+          )}
           {cwd === '' && entries.length === 0 && !loading && <div className="empty">Nothing captured yet. Record something in the Record tab and it appears here.</div>}
           {cwd !== '' && entries.length === 0 && !loading && !error && <div className="empty">This folder is empty.</div>}
           {q && shown.length === 0 && entries.length > 0 && <div className="empty">Nothing in this folder matches “{q}”.</div>}
@@ -293,8 +326,8 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
               <button type="button" aria-pressed={!grid} onClick={() => { setView('list'); localStorage.setItem('rf-fm-view', 'list') }}>List</button>
             </div>
           )}
-          <ul className="fm">{(grid ? visible.filter((e) => e.type !== 'stack') : visible).map(row)}</ul>
-          {grid && (
+          {!found && <ul className="fm">{(grid ? visible.filter((e) => e.type !== 'stack') : visible).map((f) => row(f))}</ul>}
+          {grid && !found && (
             <ul className="fm-grid" aria-label="Stacks">
               {visible.filter((e) => e.type === 'stack').map((f) => (
                 <li key={f.path} className={sel.has(f.path) ? 'sel' : ''}>

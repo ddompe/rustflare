@@ -139,6 +139,9 @@ pub trait Mount: Send {
     fn set_tracking_rate(&mut self, rate: TrackingRate) -> Result<()>;
     /// Sets guiding speeds on both axes (signed; zero stops). Requires tracking.
     fn guide(&mut self, axis1: RadPerSec, axis2: RadPerSec) -> Result<()>;
+    /// As `guide`, for a pulse the caller will end after `duration`. A mount whose command carries the length (the iOptron) is given
+    /// the real one, so it ends the pulse itself and does not depend on a later stop arriving in time.
+    fn guide_for(&mut self, axis1: RadPerSec, axis2: RadPerSec, _duration: std::time::Duration) -> Result<()> { self.guide(axis1, axis2) }
     /// Zero speed stops slewing (tracking is unaffected).
     fn slew(&mut self, axis: Axis, speed: SlewSpeed) -> Result<()>;
     fn slewing_speed_supported(&self, speed: RadPerSec) -> bool;

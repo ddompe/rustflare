@@ -1,12 +1,13 @@
 # The screen
 
-The **live view** is on top with its overlays. The five **tabs** are at the bottom and the controls of the selected tab sit in between. The tabs follow a session:
+The **live view** is on top with its overlays. The six **tabs** are at the bottom and the controls of the selected tab sit in between. The tabs follow a session:
 
 1. [Camera](camera.md): open the camera, set exposure and gain, flats and darks.
-2. [Aim](aim.md): connect the mount, Go to Sun, meridian flip.
-3. [Track](track.md): follow the Sun and correct drift.
-4. [Record](record.md): single frames, sequences, bursts, files.
-5. [More](more.md): display, optical setup, site, stacking, storage, RAM buffer, session log, startup.
+2. Focus (see [Focus assist and the focuser](camera.md#focus-assist)): the focus score, the electronic focuser and autofocus.
+3. [Aim](aim.md): connect the mount, Go to Sun, meridian flip.
+4. [Track](track.md): follow the Sun and correct drift.
+5. [Record](record.md): single frames, sequences, bursts, files.
+6. [More](more.md): display, optical setup, site, stacking, storage, RAM buffer, session log, startup.
 
 A mark on a tab shows whether that step is ready (a check), needs attention (a warning) or has a problem; a recording shows on the Record tab. See [Under the picture](#under-the-picture).
 

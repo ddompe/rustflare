@@ -35,6 +35,9 @@ pub struct OpticalSetup {
     pub flat: Option<String>,
     #[serde(default)]
     pub dark: Option<String>,
+    /// Where the focuser was when this train was last in focus (steps): a button on the Focus tab goes back to it. Never applied by itself.
+    #[serde(default)]
+    pub focuser_position: Option<u32>,
     /// The exposure and gain the dark was taken at, so re-selecting it through the setup still matches the camera.
     #[serde(default)]
     pub dark_exposure_us: Option<f64>,
@@ -199,11 +202,13 @@ impl Setups {
         m.insert("pixel_size_um".into(), json!(cur.optics.pixel_size_um));
         m.insert("binning".into(), json!(cur.optics.binning));
         m.insert("flat".into(), json!(cur.flat));
+        // updating a setup keeps the focus position it had
+        m.insert("focuser_position".into(), json!(self.list.iter().find(|x| x.name == name).and_then(|x| x.focuser_position)));
         m.insert("dark".into(), json!(cur.dark));
         m.insert("dark_exposure_us".into(), json!(cur.dark_exposure_us));
         m.insert("dark_gain".into(), json!(cur.dark_gain));
         for (k, v) in &obj {
-            if matches!(k.as_str(), "profile" | "focal_length_mm" | "focal_multiplier" | "pixel_size_um" | "binning" | "aperture_mm" | "notes" | "flat" | "dark" | "dark_exposure_us" | "dark_gain") {
+            if matches!(k.as_str(), "profile" | "focal_length_mm" | "focal_multiplier" | "pixel_size_um" | "binning" | "aperture_mm" | "notes" | "flat" | "dark" | "dark_exposure_us" | "dark_gain" | "focuser_position") {
                 m.insert(k.clone(), v.clone());
             }
         }
@@ -227,6 +232,13 @@ impl Setups {
             self.active = Some(s.name.clone());
         }
         Ok(s)
+    }
+
+    /// Remembers where the focuser was in focus for the setup `name`.
+    pub fn set_focuser_position(&mut self, name: &str, position: u32) -> Result<(), String> {
+        let s = self.list.iter_mut().find(|s| s.name == name).ok_or_else(|| format!("{NOT_FOUND} {name}"))?;
+        s.focuser_position = Some(position);
+        Ok(())
     }
 
     /// Removes a setup; if it was the active one nothing is active afterwards (the optics in use stay as they are).

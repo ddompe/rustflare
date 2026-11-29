@@ -41,6 +41,7 @@ RULE
     if command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules 2>/dev/null || true
         udevadm trigger --subsystem-match=usb 2>/dev/null || true
+        udevadm trigger --subsystem-match=hidraw 2>/dev/null || true # the ZWO EAF focuser is a HID device
     fi
     systemctl daemon-reload || true
     systemctl enable rustflare.service >/dev/null 2>&1 || true

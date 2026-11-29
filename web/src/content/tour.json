@@ -54,7 +54,7 @@
     {
      "id": "picture",
      "title": "The live picture",
-     "text": "This is what the camera sees. It never scrolls, and the controls sit under it in five tabs.",
+     "text": "This is what the camera sees. It never scrolls, and the controls sit under it in six tabs.",
      "target": "[data-tour='picture']",
      "tab": "camera"
     },
@@ -69,9 +69,9 @@
     {
      "id": "focus",
      "title": "Focus",
-     "text": "Focus by eye, or open Focus assist and turn the focuser until the score peaks.",
+     "text": "Focus by eye, or turn Focus assist on and turn the focuser until the score peaks. With a focuser connected it is on this tab too: small steps, a position to go to, and the position that was in focus with this optical setup.",
      "target": "[data-tour='focus']",
-     "tab": "camera",
+     "tab": "focus",
      "needs": "a camera is open"
     },
     {
@@ -146,7 +146,7 @@
      "title": "Focus assist",
      "text": "It scores the sharpness of the Sun's surface detail or a planet's edges while you turn the focuser. Pass the peak and come back to the dashed best line.",
      "target": "[data-tour='focus']",
-     "tab": "camera",
+     "tab": "focus",
      "needs": "a camera is open"
     }
    ]
@@ -444,7 +444,7 @@
      "title": "Focus on a planet",
      "text": "Focus assist scores the planet's edge and bands. Keep it from [[clipping]]: a white planet scores lower than it should.",
      "target": "[data-tour='focus']",
-     "tab": "camera",
+     "tab": "focus",
      "needs": "a camera is open"
     }
    ]

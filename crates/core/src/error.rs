@@ -6,6 +6,8 @@ pub enum Error {
     Camera(String),
     #[error("mount: {0}")]
     Mount(String),
+    #[error("focuser: {0}")]
+    Focuser(String),
     #[error("unsupported: {0}")]
     Unsupported(String),
     #[error("invalid argument: {0}")]

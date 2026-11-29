@@ -1,3 +1,4 @@
+import { eclipseShape } from '../eclipseShape'
 import React, { useEffect, useRef, useState } from 'react'
 import { useStretch } from '../stretch'
 import { api, Status, reportError } from '../api'
@@ -20,6 +21,8 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
   const t = status?.tracking
   const g = status?.guiding
   const sun = status?.sun
+  const occ = status?.occluder ?? null
+  const shape = sun && occ ? eclipseShape({ x: sun.pos.x, y: sun.pos.y, r: sun.radius }, occ) : ({ kind: 'none' } as const)
   const d = display
   const hud = useHudLayout()
   const tools = usePopover()
@@ -93,7 +96,12 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
             {d.crosshair && <path stroke="#ff3b30" opacity={0.7} d={`M0 ${cy}H${W}M${cx} 0V${H}`} />}
             {(d.sunOutline || d.sunCentre) && sun && (
               <g stroke="#22d3ee" strokeWidth={stroke * 1.6}>
-                {d.sunOutline && <circle cx={sun.pos.x} cy={sun.pos.y} r={sun.radius} strokeDasharray={sun.partial ? `${stroke * 4} ${stroke * 4}` : undefined} />}
+                {d.sunOutline && (shape.kind === 'none' || shape.kind === 'annular'
+                  ? <circle cx={sun.pos.x} cy={sun.pos.y} r={sun.radius} strokeDasharray={sun.partial ? `${stroke * 4} ${stroke * 4}` : undefined} />
+                  // an eclipse: the whole disc dashed (where the Sun is, hidden part included), the lit part solid (its edge is the Sun's arc and the Moon's)
+                  : <circle cx={sun.pos.x} cy={sun.pos.y} r={sun.radius} strokeDasharray={`${stroke * 2} ${stroke * 5}`} opacity={0.7} data-eclipse={shape.kind} />)}
+                {d.sunOutline && shape.kind === 'cut' && <path d={shape.lit} data-lit="" />}
+                {d.sunOutline && occ && shape.kind !== 'none' && <circle cx={occ.x} cy={occ.y} r={occ.r} stroke="#fb923c" strokeDasharray={occ.predicted ? `${stroke * 3} ${stroke * 3}` : undefined} data-moon={occ.predicted ? 'predicted' : 'measured'} />}
                 {d.sunCentre && <circle cx={sun.pos.x} cy={sun.pos.y} r={stroke * 3} fill="#22d3ee" />}
                 {d.sunCentre && Math.hypot(sun.pos.x - cx, sun.pos.y - cy) > H * 0.02 && (
                   <>
