@@ -80,13 +80,19 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     await expect(page.locator('[data-eclipse="cut"]')).toHaveCount(1)
     // on into the middle of the eclipse at the Moon's own pace (a Moon that jumped would be a different Moon): the model learns its speed while it
     // can see the bite, then the disc is covered, the Moon is carried on and drawn as predicted, and the lit part is gone
-    for (let p = 0.19; p <= 0.5; p += 0.01) {
+    // (the simulated Moon keeps its pace through the middle, as the real one does, and the covered moment is caught as it passes: the model carries
+    // the Moon on at its speed, so it covers the Sun only while it passes the middle)
+    let covered = false
+    for (let p = 0.19; p <= 0.58 && !covered; p += 0.01) {
       await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: p } })
       await page.waitForTimeout(450)
+      if (await page.locator('[data-eclipse="covered"]').count() > 0) {
+        covered = true
+        await expect(page.locator('[data-lit]')).toHaveCount(0)
+        await expect(page.locator('[data-moon]')).toHaveCount(1)
+      }
     }
-    await expect(page.locator('[data-eclipse="covered"]')).toHaveCount(1, { timeout: 20_000 })
-    await expect(page.locator('[data-lit]')).toHaveCount(0)
-    await expect(page.locator('[data-moon]')).toHaveCount(1)
+    expect(covered, 'the Sun was seen covered by the carried Moon').toBe(true)
     // after the last contact the Moon is gone from the picture and from the status
     await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: 0 } })
     await expect(page.locator('[data-lit]')).toHaveCount(0)
