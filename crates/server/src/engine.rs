@@ -473,10 +473,10 @@ pub struct Engine {
     /// A slow average of the picture's brightness while it was normal: when the picture falls far below it (a shadow over the telescope, thick cloud)
     /// the limb fit finds edges in noise and the Sun model followed them (2026-11-26: 400 px off in seconds, then 300 px of wrong corrections).
     bright_ref: f64,
-    /// The brightest part of the picture in good light (the frame's 99.99th percentile): cloud dims it, an eclipse does not
-    peak_ref: f64,
     /// Since when the tracker has been returning "held" (the fit jumped further than half a radius and was ignored)
     held_since: Option<Instant>,
+    /// The engine's own darkness decision of the last analysis (with its hysteresis)
+    dark_now: bool,
     last_occluder_fit: Instant,
     auto_flip: AutoFlip,
     /// Pointing and Sun position recorded shortly before the meridian by the automatic flip.
@@ -675,8 +675,8 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_lost_saved: None,
         last_exposure_change: Instant::now(),
         bright_ref: 0.0,
-        peak_ref: 0.0,
         held_since: None,
+        dark_now: false,
         last_occluder_fit: Instant::now(),
         auto_pre: None,
         last_capture: None,
@@ -1646,8 +1646,7 @@ impl Engine {
                     // before: the picture stayed "dark" for good)
                     self.last_exposure_change = Instant::now();
                     self.bright_ref = 0.0;
-                    self.peak_ref = 0.0;
-                    self.good_level = None;
+                                self.good_level = None;
                 }
                 if let Some(c) = self.status.camera.as_mut().and_then(|c| c.controls.iter_mut().find(|c| c.id == id)) {
                     c.value = value.clamp(c.min, c.max);
@@ -1949,7 +1948,6 @@ impl Engine {
         self.occluder.reset();
         self.status.occluder = None;
         self.bright_ref = 0.0;
-        self.peak_ref = 0.0;
         self.good_level = None;
                         self.status.sun = None;
                         self.corona.lock().unwrap().sun = None;
@@ -3340,12 +3338,11 @@ impl Engine {
                 }
                 // darkness: much less light than the last minute or so, with the exposure unchanged
                 let settled = self.last_exposure_change.elapsed() > Duration::from_secs(20);
-                let peak = self.status.camera.as_ref().map_or(0.0, |c| c.peak);
-                let dark = picture_is_dark(settled, self.bright_ref, mean, self.peak_ref, peak);
+                let dark = picture_is_dark(settled, self.bright_ref, mean, self.dark_now);
+                self.dark_now = dark;
                 if settled && !dark {
                     // analysis runs at 10 Hz: 0.998 per analysis is about a minute
                     self.bright_ref = if self.bright_ref == 0.0 { mean } else { 0.998 * self.bright_ref + 0.002 * mean };
-                    self.peak_ref = if self.peak_ref == 0.0 { peak } else { 0.998 * self.peak_ref + 0.002 * peak };
                 }
                 let t_tr = Instant::now();
                 self.step_tracking(&frame, now, if tracker_on { None } else { sun }, hint, dark);
@@ -3441,7 +3438,7 @@ impl Engine {
         };
         let Some((pos, radius)) = sun else { return };
         let inside = pos.x - radius > 0.0 && pos.y - radius > 0.0 && pos.x + radius < frame.width as f64 && pos.y + radius < frame.height as f64;
-        let meas = if !inside || loc.is_none() {
+        let meas = if !inside {
             None
         } else {
             let ratio = if self.status.camera.as_ref().is_some_and(|c| c.driver == "simulator") {
@@ -3487,7 +3484,8 @@ impl Engine {
         }
         // The Moon's edge is often out of the frame (a long lens: the disc is bigger than the picture), and the scope is slewed over it:
         // a prediction from a measurement of long ago would draw a circle that is nowhere near the Moon. Show only what was measured lately.
-        let stale = self.status.profile == "moon" && est.is_some_and(|e| e.predicted && e.since_measured_s > 10.0);
+        // (not while the picture is too dark to measure: the Moon in the Earth's shadow is dim, not gone, and the model goes on predicting)
+        let stale = self.status.profile == "moon" && !dark && !self.dark_now && est.is_some_and(|e| e.predicted && e.since_measured_s > 10.0);
         let sun = if stale { None } else { est.map(|e| e.sun) };
         self.corona.lock().unwrap().sun = sun.as_ref().map(|s| (s.pos.x, s.pos.y, s.radius));
         self.status.sun = sun;
@@ -3620,11 +3618,13 @@ impl Engine {
         let Some(dr) = self.dead.as_ref() else { return };
         let GuideState::Guiding(g) = &self.guide else { self.dead = None; return };
         let (applied, target) = (g.applied(), g.target);
-        // How long a guess may go on: a total solar eclipse hides the Sun for up to 7.5 minutes, and the guider must carry it through. The learned
+        // How long a guess may go on: the guider hands over below a quarter of the light, which in a total solar eclipse is about 12 minutes before
+        // totality, then up to 7.5 minutes of totality and about 12 of egress: 45 minutes with a margin (it was 15). A total solar eclipse hides the
+        // Sun for up to 7.5 minutes, and the guider must carry it through. The learned
         // drift is steady for that long (it is the mount's), and how far the pulses may have moved the picture is a fraction of the Sun's size
         // (the drift may be a pixel a second or more at a fine scale), not a fixed number of pixels.
         let moved_limit = self.status.sun.map_or(300.0, |s| (2.0 * s.radius).max(300.0));
-        if dr.age(now) > Duration::from_secs(15 * 60) || dr.moved_px(applied) > moved_limit || !self.mount_tracking {
+        if dr.age(now) > Duration::from_secs(45 * 60) || dr.moved_px(applied) > moved_limit || !self.mount_tracking {
             let held = self.calibration.map(|c| (target, c));
             self.event("dead_reckoning_gave_up", json!({ "age_s": dr.age(now).as_secs_f64(), "moved_px": dr.moved_px(applied) }));
             self.stop_guiding_quietly();
@@ -4804,11 +4804,14 @@ fn mem_available_mb() -> Option<u64> {
 /// means direct reclaim, which is a stall inside whatever thread needed the memory). Issue #86.
 /// Is the picture far darker than it has been for the last minute (a shadow over the telescope, thick cloud), with the exposure unchanged?
 /// Then the limb fit would only find edges in noise, so nothing is measured and the Sun is reported lost at once.
-fn picture_is_dark(settled: bool, reference: f64, mean: f64, peak_reference: f64, peak: f64) -> bool {
-    // Cloud, a shadow or a tree dim the whole picture, the brightest part of it too. An eclipse takes away most of the light (the mean falls to a
-    // few percent at 95 percent covered) while what is still lit stays as bright as ever: that is not darkness, and the tracker must keep the
-    // crescent for the whole hour before totality. In totality the mean and the peak both fall (and the model's own test says too dark).
-    settled && reference > 0.01 && mean < 0.25 * reference && (peak_reference < 0.01 || peak < 0.6 * peak_reference)
+fn picture_is_dark(settled: bool, reference: f64, mean: f64, was_dark: bool) -> bool {
+    // Under a quarter of the usual light the tracker is handed over to dead reckoning on the drift learned before; it takes a bit more (30 percent) to
+    // come back. Cloud, a shadow, a tree and an eclipse all take light away, and below this the target is either gone or too thin to fit: in the end-to-end
+    // simulation a tracker kept on a bright crescent was 36 px off at 8 percent lit and 66 px at 15 percent, and the guider followed it. (Letting a bright
+    // crescent be tracked down to a tenth of the light, as the first review of the tracking page proposed, was tried and made it worse.) The crescent
+    // that returns after totality is as thin as the one that left, hence the hysteresis.
+    let thr = if was_dark { 0.30 } else { 0.25 };
+    settled && reference > 0.01 && mean < thr * reference
 }
 
 #[cfg(test)]
@@ -4816,15 +4819,15 @@ mod dark_tests {
     use super::picture_is_dark;
     #[test]
     fn a_picture_that_falls_to_a_quarter_of_its_usual_light_is_dark_but_not_while_the_exposure_just_changed() {
-        assert!(picture_is_dark(true, 0.064, 0.003, 0.9, 0.05), "the 2026-11-26 shadow: 0.064 to 0.003, and the brightest part fell with it");
-        assert!(picture_is_dark(true, 0.4, 0.09, 0.9, 0.3));
-        assert!(!picture_is_dark(true, 0.4, 0.2, 0.9, 0.5), "thin cloud halving the light is not darkness");
-        assert!(!picture_is_dark(false, 0.4, 0.01, 0.9, 0.01), "just after an exposure change the level is meaningless");
-        assert!(!picture_is_dark(true, 0.005, 0.0001, 0.01, 0.0001), "no reference yet, or a night sky: nothing to compare with");
-        // an eclipse: 90 percent of the disc covered takes the mean to a tenth, the crescent that is left is as bright as the Sun ever was
-        assert!(!picture_is_dark(true, 0.4, 0.04, 0.9, 0.9), "a crescent is not darkness");
-        // totality: nothing left to measure
-        assert!(picture_is_dark(true, 0.4, 0.002, 0.9, 0.35), "totality is");
+        assert!(picture_is_dark(true, 0.064, 0.003, false), "the 2026-11-26 shadow: 0.064 to 0.003");
+        assert!(picture_is_dark(true, 0.4, 0.09, false));
+        assert!(!picture_is_dark(true, 0.4, 0.2, false), "thin cloud halving the light is not darkness");
+        assert!(!picture_is_dark(false, 0.4, 0.01, false), "just after an exposure change the level is meaningless");
+        assert!(!picture_is_dark(true, 0.005, 0.0001, false), "no reference yet, or a night sky: nothing to compare with");
+        // the hysteresis: the crescent that returns after totality must be brighter than the one that went before it is trusted again
+        assert!(!picture_is_dark(true, 0.4, 0.11, false));
+        assert!(picture_is_dark(true, 0.4, 0.11, true), "27 percent of the light is not enough to resume after being dark");
+        assert!(!picture_is_dark(true, 0.4, 0.13, true));
     }
 }
 
