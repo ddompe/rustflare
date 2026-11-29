@@ -139,15 +139,77 @@ pub fn stack_source(root: &Path, out: &Path, name: &Path, src: &dyn crate::sourc
     Ok((entry, stacked.report.score.clone()))
 }
 
-/// Add `entry` to the manifest in `out` (replacing an older entry for the same source), written atomically.
+/// The list of stacks made, kept in two files on the drive (the drive is a FAT stick that is sometimes pulled or dropped, and the file being
+/// written at that moment is the one that gets damaged: on 2026-11-26 the manifest came back empty after two drops): `manifest.json`, the list
+/// as one array, and `manifest.jsonl`, one entry per line, appended to (a drop can lose at most the line being written). Whichever is whole is
+/// used, and the other is made again from it the next time something is recorded.
+const MANIFEST: &str = "manifest.json";
+const MANIFEST_LOG: &str = "manifest.jsonl";
+
+/// The entries of the manifest in `out`: from `manifest.json` when it holds a list, else from the lines of `manifest.jsonl` (the last line
+/// for a recording wins), else nothing. A file that is empty, cut off or not JSON counts as missing.
+pub fn read_manifest(out: &Path) -> Vec<Entry> {
+    manifest_values(out).into_iter().filter_map(|v| serde_json::from_value(v).ok()).collect()
+}
+
+/// The same list as raw JSON values (for readers that only want a few fields and accept entries of an older shape).
+pub fn manifest_values(out: &Path) -> Vec<serde_json::Value> {
+    use serde_json::Value;
+    let source = |v: &Value| v["source"].as_str().map(String::from);
+    if let Some(Value::Array(list)) = std::fs::read_to_string(out.join(MANIFEST)).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
+        // the log may know entries the array does not (a drop while the array was being written): the longer of the two wins
+        let log = read_log(out);
+        if log.len() > list.len() && list.iter().all(|e| log.iter().any(|l| source(l) == source(e))) { return log; }
+        return list;
+    }
+    read_log(out)
+}
+
+fn read_log(out: &Path) -> Vec<serde_json::Value> {
+    let Ok(text) = std::fs::read_to_string(out.join(MANIFEST_LOG)) else { return vec![] };
+    let mut list: Vec<serde_json::Value> = vec![];
+    for line in text.lines() {
+        let Ok(e) = serde_json::from_str::<serde_json::Value>(line) else { continue }; // a line cut off by a drop
+        if !e.is_object() { continue; }
+        list.retain(|x| x["source"] != e["source"]);
+        list.push(e);
+    }
+    list
+}
+
+/// Writes the whole list to both files, each through a temporary file that is flushed to the drive before it replaces the old one.
+pub fn write_manifest(out: &Path, list: &[Entry]) -> Result<(), String> {
+    std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
+    let replace = |name: &str, bytes: Vec<u8>| -> Result<(), String> {
+        let path = out.join(name);
+        let tmp = path.with_extension("tmp");
+        let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        std::io::Write::write_all(&mut f, &bytes).map_err(|e| e.to_string())?;
+        f.sync_all().map_err(|e| e.to_string())?;
+        drop(f);
+        std::fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    };
+    // the log first: if the drive drops while the array is written, the log has everything
+    let lines: String = list.iter().filter_map(|e| serde_json::to_string(e).ok()).map(|l| l + "\n").collect();
+    replace(MANIFEST_LOG, lines.into_bytes())?;
+    replace(MANIFEST, serde_json::to_vec_pretty(list).unwrap_or_default())
+}
+
+/// Add `entry` to the manifest in `out` (replacing an older entry for the same source).
 pub fn record(out: &Path, entry: &Entry) -> Result<(), String> {
-    let path = out.join("manifest.json");
-    let mut manifest: Vec<Entry> = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let mut manifest = read_manifest(out);
     manifest.retain(|e| e.source != entry.source);
     manifest.push(entry.clone());
     std::fs::create_dir_all(out).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, serde_json::to_vec_pretty(&manifest).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &path)).map_err(|e| e.to_string())
+    // one line appended and flushed first (small, so a drop costs at most that line), then both files made whole again
+    if let Ok(line) = serde_json::to_string(entry) {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(out.join(MANIFEST_LOG)) {
+            let _ = f.write_all((line + "\n").as_bytes());
+            let _ = f.sync_all();
+        }
+    }
+    write_manifest(out, &manifest)
 }
 
 /// Whether `src` has a stack at least as new as itself.
@@ -176,4 +238,76 @@ pub fn run(root: &Path, out: Option<&Path>, opts: &Options, cals: &CalSet, float
         }
     }
     Ok(done)
+}
+
+#[cfg(test)]
+mod manifest_tests {
+    use super::*;
+
+    fn entry(source: &str) -> Entry {
+        Entry { source: source.into(), output: format!("{source}.fits"), frames: 100, kept: 25, signal: 1.0, shift_rms_px: 0.5, refine_change_px: 0.1, clipped_fraction: 0.0, exposure_us: None, gain: None, dark_applied: false, flat_applied: false, notes: vec![], seconds: 2.0, phases: vec![], disc: None }
+    }
+    fn dir(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("rustflare-manifest-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_damaged_manifest_is_made_again_from_the_log() {
+        let d = dir("lost");
+        for n in ["a", "b", "c"] { record(&d, &entry(n)).unwrap(); }
+        assert_eq!(read_manifest(&d).len(), 3);
+        // the drive dropped while the array was written, and fsck cut the file to nothing
+        std::fs::write(d.join("manifest.json"), b"").unwrap();
+        let got: Vec<String> = read_manifest(&d).into_iter().map(|e| e.source).collect();
+        assert_eq!(got, ["a", "b", "c"]);
+        // and the same for a file cut off in the middle, or deleted
+        std::fs::write(d.join("manifest.json"), b"[{\"source\":\"a\",\"outp").unwrap();
+        assert_eq!(read_manifest(&d).len(), 3);
+        std::fs::remove_file(d.join("manifest.json")).unwrap();
+        assert_eq!(read_manifest(&d).len(), 3);
+        // the next recording makes both whole again
+        record(&d, &entry("d")).unwrap();
+        let again: Vec<Entry> = serde_json::from_str(&std::fs::read_to_string(d.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(again.len(), 4);
+    }
+
+    #[test]
+    fn a_log_cut_off_in_its_last_line_loses_only_that_line() {
+        let d = dir("cut");
+        for n in ["a", "b"] { record(&d, &entry(n)).unwrap(); }
+        let log = std::fs::read_to_string(d.join("manifest.jsonl")).unwrap();
+        std::fs::write(d.join("manifest.jsonl"), format!("{log}{{\"source\":\"c\",\"outp")).unwrap();
+        assert_eq!(read_manifest(&d).len(), 2, "the array is whole");
+        std::fs::remove_file(d.join("manifest.json")).unwrap();
+        let got: Vec<String> = read_manifest(&d).into_iter().map(|e| e.source).collect();
+        assert_eq!(got, ["a", "b"], "the cut line is dropped, the rest stays");
+    }
+
+    #[test]
+    fn deleting_entries_rewrites_both_files_so_they_do_not_come_back() {
+        let d = dir("delete");
+        for n in ["a", "b", "c"] { record(&d, &entry(n)).unwrap(); }
+        let keep: Vec<Entry> = read_manifest(&d).into_iter().filter(|e| e.source != "b").collect();
+        write_manifest(&d, &keep).unwrap();
+        std::fs::remove_file(d.join("manifest.json")).unwrap();
+        let got: Vec<String> = read_manifest(&d).into_iter().map(|e| e.source).collect();
+        assert_eq!(got, ["a", "c"]);
+    }
+
+    #[test]
+    fn a_recording_stacked_again_replaces_its_entry() {
+        let d = dir("again");
+        record(&d, &entry("a")).unwrap();
+        let mut e = entry("a");
+        e.kept = 99;
+        record(&d, &e).unwrap();
+        let got = read_manifest(&d);
+        assert_eq!((got.len(), got[0].kept), (1, 99));
+        std::fs::remove_file(d.join("manifest.json")).unwrap();
+        let got = read_manifest(&d);
+        assert_eq!((got.len(), got[0].kept), (1, 99), "the log keeps the last line for a recording");
+    }
 }

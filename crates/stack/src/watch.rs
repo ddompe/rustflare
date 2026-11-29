@@ -124,7 +124,7 @@ fn write_status(dir: &Path, st: &Status) {
 /// (from older recorders or other programs) that have not been touched for ten minutes.
 pub fn pending(root: &Path, out: &Path, failed: &HashSet<PathBuf>, include_unmarked: bool) -> Vec<PathBuf> {
     // bursts the recorder stacked from memory are in the manifest already: their video, if it was kept, is not stacked a second time
-    let done: HashSet<String> = std::fs::read_to_string(out.join("manifest.json")).ok().and_then(|t| serde_json::from_str::<Vec<Entry>>(&t).ok()).unwrap_or_default().into_iter().map(|e| e.source).collect();
+    let done: HashSet<String> = session::read_manifest(&out).into_iter().map(|e| e.source).collect();
     session::find_recordings(root)
         .into_iter()
         .filter(|p| !failed.contains(p) && !session::is_stacked(root, out, p) && !done.contains(&*p.strip_prefix(root).unwrap_or(p).to_string_lossy()))

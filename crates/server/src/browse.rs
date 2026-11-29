@@ -77,9 +77,7 @@ struct StackLinks {
 
 fn stack_links(root: &Path) -> StackLinks {
     let mut l = StackLinks { by_source: HashMap::new(), by_output: HashMap::new() };
-    let Ok(text) = std::fs::read_to_string(root.join("stacks/manifest.json")) else { return l };
-    let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) else { return l };
-    for m in items {
+    for m in rustflare_stack::session::manifest_values(&root.join("stacks")) {
         let (Some(src), Some(out)) = (m["source"].as_str(), m["output"].as_str()) else { continue };
         let out = format!("stacks/{out}");
         let info = json!({ "frames": m["frames"], "kept": m["kept"], "seconds": m["seconds"], "dark": m["dark_applied"], "flat": m["flat_applied"] });

@@ -108,7 +108,7 @@ fn collect(st: &AppState) -> Value {
     let dir = state_dir(st);
     let root = st.storage.dir();
     let status: Value = std::fs::read_to_string(dir.join("stack-status.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    let manifest: Vec<Entry> = std::fs::read_to_string(root.join("stacks/manifest.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let manifest: Vec<Entry> = rustflare_stack::session::read_manifest(&root.join("stacks"));
     let mut stacks: Vec<(u64, Value)> = manifest
         .iter()
         .filter_map(|e| {
@@ -217,16 +217,14 @@ pub async fn stack_restack(State(st): State<AppState>, Json(b): Json<RestackBody
         if status["state"] == "working" {
             return Err((StatusCode::CONFLICT, "the stacker is working: wait until it is idle (it keeps the list of finished stacks)".into()));
         }
-        let mpath = root.join("stacks/manifest.json");
-        let mut manifest: Vec<Entry> = std::fs::read_to_string(&mpath).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let mut manifest: Vec<Entry> = rustflare_stack::session::read_manifest(&root.join("stacks"));
         let hit = |e: &Entry| rel.is_empty() || e.output == rel || e.output.starts_with(&format!("{rel}/"));
         let (mine, keep): (Vec<Entry>, Vec<Entry>) = manifest.drain(..).partition(|e| hit(e));
         let missing = mine.iter().filter(|e| !root.join(&e.source).is_file()).count();
         if missing > 0 {
             return Err((StatusCode::BAD_REQUEST, format!("{missing} of these stacks have no recording any more: they cannot be made again")));
         }
-        let tmp = mpath.with_extension("json.tmp");
-        std::fs::write(&tmp, serde_json::to_vec_pretty(&keep).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &mpath)).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("could not save the list of stacks: {e}")))?;
+        rustflare_stack::session::write_manifest(&root.join("stacks"), &keep).map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, format!("could not save the list of stacks: {e}")))?;
         let mut removed = 0;
         for e in &mine {
             if std::fs::remove_file(root.join("stacks").join(&e.output)).is_ok() {
