@@ -1,5 +1,6 @@
 import { api, Status } from '../api'
-import { ErrorLine, Field, Segmented, useAction } from './ui'
+import { useEffect, useId, useRef, useState } from 'react'
+import { ErrorLine, Segmented, useAction } from './ui'
 import { profileOf } from '../profile'
 
 /** White balance of a one-shot-colour camera. It colours the live view and the single-frame PNG; recordings stay raw. */
@@ -21,11 +22,33 @@ export function ColourControl({ status }: { status: Status | null }) {
       </p>
       {c.mode === 'manual' && (
         <div className="grid2">
-          <Field label="Red gain">{(id) => <input id={id} type="number" min="0.25" max="4" step="0.05" value={c.r} onChange={(e) => set('manual', parseFloat(e.target.value) || 1, c.b)} />}</Field>
-          <Field label="Blue gain">{(id) => <input id={id} type="number" min="0.25" max="4" step="0.05" value={c.b} onChange={(e) => set('manual', c.r, parseFloat(e.target.value) || 1)} />}</Field>
+          <Gain label="Red gain" value={c.r} onChange={(v) => set('manual', v, c.b)} />
+          <Gain label="Blue gain" value={c.b} onChange={(v) => set('manual', c.r, v)} />
         </div>
       )}
       <ErrorLine error={err} />
+    </div>
+  )
+}
+
+/** A gain with a slider and a box to type in: the slider follows the box and the other way round; the camera hears it a moment after you stop. */
+function Gain({ label, value, onChange }: { label: string; value: number; onChange: (v: number) => void }) {
+  const id = useId()
+  const [v, setV] = useState(value)
+  const timer = useRef<number>()
+  useEffect(() => setV(value), [value])
+  useEffect(() => () => window.clearTimeout(timer.current), [])
+  const put = (x: number) => {
+    setV(x)
+    window.clearTimeout(timer.current)
+    if (x >= 0.25 && x <= 4) timer.current = window.setTimeout(() => onChange(x), 150)
+  }
+  return (
+    <div className="ctl">
+      <div className="ctl-head"><label htmlFor={id}>{label}</label>
+        <input type="number" className="ctl-num" aria-label={`${label}, value`} min="0.25" max="4" step="0.01" value={Number.isFinite(v) ? v : ''} onChange={(e) => put(parseFloat(e.target.value))} />
+      </div>
+      <input id={id} type="range" min="0.25" max="4" step="0.01" value={Math.min(4, Math.max(0.25, v || 1))} onChange={(e) => put(parseFloat(e.target.value))} />
     </div>
   )
 }
