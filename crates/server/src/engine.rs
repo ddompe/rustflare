@@ -441,6 +441,8 @@ pub struct Engine {
     /// The detector's latest location of the target: when, whether it was a partial disc, its radius, and whether the occluder model has counted it yet.
     /// The detector runs on every 20th analysis and the Moon fit twice a second: they do not fall on the same frame, so the model reads this.
     last_detect: Option<(Instant, bool, f64, bool)>,
+    /// The eclipse state last logged and whether its warning was, so that a change is an event and a steady state is not.
+    eclipse_logged: (&'static str, bool),
     autofocus: Option<AutoFocus>,
     autofocus_result: Option<AutofocusStatus>,
     last_focuser_try: Instant,
@@ -667,6 +669,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         occluder: Default::default(),
         last_focuser_poll: Instant::now(),
         last_detect: None,
+        eclipse_logged: ("none", false),
         autofocus: None,
         autofocus_result: None,
         last_focuser_try: Instant::now(),
@@ -3685,6 +3688,39 @@ impl Engine {
         };
     }
 
+    /// What we believe about an eclipse, shown on the picture and written to the log when it changes: the ephemeris says whether one can be going
+    /// on (when the site is known), the picture says whether the Moon is across the Sun. The ephemeris never switches the Moon model off (a wrong
+    /// clock or site must not hide a real eclipse); it adds a warning when the two disagree.
+    fn refresh_eclipse_status(&mut self, now: Instant) {
+        let sun_profile = matches!(self.status.profile, "sun_ha" | "sun_white");
+        let fc = if sun_profile {
+            let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            self.site.map(|s| rustflare_tracking::eclipse::forecast(unix, s.latitude, s.longitude))
+        } else { None };
+        let seen = self.status.occluder.zip(self.status.sun);
+        let since = self.occluder.since_measured(now).map(|d| d.as_secs_f64());
+        let measured = seen.map(|(o, s)| rustflare_tracking::eclipse::overlap_fraction((o.x - s.pos.x).hypot(o.y - s.pos.y), s.radius, o.r));
+        let state = match (seen, fc) {
+            (Some(_), _) if since.is_some_and(|t| t > 5.0) => "carried",
+            (Some(_), _) => "partial",
+            (None, Some(f)) if f.possible => "possible",
+            _ => "none",
+        };
+        let warning = match (state, fc) {
+            ("partial" | "carried", Some(f)) if !f.possible => Some(format!("The picture shows the Moon across the Sun, but the ephemeris says no eclipse is possible now (the Moon is {:.1} degrees from the Sun). Is the Pi's clock and the site right? The Moon is drawn anyway.", f.separation_deg)),
+            _ => None,
+        };
+        self.status.eclipse = if state == "none" { None } else {
+            Some(EclipseStatus { state, separation_deg: fc.map(|f| f.separation_deg), expected_obscuration: fc.map(|f| f.obscuration), measured_obscuration: measured, carried_s: if state == "carried" { since } else { None }, warning: warning.clone() })
+        };
+        let logged = (state, warning.is_some());
+        if logged != self.eclipse_logged {
+            let from = self.eclipse_logged.0;
+            self.eclipse_logged = logged;
+            self.event("eclipse_state", json!({ "from": from, "to": state, "separation_deg": fc.map(|f| f.separation_deg), "expected_obscuration": fc.map(|f| f.obscuration), "measured_obscuration": measured, "carried_s": since, "warning": warning, "site_known": self.site.is_some() }));
+        }
+    }
+
     fn feed_sun_model(&mut self, meas: Option<SunLocation>, now: Instant, dims: (u32, u32)) -> Option<crate::sunmodel::Estimate> {
         // the image moves on purpose while slewing, calibrating or pulsing: follow the measurements then
         let free = self.mount_state.slewing == Some(true) || self.goto.is_some() || self.flip.is_some() || now < self.manual_slew_until
@@ -3711,6 +3747,7 @@ impl Engine {
         self.corona.lock().unwrap().sun = sun.as_ref().map(|s| (s.pos.x, s.pos.y, s.radius));
         self.status.sun = sun;
         self.refresh_occluder_status(now);
+        self.refresh_eclipse_status(now);
         est
     }
 
@@ -3860,6 +3897,7 @@ impl Engine {
             self.corona.lock().unwrap().sun = Some((cur.pos.x, cur.pos.y, cur.radius));
             self.status.sun = Some(cur);
             self.refresh_occluder_status(now);
+        self.refresh_eclipse_status(now);
         }
         self.step_guide(now, GuideInput::Pos(virt));
     }

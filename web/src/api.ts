@@ -32,6 +32,8 @@ export interface Status {
   site?: { latitude: number; longitude: number } | null
   sky_targets?: { id: string; name: string; altitude_deg: number; azimuth_deg: number; ra_hours: number; dec_deg: number }[]
   /** In an eclipse: the Moon's disc against the Sun's, in picture pixels (`predicted`: carried on from earlier frames, as in totality). */
+  /** What we believe about an eclipse and why: the ephemeris (when the site is set) and the picture. */
+  eclipse?: { state: 'possible' | 'partial' | 'carried'; separation_deg: number | null; expected_obscuration: number | null; measured_obscuration: number | null; carried_s: number | null; warning: string | null } | null
   occluder?: { x: number; y: number; r: number; predicted: boolean } | null
   sky_sun?: { altitude_deg: number; azimuth_deg: number; ra_hours: number; dec_deg: number; hour_angle_h: number; minutes_to_meridian: number } | null
   /** What the profile images (null for Other, and for Planet until a planet was gone to). */

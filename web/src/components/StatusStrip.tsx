@@ -30,6 +30,21 @@ export function chipsFor(status: Status | null): ChipSpec[] {
   if (!status.sun && !status.tracking?.lost && (isSun(profileOf(status)) || !!status.tracking)) chips.push({ key: 'sun', tone: 'warn', label: `No ${noun(profileOf(status))} found`, tab: 'camera', title: 'Too dark? Try more exposure' })
   if (status.mount?.park === 'parked' || status.mount?.park === 'parking') chips.push({ key: 'park', tone: 'warn', label: 'Mount parked', tab: 'aim', title: 'Parked on the mount: motion is disabled' })
   // a lost target is shown once, in the status bar at the bottom
+  // what we believe about an eclipse, and on what grounds (the ephemeris and the picture), so it is never a silent assumption
+  const ec = status.eclipse
+  if (ec) {
+    const pct = (f: number | null) => (f == null ? '' : `${Math.round(f * 100)}%`)
+    const how = [
+      ec.separation_deg != null ? `The ephemeris puts the Moon ${ec.separation_deg.toFixed(1)} degrees from the Sun${ec.expected_obscuration ? `, covering about ${pct(ec.expected_obscuration)}` : ''} (good to about 0.3 degree).` : 'The site is not set, so there is no ephemeris check: set it in More, Site.',
+      ec.measured_obscuration != null ? `The picture shows the Moon covering about ${pct(ec.measured_obscuration)} of the Sun.` : '',
+    ].filter(Boolean).join(' ')
+    const t = ec.carried_s != null ? `${Math.floor(ec.carried_s / 60)}:${String(Math.floor(ec.carried_s % 60)).padStart(2, '0')}` : ''
+    const label = ec.state === 'possible' ? `Eclipse possible${ec.expected_obscuration ? ` (about ${pct(ec.expected_obscuration)})` : ''}`
+      : ec.state === 'carried' ? `Eclipse: Moon carried on ${t}`
+      : `Eclipse ${pct(ec.measured_obscuration)} covered`
+    const what = ec.state === 'carried' ? 'The Moon has not been measured for a while (totality, or the bite is out of sight): its place is carried on at its speed.' : ec.state === 'partial' ? 'The Moon is measured across the Sun.' : 'An eclipse can be going on, but no Moon is seen across the Sun yet.'
+    chips.push({ key: 'eclipse', tone: ec.warning ? 'warn' : 'info', label, tab: 'track', title: [what, how, ec.warning ?? ''].filter(Boolean).join(' ') })
+  }
   if (g.state === 'calibrating') chips.push({ key: 'trk', tone: 'warn', label: 'Calibrating', tab: 'track', title: 'The mount is moving the picture while it calibrates' })
   return chips
 }

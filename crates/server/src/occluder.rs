@@ -119,6 +119,11 @@ impl OccluderModel {
         self.predict(now).map(|(offset, radius)| Occluder { offset, radius, predicted: !fresh })
     }
 
+    /// How long ago the Moon was last measured, when the model has anything.
+    pub fn since_measured(&self, now: Instant) -> Option<Duration> {
+        self.samples.back().map(|(t, ..)| now.saturating_duration_since(*t))
+    }
+
     /// The model at `now`, without a new measurement (for a frame the detector did not look at).
     pub fn current(&self, now: Instant) -> Option<Occluder> {
         let fresh = self.samples.back().is_some_and(|(t, ..)| now.saturating_duration_since(*t) < Duration::from_millis(1500));

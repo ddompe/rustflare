@@ -5,6 +5,7 @@
 //! is unit-testable without hardware (ADR 0008).
 
 pub mod bodies;
+pub mod eclipse;
 pub mod flip;
 pub mod focus;
 pub mod guiding;
