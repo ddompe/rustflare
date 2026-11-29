@@ -406,6 +406,7 @@ pub struct Engine {
     drivers: Vec<Box<dyn CameraDriver>>,
     focuser_drivers: Vec<Box<dyn rustflare_core::FocuserDriver>>,
     focuser: Option<OpenFocuser>,
+    occluder: crate::occluder::OccluderModel,
     last_focuser_poll: Instant,
     last_focuser_try: Instant,
     sky: SimSky,
@@ -472,6 +473,11 @@ pub struct Engine {
     /// A slow average of the picture's brightness while it was normal: when the picture falls far below it (a shadow over the telescope, thick cloud)
     /// the limb fit finds edges in noise and the Sun model followed them (2026-11-26: 400 px off in seconds, then 300 px of wrong corrections).
     bright_ref: f64,
+    /// The brightest part of the picture in good light (the frame's 99.99th percentile): cloud dims it, an eclipse does not
+    peak_ref: f64,
+    /// Since when the tracker has been returning "held" (the fit jumped further than half a radius and was ignored)
+    held_since: Option<Instant>,
+    last_occluder_fit: Instant,
     auto_flip: AutoFlip,
     /// Pointing and Sun position recorded shortly before the meridian by the automatic flip.
     auto_pre: Option<Value>,
@@ -587,6 +593,11 @@ pub struct Engine {
 
 /// Starts the engine thread.
 pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>, demand: Arc<preview::Demand>) -> (Handle, std::thread::JoinHandle<()>) {
+    spawn_with_sky(storage, stretch, demand, SimSky::new())
+}
+
+/// As `spawn`, with the simulated sky given: a test that holds a clone of it can read where the simulated Sun really is.
+pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>, demand: Arc<preview::Demand>, sky: SimSky) -> (Handle, std::thread::JoinHandle<()>) {
     let (tx, rx) = mpsc::channel();
     let guide_params = load_guide_params(&storage);
     let mut first_status = Status::default();
@@ -595,7 +606,6 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
     let peak_stretch = Arc::new(std::sync::atomic::AtomicBool::new(first_status.profile == "planet"));
     let (status_tx, status_rx) = watch::channel(first_status.clone());
     let (jpeg_tx, jpeg_rx) = watch::channel(None);
-    let sky = SimSky::new();
     let corona: preview::SharedCorona = Default::default();
     let colour: preview::SharedColour = Default::default();
     {
@@ -619,6 +629,7 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
         drivers: cams::drivers(sky.clone()),
         focuser_drivers: rustflare_focuser::drivers(),
         focuser: None,
+        occluder: Default::default(),
         last_focuser_poll: Instant::now(),
         last_focuser_try: Instant::now(),
         sky,
@@ -664,6 +675,9 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
         last_lost_saved: None,
         last_exposure_change: Instant::now(),
         bright_ref: 0.0,
+        peak_ref: 0.0,
+        held_since: None,
+        last_occluder_fit: Instant::now(),
         auto_pre: None,
         last_capture: None,
         resume_after_flip: None,
@@ -903,6 +917,9 @@ impl Engine {
 
     /// Tracks the radius measured from partial-disc limb fits that disagree with the optics.
     fn learn_radius(&mut self, sun: Option<&SunLocation>) {
+        // a free fit through the edge points of an eclipsed disc (the Sun's limb and the bite's) has the wrong radius: nothing is learned while the Moon
+        // is across the Sun
+        if self.status.occluder.is_some() { self.radius_samples.clear(); return; }
         match sun {
             Some(s) if s.partial && s.radius_from_optics == Some(false) => {
                 self.radius_agree = 0;
@@ -1214,7 +1231,7 @@ impl Engine {
             let rec = json!({ "pre": f.pre, "slew_s": f.slew_s, "total_s": total, "image_turned_over": f.centre.map(|c| c.1), "target_px": f.centre.map(|c| c.0), "post_error_px": post_error_px, "result": result });
             let _ = crate::config::set(self.storage.config_file(), "last_flip", rec.clone());
             self.event("flip_done", rec.clone());
-            if f.centre.is_some_and(|c| c.1) { self.sun_model.flipped(); }
+            if f.centre.is_some_and(|c| c.1) { self.sun_model.flipped(); self.occluder.flipped(); }
             self.last_flip = Some(rec);
         }
         self.status.flip = None;
@@ -1624,7 +1641,14 @@ impl Engine {
             Command::SetControl { id, value } => {
                 let cam = self.camera.as_mut().ok_or("no camera open")?;
                 cam.set_control(&id, value).map_err(s)?;
-                if id == CTRL_EXPOSURE_US { self.last_exposure_change = Instant::now(); }
+                if id == CTRL_EXPOSURE_US || id == "gain" {
+                    // what "normal light" is changed with it: the references of the darkness tests start again (they never recovered from a lower exposure
+                    // before: the picture stayed "dark" for good)
+                    self.last_exposure_change = Instant::now();
+                    self.bright_ref = 0.0;
+                    self.peak_ref = 0.0;
+                    self.good_level = None;
+                }
                 if let Some(c) = self.status.camera.as_mut().and_then(|c| c.controls.iter_mut().find(|c| c.id == id)) {
                     c.value = value.clamp(c.min, c.max);
                 }
@@ -1922,6 +1946,11 @@ impl Engine {
                     if self.tracker.is_none() {
                         // and so does the model's estimate: it would refuse a target of another size (the gates are fractions of the radius)
                         self.sun_model.reset();
+        self.occluder.reset();
+        self.status.occluder = None;
+        self.bright_ref = 0.0;
+        self.peak_ref = 0.0;
+        self.good_level = None;
                         self.status.sun = None;
                         self.corona.lock().unwrap().sun = None;
                     }
@@ -1929,6 +1958,8 @@ impl Engine {
                 if p == "other" && self.tracker.is_none() {
                     // nothing is assumed about the target: the Sun's outline, mask and chips go away with the detector
                     self.sun_model.reset();
+        self.occluder.reset();
+        self.status.occluder = None;
                     self.status.sun = None;
                     self.corona.lock().unwrap().sun = None;
                 }
@@ -2007,6 +2038,8 @@ impl Engine {
                 self.stop_guiding_quietly();
                 self.tracker = None;
                 self.sun_model.reset();
+        self.occluder.reset();
+        self.status.occluder = None;
                 self.status.tracking = None;
                 self.status.sun = None;
                 self.last_frame = None;
@@ -2144,7 +2177,9 @@ impl Engine {
                 self.stop_guiding_quietly();
                 let p = t.position();
                 self.tracker = Some(t);
-                self.sun_model.reset(); // the tracker's circle starts the model afresh
+                self.sun_model.reset();
+        self.occluder.reset();
+        self.status.occluder = None; // the tracker's circle starts the model afresh
                 self.lost = false;
                 Ok(json!({}))
             }
@@ -2537,6 +2572,8 @@ impl Engine {
     /// The camera, optics and mount a guiding calibration belongs to (None until there is a camera and a mount).
     fn cal_context(&self) -> Option<crate::calstore::Context> {
         let cam = self.status.camera.as_ref()?;
+        // a simulated camera is the same one every time and means nothing on the sky: nothing is saved for it or restored to it
+        if cam.driver == "simulator" { return None; }
         let m = self.mount.as_ref()?;
         let o = &self.status.optics;
         Some(crate::calstore::Context::new(&cam.name, o.effective_focal_mm, o.pixel_size_um, o.binning, &m.info()))
@@ -3061,6 +3098,8 @@ impl Engine {
     fn close_camera(&mut self) {
         self.cooler_warmup = None;
         self.sun_model.reset();
+        self.occluder.reset();
+        self.status.occluder = None;
         self.camera = None;
         self.focus = None;
         self.status.focus = FocusStatus::default();
@@ -3273,6 +3312,23 @@ impl Engine {
             if need_detect {
                 self.status.perf.locate_ms = ema(self.status.perf.locate_ms, t_loc.elapsed().as_secs_f64() * 1000.0);
             }
+            // the detector's fit of a disc the frame does not cut (the Moon across the Sun, the Moon's phase) corrects a tracker that has been drawn
+            // to the bite or the terminator instead (the tracker fits one circle to all the edge points and the bite's can win once it is deep)
+            if let (true, Some(l)) = (tracker_on, sun.as_ref()) {
+                let inside = l.pos.x - l.radius > 0.0 && l.pos.y - l.radius > 0.0 && l.pos.x + l.radius < frame.width as f64 && l.pos.y + l.radius < frame.height as f64;
+                if l.partial && l.radius_from_optics == Some(true) && inside {
+                    let off = self.tracker.as_ref().filter(|t| matches!(t.mode(), "limb" | "sun_disc")).map(|t| (t.position().pos - l.pos).len());
+                    if off.is_some_and(|o| o > 0.04 * l.radius) {
+                        if let Some(t) = self.tracker.as_mut() { t.reseed(l.pos, l.radius); }
+                        self.event("tracker_reseeded", json!({ "off_px": off, "to": [l.pos.x, l.pos.y] }));
+                    }
+                }
+            }
+            // the Moon's disc across the Sun: fitted twice a second, whether or not the detector ran
+            if analyse && self.last_occluder_fit.elapsed() >= Duration::from_millis(500) {
+                self.last_occluder_fit = Instant::now();
+                self.update_occluder(&frame, sun.as_ref(), now);
+            }
             if analyse {
                 if need_detect {
                     self.learn_radius(sun.as_ref());
@@ -3284,9 +3340,12 @@ impl Engine {
                 }
                 // darkness: much less light than the last minute or so, with the exposure unchanged
                 let settled = self.last_exposure_change.elapsed() > Duration::from_secs(20);
-                let dark = picture_is_dark(settled, self.bright_ref, mean);
+                let peak = self.status.camera.as_ref().map_or(0.0, |c| c.peak);
+                let dark = picture_is_dark(settled, self.bright_ref, mean, self.peak_ref, peak);
                 if settled && !dark {
-                    self.bright_ref = if self.bright_ref == 0.0 { mean } else { 0.998 * self.bright_ref + 0.002 * mean }; // about a minute
+                    // analysis runs at 10 Hz: 0.998 per analysis is about a minute
+                    self.bright_ref = if self.bright_ref == 0.0 { mean } else { 0.998 * self.bright_ref + 0.002 * mean };
+                    self.peak_ref = if self.peak_ref == 0.0 { peak } else { 0.998 * self.peak_ref + 0.002 * peak };
                 }
                 let t_tr = Instant::now();
                 self.step_tracking(&frame, now, if tracker_on { None } else { sun }, hint, dark);
@@ -3368,6 +3427,46 @@ impl Engine {
         p
     }
 
+    /// In an eclipse, fits the Moon's edge across the Sun's disc (the bite) from this frame and feeds the model of where the Moon is against the Sun.
+    /// Only for the Sun's profiles, with the whole disc in the frame (a disc cut by the frame has no bite), and only when the Moon's size is
+    /// known: its apparent radius over the Sun's from the ephemeris (the simulator says its own).
+    fn update_occluder(&mut self, frame: &Frame, loc: Option<&SunLocation>, now: Instant) {
+        if !matches!(self.status.profile, "sun_ha" | "sun_white") { return; }
+        // The Sun's place and size for this: the model's (or the optics'), never the detector's own area radius, which for a thin crescent is
+        // the radius of the crescent and puts the Moon at the wrong size. Without either there is nothing to compare the frame with.
+        let sun = match (self.sun_model.current(), self.radius_hint()) {
+            (Some(m), Some(r)) => Some((m.pos, r)),
+            (None, Some(r)) => loc.map(|l| (l.pos, r)),
+            _ => None,
+        };
+        let Some((pos, radius)) = sun else { return };
+        let inside = pos.x - radius > 0.0 && pos.y - radius > 0.0 && pos.x + radius < frame.width as f64 && pos.y + radius < frame.height as f64;
+        let meas = if !inside || loc.is_none() {
+            None
+        } else {
+            let ratio = if self.status.camera.as_ref().is_some_and(|c| c.driver == "simulator") {
+                rustflare_camera::simulator::MOON_TO_SUN_RADIUS
+            } else {
+                let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                let day = chrono::Utc::now().format("%j").to_string().parse::<u32>().unwrap_or(1);
+                rustflare_tracking::bodies::angular_radius_arcsec(rustflare_tracking::bodies::Body::Moon, unix) / rustflare_tracking::solar::angular_radius_arcsec(day)
+            };
+            rustflare_tracking::tracker::fit_occluder(frame, pos, radius, Some(radius * ratio)).map(|(c, r, _)| (c - pos, r))
+        };
+        // The whole disc lit and nothing across it counts towards the end of the eclipse. The detector's area radius of a whole disc is a little under
+        // the optics' (limb darkening, the threshold): a tenth under still counts; a crescent's (under 70 percent) does not
+        if meas.is_none() && loc.is_some_and(|l| !l.partial && l.radius >= 0.9 * radius) { self.occluder.whole_sun_seen(); }
+        self.occluder.update(now, meas);
+    }
+
+    /// The Moon's disc in picture coordinates: the Sun model's place plus the Moon's place against the Sun.
+    fn refresh_occluder_status(&mut self, now: Instant) {
+        self.status.occluder = match (self.status.sun, self.occluder.current(now)) {
+            (Some(s), Some(o)) if matches!(self.status.profile, "sun_ha" | "sun_white") => Some(crate::status::OccluderStatus { x: s.pos.x + o.offset.x, y: s.pos.y + o.offset.y, r: o.radius, predicted: o.predicted }),
+            _ => None,
+        };
+    }
+
     fn feed_sun_model(&mut self, meas: Option<SunLocation>, now: Instant, dims: (u32, u32)) -> Option<crate::sunmodel::Estimate> {
         // the image moves on purpose while slewing, calibrating or pulsing: follow the measurements then
         let free = self.mount_state.slewing == Some(true) || self.goto.is_some() || self.flip.is_some() || now < self.manual_slew_until
@@ -3392,6 +3491,7 @@ impl Engine {
         let sun = if stale { None } else { est.map(|e| e.sun) };
         self.corona.lock().unwrap().sun = sun.as_ref().map(|s| (s.pos.x, s.pos.y, s.radius));
         self.status.sun = sun;
+        self.refresh_occluder_status(now);
         est
     }
 
@@ -3401,13 +3501,23 @@ impl Engine {
         let Some(t) = self.tracker.as_mut() else { return };
         // frames still in flight after an exposure change (or a lane switch) are over- or under-exposed: not a real loss
         let settling = self.last_exposure_change.elapsed() < Duration::from_secs(3);
-        let res = if dark { Err(TrackError::Dark) } else { t.update(frame) };
+        let mut res = if dark { Err(TrackError::Dark) } else { t.update(frame) };
+        // "held": the fit jumped by more than half a radius and was ignored. A flash of it is a shadow; seconds of it is a tracker that has lost
+        // the target (the picture turned over, the scope moved, it locked on to something else) and reported nothing wrong for ever
+        match &res {
+            Ok(p) if p.held => {
+                let since = *self.held_since.get_or_insert(now);
+                if now.duration_since(since) > Duration::from_secs(3) { res = Err(TrackError::NoLimb); }
+            }
+            _ => self.held_since = None,
+        }
         let mode = t.mode();
         let anchor = mode == "anchor";
         let dims = (frame.width, frame.height);
         match res {
             Err(_) if settling && !self.lost => {
                 if !anchor && !dark { let d = detector.or_else(|| detect_target(profile, frame, hint, prev.as_ref())); self.feed_sun_model(d, now, dims); }
+                else if !anchor { self.feed_sun_model(None, now, dims); }
             }
             Ok(p) => {
                 self.fail_since = None;
@@ -3456,7 +3566,14 @@ impl Engine {
                     let d = detector.or_else(|| detect_target(profile, frame, hint, prev.as_ref()));
                     if let Some(est) = self.feed_sun_model(d, now, dims) {
                         if let Some(ts) = self.status.tracking.as_mut() { ts.x = est.sun.pos.x; ts.y = est.sun.pos.y; ts.radius = Some(est.sun.radius); }
+                        // the model believes a fresh detection: the tracker, which has failed or been held, starts again from it (it used to try again
+                        // from its stale place for ever, and a Sun that had moved by more than half a radius was never found)
+                        if !est.predicted {
+                            if let Some(t) = self.tracker.as_mut() { t.reseed(est.sun.pos, est.sun.radius); }
+                        }
                     }
+                } else if !anchor {
+                    self.feed_sun_model(None, now, dims); // the model goes on predicting while the picture is too dark to measure
                 }
                 let since = *self.fail_since.get_or_insert(now);
                 if !self.fail_saved {
@@ -3503,7 +3620,11 @@ impl Engine {
         let Some(dr) = self.dead.as_ref() else { return };
         let GuideState::Guiding(g) = &self.guide else { self.dead = None; return };
         let (applied, target) = (g.applied(), g.target);
-        if dr.age(now) > Duration::from_secs(15 * 60) || dr.moved_px(applied) > 300.0 || !self.mount_tracking {
+        // How long a guess may go on: a total solar eclipse hides the Sun for up to 7.5 minutes, and the guider must carry it through. The learned
+        // drift is steady for that long (it is the mount's), and how far the pulses may have moved the picture is a fraction of the Sun's size
+        // (the drift may be a pixel a second or more at a fine scale), not a fixed number of pixels.
+        let moved_limit = self.status.sun.map_or(300.0, |s| (2.0 * s.radius).max(300.0));
+        if dr.age(now) > Duration::from_secs(15 * 60) || dr.moved_px(applied) > moved_limit || !self.mount_tracking {
             let held = self.calibration.map(|c| (target, c));
             self.event("dead_reckoning_gave_up", json!({ "age_s": dr.age(now).as_secs_f64(), "moved_px": dr.moved_px(applied) }));
             self.stop_guiding_quietly();
@@ -3512,6 +3633,13 @@ impl Engine {
             return;
         }
         let virt = dr.position(now, applied);
+        // the outline follows the best guess too, not the place where the Sun was last seen
+        self.sun_model.set_position(virt, now);
+        if let Some(cur) = self.sun_model.current() {
+            self.corona.lock().unwrap().sun = Some((cur.pos.x, cur.pos.y, cur.radius));
+            self.status.sun = Some(cur);
+            self.refresh_occluder_status(now);
+        }
         self.step_guide(now, GuideInput::Pos(virt));
     }
 
@@ -4676,8 +4804,11 @@ fn mem_available_mb() -> Option<u64> {
 /// means direct reclaim, which is a stall inside whatever thread needed the memory). Issue #86.
 /// Is the picture far darker than it has been for the last minute (a shadow over the telescope, thick cloud), with the exposure unchanged?
 /// Then the limb fit would only find edges in noise, so nothing is measured and the Sun is reported lost at once.
-fn picture_is_dark(settled: bool, reference: f64, mean: f64) -> bool {
-    settled && reference > 0.01 && mean < 0.25 * reference
+fn picture_is_dark(settled: bool, reference: f64, mean: f64, peak_reference: f64, peak: f64) -> bool {
+    // Cloud, a shadow or a tree dim the whole picture, the brightest part of it too. An eclipse takes away most of the light (the mean falls to a
+    // few percent at 95 percent covered) while what is still lit stays as bright as ever: that is not darkness, and the tracker must keep the
+    // crescent for the whole hour before totality. In totality the mean and the peak both fall (and the model's own test says too dark).
+    settled && reference > 0.01 && mean < 0.25 * reference && (peak_reference < 0.01 || peak < 0.6 * peak_reference)
 }
 
 #[cfg(test)]
@@ -4685,11 +4816,15 @@ mod dark_tests {
     use super::picture_is_dark;
     #[test]
     fn a_picture_that_falls_to_a_quarter_of_its_usual_light_is_dark_but_not_while_the_exposure_just_changed() {
-        assert!(picture_is_dark(true, 0.064, 0.003), "the 2026-11-26 shadow: 0.064 to 0.003");
-        assert!(picture_is_dark(true, 0.4, 0.09));
-        assert!(!picture_is_dark(true, 0.4, 0.2), "thin cloud halving the light is not darkness");
-        assert!(!picture_is_dark(false, 0.4, 0.01), "just after an exposure change the level is meaningless");
-        assert!(!picture_is_dark(true, 0.005, 0.0001), "no reference yet, or a night sky: nothing to compare with");
+        assert!(picture_is_dark(true, 0.064, 0.003, 0.9, 0.05), "the 2026-11-26 shadow: 0.064 to 0.003, and the brightest part fell with it");
+        assert!(picture_is_dark(true, 0.4, 0.09, 0.9, 0.3));
+        assert!(!picture_is_dark(true, 0.4, 0.2, 0.9, 0.5), "thin cloud halving the light is not darkness");
+        assert!(!picture_is_dark(false, 0.4, 0.01, 0.9, 0.01), "just after an exposure change the level is meaningless");
+        assert!(!picture_is_dark(true, 0.005, 0.0001, 0.01, 0.0001), "no reference yet, or a night sky: nothing to compare with");
+        // an eclipse: 90 percent of the disc covered takes the mean to a tenth, the crescent that is left is as bright as the Sun ever was
+        assert!(!picture_is_dark(true, 0.4, 0.04, 0.9, 0.9), "a crescent is not darkness");
+        // totality: nothing left to measure
+        assert!(picture_is_dark(true, 0.4, 0.002, 0.9, 0.35), "totality is");
     }
 }
 

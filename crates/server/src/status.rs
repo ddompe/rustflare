@@ -232,6 +232,16 @@ pub struct SetupStatus {
     pub modified: bool,
 }
 
+/// The Moon's disc across the Sun's in an eclipse, in picture pixels.
+#[derive(Clone, Copy, Serialize)]
+pub struct OccluderStatus {
+    pub x: f64,
+    pub y: f64,
+    pub r: f64,
+    /// Not measured in this frame: carried on from earlier ones (in totality there is nothing to measure).
+    pub predicted: bool,
+}
+
 /// An open focuser: where it is, what it is doing and what it keeps in itself.
 #[derive(Clone, Serialize)]
 pub struct FocuserStatus {
@@ -492,6 +502,8 @@ pub struct Status {
     pub mount: Option<MountStatus>,
     /// The focuser, when one is open.
     pub focuser: Option<FocuserStatus>,
+    /// In an eclipse: the Moon's disc against the Sun (fitted from the bite while some of the Sun is lit, carried on at its speed in totality).
+    pub occluder: Option<OccluderStatus>,
     pub tracking: Option<TrackingStatus>,
     pub guiding: GuidingStatus,
     pub capture: CaptureStatus,
@@ -532,6 +544,7 @@ impl Default for Status {
             sun: None,
             mount: None,
             focuser: None,
+            occluder: None,
             tracking: None,
             guiding: GuidingStatus { state: "off", calibration: None, target: None, error_px: None, held: false, dead_reckoning: false },
             capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, direct_io: DirectIoStatus::default() },

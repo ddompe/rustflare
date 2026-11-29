@@ -279,6 +279,13 @@ pub struct SunLocation {
 /// `expected_radius` (pixels, from the optics) makes the partial-disc fit much more reliable; if the
 /// data disagree with it, the radius is fitted freely instead.
 pub fn locate_sun(frame: &Frame, expected_radius: Option<f64>) -> Option<SunLocation> {
+    locate_sun_inner(frame, expected_radius, 0.94, false)
+}
+
+/// `occulted_below`: when the lit area's radius is under this fraction of the optics' radius, the disc's own edge is fitted instead of taking the
+/// lit part's centroid (0.94 for the Sun; the Moon's phases make the lit part smaller and its centroid wrong sooner). `whole_only`: give a result
+/// only for a disc the frame does not cut (the Moon's detector then goes on to the limb logic for one that it does).
+fn locate_sun_inner(frame: &Frame, expected_radius: Option<f64>, occulted_below: f64, whole_only: bool) -> Option<SunLocation> {
     let view = view_gain(frame)?;
     let thr = sun_threshold(&sample_grid(frame, view))?;
     let (w, h) = (frame.width, frame.height);
@@ -289,13 +296,14 @@ pub fn locate_sun(frame: &Frame, expected_radius: Option<f64>) -> Option<SunLoca
         let (c, r) = find_disc(frame)?;
         // Part of the disc is missing inside the frame (the Moon in front of it, a cloud, a shadow): the lit part's centre is then not the
         // disc's, and a guider that centres it walks the Sun away. The disc's own edge, at the radius the optics give, says where it is.
-        if let Some(er) = expected_radius.filter(|er| r < 0.94 * er) {
+        if let Some(er) = expected_radius.filter(|er| r < occulted_below * er) {
             if let Some((pos, rms)) = fit_occulted(frame, thr, er) {
                 return Some(SunLocation { pos, radius: er, partial: true, radius_from_optics: Some(true), fit_rms: Some(rms) });
             }
         }
         return Some(SunLocation { pos: c, radius: r, partial: false, radius_from_optics: None, fit_rms: None });
     }
+    if whole_only { return None; }
     let fit = fit_limb_auto(frame, expected_radius)?;
     Some(SunLocation { pos: fit.pos, radius: fit.radius, partial: true, radius_from_optics: Some(fit.radius_from_optics), fit_rms: Some(fit.rms) })
 }
@@ -403,6 +411,15 @@ impl Tracker {
         let (x, y) = (pos.x.round() as i32, pos.y.round() as i32);
         let block = read_block(frame, x, y, REF_BLOCK_SIZE, REF_BLOCK_SIZE).ok_or(TrackError::OutOfBounds)?;
         Ok(Tracker { state: State::Anchor { pos: (x, y), block } })
+    }
+
+    /// Puts a disc or limb tracker at `pos` with `radius`: after it has been held or lost, or when the detector's fit of the whole disc (the Moon's
+    /// bite, an eclipse) disagrees with where the tracker has got to. The other modes follow a feature or a small blob and are left alone.
+    pub fn reseed(&mut self, pos: Vec2, radius: f64) {
+        match &mut self.state {
+            State::Disc { pos: p, radius: r } | State::Limb { pos: p, radius: r } => { *p = pos; *r = radius; }
+            State::Anchor { .. } | State::Planet { .. } => {}
+        }
     }
 
     pub fn mode(&self) -> &'static str {
@@ -631,7 +648,7 @@ fn fit_limb_auto_with(frame: &Frame, expected: Option<f64>, pts: Vec<(f64, f64)>
     if let (true, Some(er)) = (moon, expected) {
         if let Some(start) = inward_start(frame, &pts, er) {
             if let Some((c, rms, kept)) = fit_fixed_trimmed(&pts, start, er) {
-                if kept >= 30 && kept * 10 >= pts.len() * 6 && rms <= 12.0 {
+                if kept >= 30 && kept * 10 >= pts.len() * 6 && rms <= 12.0 * (er / 300.0).sqrt().max(1.0) {
                     return Some(LimbFit { pos: c, radius: er, rms, radius_from_optics: true });
                 }
             }
@@ -808,8 +825,9 @@ fn update_anchor(anchor: &mut (i32, i32), block: &[u8], frame: &Frame) -> Result
 /// and the result stands only when the picture outside the circle is flat sky and the inside clearly brighter. A frame with no limb in
 /// it gives `None` (craters, maria and shading make edges, and a circle can be fitted through those).
 pub fn locate_moon(frame: &Frame, expected_radius: Option<f64>) -> Option<SunLocation> {
-    // a disc that is whole in the frame (a short lens, a crescent) is found as the Sun's is: the lit part's centre and size
-    if let Some(whole) = locate_sun(frame, expected_radius).filter(|l| !l.partial) {
+    // a disc that the frame does not cut (a short lens) is found as the Sun's is: the lit part's centre and size, or, when the phase or the Earth's
+    // shadow has made the lit part much smaller than the disc, the disc's own edge at the radius the optics give
+    if let Some(whole) = locate_sun_inner(frame, expected_radius, 0.985, true) {
         return Some(whole);
     }
     let view = view_gain(frame)?;
@@ -829,14 +847,23 @@ pub fn locate_moon(frame: &Frame, expected_radius: Option<f64>) -> Option<SunLoc
 /// points agree, refined on those points alone. `None` when too few agree (then the caller keeps the lit part's centroid).
 fn fit_occulted(frame: &Frame, sky_cut: u8, r: f64) -> Option<(Vec2, f64)> {
     let view = view_gain(frame)?;
+    let edge = limb_edge_points(frame, Some(sky_cut));
+    centre_by_votes(frame, view, sky_cut, &edge, r, 1.0, 30, 3.0)
+}
+
+/// Every edge point names a centre `r` away from it along the direction to the lit side (`side` +1: the centre of a lit disc whose limb the
+/// point is on) or away from it (`side` -1: the centre of a dark disc, the Moon, that covers the lit side). The direction is that to the
+/// centre of the lit samples in a window around the point, which is the normal of the edge to a degree or two (the brightness step itself
+/// says only which octant). The centre is where most points agree, refined at radius `r` on those. `(centre, rms)`, or `None` when fewer than
+/// `need` points agree (and at least an eighth of all); a point agrees when its vote is within `spread_cells` cells of 8 px of the winner (the
+/// points near the ends of an arc see sky beyond it and vote a little off, and the refinement that follows drops them).
+fn centre_by_votes(frame: &Frame, view: View, sky_cut: u8, edge: &[(f64, f64)], r: f64, side: f64, need: usize, spread_cells: f64) -> Option<(Vec2, f64)> {
     let st = DISC_STEP as i64;
     let k = 6; // the window around an edge point: 13 x 13 samples, 48 px across
     let (w, ht) = (frame.width as i64, frame.height as i64);
     let lit = |x: i64, y: i64| x >= 0 && y >= 0 && x < w && y < ht && pxs(frame, x as u32, y as u32, view) >= sky_cut;
-    // sharp edge points of the lit region, each with the direction to the lit side (to the centre of the lit samples around it, which
-    // points along the normal of the edge to a degree or two; the brightness step itself says only which octant)
     let mut votes: Vec<(Vec2, (f64, f64))> = vec![];
-    for (x, y) in limb_edge_points(frame, Some(sky_cut)) {
+    for &(x, y) in edge {
         let (xi, yi) = (x as i64, y as i64);
         let (mut sx, mut sy, mut n) = (0.0, 0.0, 0.0);
         for dy in -k..=k {
@@ -848,9 +875,9 @@ fn fit_occulted(frame: &Frame, sky_cut: u8, r: f64) -> Option<(Vec2, f64)> {
         let (ox, oy) = (sx / n, sy / n);
         let g = ox.hypot(oy);
         if g < 3.0 { continue; }
-        votes.push((Vec2::new(x + ox / g * r, y + oy / g * r), (x, y)));
+        votes.push((Vec2::new(x + side * ox / g * r, y + side * oy / g * r), (x, y)));
     }
-    if votes.len() < 30 { return None; }
+    if votes.len() < need { return None; }
     // the cell with most votes (cells of 8 px, and the eight around it counted too)
     let cell = 8.0;
     let mut grid: std::collections::HashMap<(i64, i64), u32> = std::collections::HashMap::new();
@@ -859,16 +886,52 @@ fn fit_occulted(frame: &Frame, sky_cut: u8, r: f64) -> Option<(Vec2, f64)> {
     let best = grid.keys().copied().max_by_key(|k| (score(*k), -k.0.abs() - k.1.abs()))?;
     let centre = Vec2::new((best.0 as f64 + 0.5) * cell, (best.1 as f64 + 0.5) * cell);
     // the points that agree (their vote within 3 cells of the winner), then a fit of the centre at the known radius on them
-    let agree: Vec<(f64, f64)> = votes.iter().filter(|(c, _)| (*c - centre).len() <= 3.0 * cell).map(|(_, p)| *p).collect();
-    if agree.len() < 30 || agree.len() * 5 < votes.len() { return None; }
+    let agree: Vec<(f64, f64)> = votes.iter().filter(|(c, _)| (*c - centre).len() <= spread_cells * cell).map(|(_, p)| *p).collect();
+    // an eighth of the votes is enough: a thin crescent has two long edges (its limb and its terminator) and only the limb's points agree
+    if agree.len() < need || agree.len() * 8 < votes.len() { return None; }
     let (c, rms, kept) = fit_fixed_trimmed(&agree, centre, r)?;
-    if kept < 30 || rms > 10.0 { return None; }
+    if kept < need || rms > 10.0 * (r / 300.0).sqrt().max(1.0) { return None; }
     Some((c, rms))
+}
+
+/// The edge of what covers part of the Sun's disc (the Moon in an eclipse): the circle through the sharp edge points that lie inside the
+/// disc of centre `sun` and radius `sun_r`, which are not the Sun's own limb. `(centre, radius, rms)` of the circle, or `None` when there is no
+/// bite to see (before the first contact and after the last, or too little of its edge). The covering disc is about the Sun's size, so a circle
+/// of 0.6 to 1.6 times its radius that cuts the disc is taken.
+pub fn fit_occluder(frame: &Frame, sun: Vec2, sun_r: f64, moon_r: Option<f64>) -> Option<(Vec2, f64, f64)> {
+    let view = view_gain(frame)?;
+    let grid = sample_grid(frame, view);
+    let thr = sun_threshold(&grid)?;
+    let pts: Vec<(f64, f64)> = limb_edge_points(frame, Some(thr)).into_iter().filter(|p| (p.0 - sun.x).hypot(p.1 - sun.y) < sun_r - 8.0).collect();
+    if pts.len() < 25 { return None; }
+    let (cx, cy, r, inliers) = ransac_circle(&pts, Some(moon_r.unwrap_or(sun_r)))?;
+    if inliers < 25 { return None; }
+    let tol = 1.5 * DISC_STEP as f64;
+    let keep: Vec<(f64, f64)> = pts.iter().copied().filter(|p| ((p.0 - cx).hypot(p.1 - cy) - r).abs() <= tol).collect();
+    // a short arc fits a circle on either side: with the covering disc's size known (from the ephemeris), the points vote for its centre at that
+    // size, on the dark side of each; without it, a free fit
+    let (c, rr, rms) = match moon_r {
+        Some(mr) => {
+            let (c, rms) = centre_by_votes(frame, view, thr, &keep, mr, -1.0, 20, 6.0)?;
+            (c, mr, rms)
+        }
+        None => {
+            let (c, rr) = fit_limb_pts(&keep, None, None)?;
+            (c, rr, limb_rms(&keep, c, rr))
+        }
+    };
+    if rms > 4.0 * (sun_r / 300.0).sqrt().max(1.0) || !(0.6 * sun_r..=1.6 * sun_r).contains(&rr) || (c - sun).len() >= sun_r + rr { return None; }
+    Some((c, rr, rms))
 }
 
 /// Where the centre of a disc of radius `r` would be, given a short arc of its edge: from the arc's middle, `r` along the normal that
 /// points to the brighter side (the disc). A short arc fits a circle on either side equally, and the algebraic fit cannot choose.
 fn inward_start(frame: &Frame, pts: &[(f64, f64)], r: f64) -> Option<Vec2> {
+    centre_start(frame, pts, r, true)
+}
+
+/// The same on the dark side (`bright` false): where the centre of the covering disc would be, given a short arc of its edge across the Sun.
+fn centre_start(frame: &Frame, pts: &[(f64, f64)], r: f64, bright: bool) -> Option<Vec2> {
     if pts.len() < 20 { return None; }
     let view = view_gain(frame)?;
     let n = pts.len() as f64;
@@ -883,7 +946,7 @@ fn inward_start(frame: &Frame, pts: &[(f64, f64)], r: f64) -> Option<Vec2> {
             if x < 0.0 || y < 0.0 || x >= frame.width as f64 || y >= frame.height as f64 { 0.0 } else { pxs(frame, (x as u32) & !1, (y as u32) & !1, view) as f64 }
         }).sum::<f64>()
     };
-    let sign = if side(1.0) >= side(-1.0) { 1.0 } else { -1.0 };
+    let sign = if (side(1.0) >= side(-1.0)) == bright { 1.0 } else { -1.0 };
     Some(Vec2::new(mx + sign * nrm.0 * r, my + sign * nrm.1 * r))
 }
 

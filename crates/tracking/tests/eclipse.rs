@@ -4,7 +4,7 @@
 //! lit part from the other side).
 
 use rustflare_core::{Frame, PixelFormat};
-use rustflare_tracking::tracker::locate_sun;
+use rustflare_tracking::tracker::{fit_occluder, locate_sun};
 
 const W: usize = 1280;
 const H: usize = 960;
@@ -83,4 +83,27 @@ fn a_dim_shadow_across_the_disc_is_not_mistaken_for_a_bite() {
     let l = locate_sun(&f, Some(300.0)).expect("the disc");
     let (dist, dr) = off(&l, sun);
     assert!(dist < 10.0 && dr.abs() < 15.0, "{l:?}");
+}
+
+#[test]
+fn the_moons_edge_is_found_as_a_circle_across_the_disc() {
+    let sun = (640.0, 480.0, 300.0);
+    for (label, covered, mr) in [("a third", 200.0, 280.0), ("a half", 300.0, 280.0), ("two thirds, a bigger Moon", 400.0, 320.0), ("a fifth", 120.0, 300.0)] {
+        // the Moon from the right, covering `covered` px of the Sun's 600 px width
+        let moon = (640.0 + 300.0 + mr - covered, 480.0, mr);
+        let f = frame(sun, Some(moon), 5);
+        let l = locate_sun(&f, Some(300.0)).expect(label);
+        let (c, r, rms) = fit_occluder(&f, l.pos, l.radius, Some(mr)).unwrap_or_else(|| panic!("{label}: no Moon edge found"));
+        let off = (c.x - moon.0).hypot(c.y - moon.1);
+        assert!(off < 12.0 && (r - mr).abs() < 12.0 && rms < 4.0, "{label}: found centre ({:.0}, {:.0}) radius {r:.0} rms {rms:.1}, the Moon is at ({}, {}) radius {mr} (off by {off:.0})", c.x, c.y, moon.0, moon.1);
+    }
+}
+
+#[test]
+fn there_is_no_moon_edge_without_a_bite_and_none_from_a_shadow_or_a_whole_disc() {
+    let sun = (640.0, 480.0, 300.0);
+    // the whole Sun
+    assert!(fit_occluder(&frame(sun, None, 6), rustflare_core::Vec2::new(640.0, 480.0), 300.0, Some(290.0)).is_none());
+    // the Moon beside the Sun, not touching it
+    assert!(fit_occluder(&frame(sun, Some((640.0 + 700.0, 480.0, 280.0)), 7), rustflare_core::Vec2::new(640.0, 480.0), 300.0, Some(290.0)).is_none());
 }

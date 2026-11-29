@@ -27,6 +27,10 @@ The factor printed on a Barlow or reducer is only nominal. It holds for one spac
 
 This needs the telescope's native focal length and the camera's pixel size (reported by the camera) to be entered correctly, and some limb in view. API: `status.optics.measured_radius_px`, `suggested_effective_focal_mm`, `suggested_multiplier`.
 
+## Eclipses and the Moon by day
+
+With the Moon across part of the Sun the lit part's centre is not the Sun's: the disc's own edge is fitted instead, the Moon's disc is drawn on the outline (the Sun's whole disc dashed, the lit edge solid, the Moon's circle dashed amber, dotted when it is carried on without being seen), and in totality the guider and the outline carry on at the drift learned before it (so start guiding at least a minute before the Moon arrives). The daylight Moon in a long lens has its own detector. See [Tracking algorithms](../project/tracking-algorithms.md).
+
 ## One model of where the Sun is
 
 Everything that needs the Sun's position uses one model (it is also the model of the Moon or the planet: the [profile](../guide/profiles.md) only chooses which measurer feeds it, and the expected size comes from the Sun's, the Moon's or the planet's apparent radius): the Sun outline, the tracking circle, the coronagraph mask and the guider. It is a smoothed centre and radius with a drift velocity, corrected only by measurements that agree with the prediction:
@@ -54,7 +58,7 @@ The guider corrects the mount's drift, not the seeing: it averages the position 
 
 - **It only sees trusted positions.** Measurements the Sun model rejects never reach it.
 - **Drift feed-forward.** While guiding works, the guider learns the mount's *unguided* drift (position minus the motion its own pulses caused, over the last few minutes). Corrections then aim where the Sun will be half-way to the next judgement, so a steady drift does not leave a steady offset.
-- **Dead reckoning.** If the Sun cannot be seen (cloud, trees, an eclipse) and the drift is known, the guider keeps running on the last good position moved on by that drift and by its own pulses. It gives up and pauses after 15 minutes or 300 px of corrections.
+- **Dead reckoning.** If the Sun cannot be seen (cloud, trees, an eclipse) and the drift is known, the guider keeps running on the last good position moved on by that drift and by its own pulses. It gives up and pauses after 15 minutes (a total solar eclipse hides the Sun for up to 7.5), or when its corrections have moved the picture by more than twice the target's radius (at least 300 px). The outline on the picture follows the same estimate while the target is hidden. How all of this works and why: [Tracking algorithms](../project/tracking-algorithms.md).
 - **Lane recordings.** Only the shortest non-masked lane (the disc lane) is measured, in short bursts with long gaps. The guider averages each burst and judges once when it ends; the pulse then runs during the long-exposure lane. A large offset (over 40 px) must be seen in two bursts before it is acted on, because the scope has been seen sliding hundreds of pixels and coming back on its own. The long-exposure frames move the Sun model between bursts by their frame-to-frame displacement, so the outline and the mask stay on the image.
 - **Tuning** is under *Guiding settings* in the Track tab.
 

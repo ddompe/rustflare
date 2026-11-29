@@ -27,6 +27,10 @@ jobs:
         run: node web/scripts/gen-guide-docs.mjs --check
       - name: Build web UI
         run: cd web && npm ci && npm run build
+      - name: Eclipse simulations through the engine (a solar and a lunar eclipse, real time, about 6 minutes)
+        # the engine tracks and guides a simulated Sun that a simulated Moon crosses, and the Moon through the Earth's shadow; the true positions are
+        # known, so the test says how far the outline, the guider and the modeled Moon were from them (docs/project/tracking-algorithms.md)
+        run: cargo test --release -p rustflare-server -- --ignored --test-threads=1 eclipse_whole lunar_eclipse_whole
       - name: End-to-end smoke test on the simulators
         run: |
           cargo build --release -p rustflare-server -p rustflare-stack
