@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 use rustflare_core::{Mat2, Vec2};
 
-#[derive(Copy, Clone, Debug, PartialEq, Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 pub struct Calibration {
     /// Image-space unit vector of positive primary-axis motion.
     pub primary_dir: Vec2,

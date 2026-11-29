@@ -412,6 +412,8 @@ pub struct Engine {
     flip: Option<FlipState>,
     last_flip: Option<Value>,
     cal_generation: u32,
+    /// the camera, optics and mount a restore of the saved guiding calibration was last tried for (once each)
+    cal_restore_tried: Option<crate::calstore::Context>,
     /// Debug aid: keep the frame (and what the software knew) whenever tracking is lost. Setting `debug.lost_frames`, on by default.
     save_lost: bool,
     /// Last trustworthy Sun measurement (with the frame size): held for the mask and overlays while clouds hide the limb.
@@ -612,6 +614,7 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
         flip: None,
         auto_flip: crate::config::read(storage.config_file()).get("auto_flip").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
         cal_generation: 0,
+        cal_restore_tried: None,
         sun_model: { let mut m = crate::sunmodel::SunModel::default(); m.set_gate_floor(model_gate_floor(first_status.profile)); m },
         drift_model: DriftModel::default(),
         dead: None,
@@ -2433,8 +2436,32 @@ impl Engine {
         self.mount_pointing = self.mount.as_mut().and_then(|m| m.equatorial().ok().flatten()).map(|p| (p, Instant::now()));
     }
 
+    /// The camera, optics and mount a guiding calibration belongs to (None until there is a camera and a mount).
+    fn cal_context(&self) -> Option<crate::calstore::Context> {
+        let cam = self.status.camera.as_ref()?;
+        let m = self.mount.as_ref()?;
+        let o = &self.status.optics;
+        Some(crate::calstore::Context::new(&cam.name, o.effective_focal_mm, o.pixel_size_um, o.binning, &m.info()))
+    }
+
+    /// A guiding calibration saved for this camera, optics and mount comes back when none is in use (after a restart, or a mount that
+    /// came back on USB), tried once for each such set-up. It cannot know whether the camera was turned in its holder since.
+    fn maybe_restore_calibration(&mut self) {
+        if self.calibration.is_some() || !matches!(self.guide, GuideState::Off) { return; }
+        let Some(ctx) = self.cal_context() else { return };
+        if self.cal_restore_tried.as_ref() == Some(&ctx) { return; }
+        self.cal_restore_tried = Some(ctx.clone());
+        let now = chrono::Utc::now().timestamp();
+        let Some((cal, at)) = crate::calstore::load(self.storage.config_file(), &ctx, now) else { return };
+        self.calibration = Some(cal);
+        let when = chrono::DateTime::from_timestamp(at, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+        self.event("calibration_restored", json!({ "at": at }));
+        self.notice("info", format!("The guiding calibration from {when} is in use again (same camera, telescope and mount). Calibrate again if the camera was turned since."));
+    }
+
     fn poll_mount(&mut self) {
         self.check_link();
+        self.maybe_restore_calibration();
         if self.mount.is_none() || self.last_mount_poll.elapsed() < Duration::from_secs(2) {
             return;
         }
@@ -2505,6 +2532,13 @@ impl Engine {
                 }
             }
             None => {}
+        }
+    }
+
+    /// The mount is back: the "lost contact, reconnecting" message was true a moment ago and is not any more.
+    fn clear_lost_mount_message(&mut self) {
+        if self.status.error.as_deref().is_some_and(|e| e.starts_with("lost contact with the mount")) {
+            self.status.error = None;
         }
     }
 
@@ -2817,6 +2851,8 @@ impl Engine {
                     if self.mount.is_none() && self.startup.mount.is_some() {
                         self.adopt_mount(m);
                         log::info!("reconnected mount over Bluetooth (tracking stays off)");
+                        self.event("mount_reconnected", json!({ "driver": "bluetooth" }));
+                        self.clear_lost_mount_message();
                         changed = true;
                     }
                 }
@@ -2838,7 +2874,7 @@ impl Engine {
                     if spawned.is_ok() { self.pending_mount = Some(rx); }
                 } else {
                 match self.connect_mount(&driver, device.as_deref()) {
-                    Ok(()) => { log::info!("reconnected mount {driver} {device:?} (tracking stays off)"); changed = true; }
+                    Ok(()) => { log::info!("reconnected mount {driver} {device:?} (tracking stays off)"); self.event("mount_reconnected", json!({ "driver": driver })); self.clear_lost_mount_message(); changed = true; }
                     Err(e) => log::debug!("auto mount {driver}: {e}"),
                 }
                 }
@@ -2894,12 +2930,26 @@ impl Engine {
 
     fn camera_failed(&mut self, e: Error) {
         log::error!("camera failed: {e}");
+        // say what the drop took with it before it is gone: the recording, the tracker and the guiding all stop, and the Sun is no longer held
+        let was = [
+            match &self.job { Job::Capture(_) => Some("the recording"), Job::Darks(_) => Some("the darks"), Job::Flats(_) => Some("the flats"), Job::Prominence(_) => Some("the prominence pair"), _ => None },
+            self.tracker.is_some().then_some("tracking"),
+            matches!(self.guide, GuideState::Guiding(_) | GuideState::Calibrating(_)).then_some("guiding"),
+        ];
+        let stopped: Vec<&str> = was.into_iter().flatten().collect();
+        let reconnect = self.startup.enabled && self.startup.camera.is_some();
+        let text = format!(
+            "The camera stopped answering ({e}).{} {}",
+            if stopped.is_empty() { String::new() } else { format!(" Stopped with it: {}.", stopped.join(", ")) },
+            if reconnect { "It is being reconnected; start what you need again once the picture is back." } else { "Connect it again (Camera tab); automatic reconnecting is off." },
+        );
         self.abort_job("camera error");
         self.close_camera();
         if self.startup.enabled && self.startup.camera.is_some() {
             self.auto_until = Some(Instant::now() + Duration::from_secs(60));
         }
         self.status.error = Some(format!("camera error: {e}"));
+        self.notice("error", text);
         self.publish();
     }
 
@@ -3500,6 +3550,11 @@ impl Engine {
                     self.event("calibration_done", json!(cal));
                     self.calibration = Some(cal);
                     self.cal_generation += 1;
+                    if let Some(ctx) = self.cal_context() {
+                        let now = chrono::Utc::now().timestamp();
+                        if let Err(e) = crate::calstore::save(self.storage.config_file(), &ctx, &cal, now) { log::warn!("the guiding calibration was not saved: {e}"); }
+                        self.cal_restore_tried = Some(ctx);
+                    }
                     self.guide = GuideState::Off;
                     cmd = Some(GuideCommand::STOP);
                 }

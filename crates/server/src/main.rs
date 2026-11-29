@@ -4,6 +4,7 @@ mod api;
 #[cfg(test)]
 mod bench;
 mod calkey;
+mod calstore;
 mod catalog;
 mod asynclog;
 mod config;
