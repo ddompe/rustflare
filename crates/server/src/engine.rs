@@ -531,6 +531,8 @@ pub struct Engine {
     radius_samples: std::collections::VecDeque<f64>,
     /// Median of those, used as the radius hint once it is stable: it fixes the radius-centre degeneracy of short arcs.
     measured_radius: Option<f64>,
+    /// consecutive partial-limb fits that agreed with the optics: a measured size is forgotten only after a run of them
+    radius_agree: u32,
     status: Status,
     status_tx: watch::Sender<Status>,
     preview_tx: SyncSender<Frame>,
@@ -691,6 +693,7 @@ pub fn spawn(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::AtomicBool>,
         planet_target: crate::config::read(storage.config_file()).get("planet_target").and_then(|v| v.as_str()).and_then(rustflare_tracking::bodies::Body::from_id),
         radius_samples: Default::default(),
         measured_radius: None,
+        radius_agree: 0,
         storage,
         status: first_status,
         status_tx,
@@ -871,6 +874,7 @@ impl Engine {
     fn learn_radius(&mut self, sun: Option<&SunLocation>) {
         match sun {
             Some(s) if s.partial && s.radius_from_optics == Some(false) => {
+                self.radius_agree = 0;
                 self.radius_samples.push_back(s.radius);
                 if self.radius_samples.len() > 30 {
                     self.radius_samples.pop_front();
@@ -882,9 +886,13 @@ impl Engine {
                 }
             }
             Some(s) if s.partial && s.radius_from_optics == Some(true) => {
-                // the optics are consistent with the data: nothing to correct
-                self.radius_samples.clear();
-                self.measured_radius = None;
+                // the optics are consistent with the data: nothing to correct, once that has held for a while (one fit that
+                // happens to agree must not make a suggestion vanish a few seconds after it appeared)
+                self.radius_agree += 1;
+                if self.radius_agree >= 20 {
+                    self.radius_samples.clear();
+                    self.measured_radius = None;
+                }
             }
             _ => {}
         }
@@ -3145,7 +3153,10 @@ impl Engine {
             self.last_sun_event = Instant::now();
             self.event(if self.sun_held { "sun_predicted" } else { "sun_measured_again" }, json!({ "estimate": est.map(|e| json!({ "x": e.sun.pos.x, "y": e.sun.pos.y, "r": e.sun.radius, "since_measured_s": e.since_measured_s })), "measurement": meas.map(|f| json!({ "x": f.pos.x, "y": f.pos.y, "r": f.radius })) }));
         }
-        let sun = est.map(|e| e.sun);
+        // The Moon's edge is often out of the frame (a long lens: the disc is bigger than the picture), and the scope is slewed over it:
+        // a prediction from a measurement of long ago would draw a circle that is nowhere near the Moon. Show only what was measured lately.
+        let stale = self.status.profile == "moon" && est.is_some_and(|e| e.predicted && e.since_measured_s > 10.0);
+        let sun = if stale { None } else { est.map(|e| e.sun) };
         self.corona.lock().unwrap().sun = sun.as_ref().map(|s| (s.pos.x, s.pos.y, s.radius));
         self.status.sun = sun;
         est
@@ -4803,6 +4814,7 @@ fn detect_target(profile: &str, frame: &Frame, hint: Option<f64>, prev: Option<&
     match profile {
         "other" => None,
         "planet" => locate_planet(frame, prev.map(|p| (p.pos, p.radius))),
+        "moon" => rustflare_tracking::tracker::locate_moon(frame, hint),
         _ => locate_sun(frame, hint),
     }
 }
