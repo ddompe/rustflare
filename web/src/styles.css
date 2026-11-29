@@ -1130,6 +1130,8 @@ progress.buf { height: .5rem; }
    shown alone and the label stays as the accessible name (aria-label), as the tests and screen readers need */
 .tabs button { flex-direction: column; gap: .1rem; font-size: .8rem; }
 .tabs button .tabico { width: 18px; height: 18px; flex: none; }
+/* six tabs on a 360 to 430 px wide phone are 60 to 72 px each: the label is smaller there so a wide font (DejaVu Sans, Verdana) does not clip it */
+@media (max-width: 480px) { .tabs button { font-size: .68rem; padding: 0 1px; gap: .05rem; } .tabs button .tone-icon { width: 11px; height: 11px; } }
 @media (max-height: 520px) {
   .tabs button > span:not(.sr-only) { display: none; }
   .tabs button .tabico { width: 22px; height: 22px; }
