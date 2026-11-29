@@ -1144,6 +1144,10 @@ progress.buf { height: .5rem; }
 .focuser-bar > div { height: 100%; background: var(--accent); }
 .focuser-setup { margin-top: .6rem; }
 .focuser .btnrow .field { flex: 1; margin: 0; }
+.focuser .btnrow { margin-top: .6rem; align-items: flex-end; }
+.focuser .btnrow button { line-height: 1.2; }
+.focuser-setup .hint-text { margin: .5rem 0 0; }
+.focuser-step { margin-top: .6rem; }
 
 .focuser-af { margin-top: .8rem; }
 .focuser-af h4 { margin: 0 0 .3rem; font-size: .95rem; }
