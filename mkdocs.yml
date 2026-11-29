@@ -66,6 +66,7 @@ nav:
       - Next-round plan: project/next-round.md
       - Hardware verification checklist: project/hardware-checklist.md
       - What to test on the next sunny day: project/next-sunny-day.md
+      - ZWO EAF focuser (design and status): project/eaf-design.md
       - Screenshot plan for the README: project/screenshot-plan.md
       - Research, Sky-Watcher mounts: project/research-skywatcher.md
       - Proposal, use profiles (Sun, Moon, planets): project/proposal-use-profiles.md
