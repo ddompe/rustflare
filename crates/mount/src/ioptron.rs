@@ -164,6 +164,34 @@ impl<P: Port> Ioptron<P> {
     fn status_digit(&mut self) -> Result<u8> {
         Ok(self.gls()?[17] - b'0')
     }
+
+    /// One timed guide pulse per axis, `ms` long (see `Mount::guide_for`); a zero speed ends a pulse on that axis.
+    fn guide_ms(&mut self, a1: RadPerSec, a2: RadPerSec, ms: u32) -> Result<()> {
+        let moving = !(a1.is_zero() && a2.is_zero());
+        if moving && !self.tracking {
+            return Err(Error::Mount("cannot guide when tracking is disabled".into()));
+        }
+        if moving {
+            let ra = ((a1.0.abs() / SIDEREAL_RATE.0).clamp(0.01, 0.90) * 100.0).round() as u8;
+            let dec = ((a2.0.abs() / SIDEREAL_RATE.0).clamp(0.10, 0.99) * 100.0).round() as u8;
+            let (ra, dec) = (if a1.is_zero() { self.guide_rates.map_or(50, |g| g.0) } else { ra }, if a2.is_zero() { self.guide_rates.map_or(50, |g| g.1) } else { dec });
+            if self.guide_rates != Some((ra, dec)) {
+                self.set(&format!(":RG{ra:02}{dec:02}#"))?;
+                self.guide_rates = Some((ra, dec));
+            }
+        }
+        for (v, plus, minus) in [(a1.0, "ZS", "ZQ"), (a2.0, "ZE", "ZC")] {
+            if v > 0.0 {
+                self.cmd(&format!(":{plus}{ms:05}#"))?;
+            } else if v < 0.0 {
+                self.cmd(&format!(":{minus}{ms:05}#"))?;
+            } else {
+                self.cmd(&format!(":{plus}00000#"))?;
+                self.cmd(&format!(":{minus}00000#"))?;
+            }
+        }
+        Ok(())
+    }
 }
 
 impl<P: Port> Drop for Ioptron<P> {
@@ -280,30 +308,13 @@ impl<P: Port> Mount for Ioptron<P> {
     /// Guiding by timed pulses: `:ZS`/`:ZQ` RA+/RA-, `:ZE`/`:ZC` Dec+/Dec-, each for up to 99,999 ms at the guiding rate (`:RGrrdd#`,
     /// RA 0.01 to 0.90, Dec 0.10 to 0.99 of sidereal). A pulse of 0 ms ends a pulse. Which way is which on the sky is learned by the calibration.
     fn guide(&mut self, a1: RadPerSec, a2: RadPerSec) -> Result<()> {
-        let moving = !(a1.is_zero() && a2.is_zero());
-        if moving && !self.tracking {
-            return Err(Error::Mount("cannot guide when tracking is disabled".into()));
-        }
-        if moving {
-            let ra = ((a1.0.abs() / SIDEREAL_RATE.0).clamp(0.01, 0.90) * 100.0).round() as u8;
-            let dec = ((a2.0.abs() / SIDEREAL_RATE.0).clamp(0.10, 0.99) * 100.0).round() as u8;
-            let (ra, dec) = (if a1.is_zero() { self.guide_rates.map_or(50, |g| g.0) } else { ra }, if a2.is_zero() { self.guide_rates.map_or(50, |g| g.1) } else { dec });
-            if self.guide_rates != Some((ra, dec)) {
-                self.set(&format!(":RG{ra:02}{dec:02}#"))?;
-                self.guide_rates = Some((ra, dec));
-            }
-        }
-        for (v, plus, minus) in [(a1.0, "ZS", "ZQ"), (a2.0, "ZE", "ZC")] {
-            if v > 0.0 {
-                self.cmd(&format!(":{plus}{GUIDE_PULSE_MS:05}#"))?;
-            } else if v < 0.0 {
-                self.cmd(&format!(":{minus}{GUIDE_PULSE_MS:05}#"))?;
-            } else {
-                self.cmd(&format!(":{plus}00000#"))?;
-                self.cmd(&format!(":{minus}00000#"))?;
-            }
-        }
-        Ok(())
+        self.guide_ms(a1, a2, GUIDE_PULSE_MS)
+    }
+
+    /// The pulse carries its real length: on the HAE69C a long pulse cut short by `:ZS00000#` moved the scene about 4 times too far
+    /// (the mount did not stop when told), so the mount is asked for exactly as long as wanted and ends it itself.
+    fn guide_for(&mut self, a1: RadPerSec, a2: RadPerSec, duration: std::time::Duration) -> Result<()> {
+        self.guide_ms(a1, a2, (duration.as_millis() as u32).clamp(10, 99_999))
     }
 
     /// `:SRn#` picks the moving rate, `:mw#`/`:me#` move RA+/RA-, `:ms#`/`:mn#` Dec+/Dec-; `:qR#` and `:qD#` stop one axis.
@@ -590,6 +601,20 @@ mod tests {
         assert_eq!(m.port.written, ":ZS02500#:ZE00000#:ZC00000#", "the rate is not sent again, and the idle axis is told to stop");
         let mut m = mount("");
         assert!(m.guide(RadPerSec(SIDEREAL_RATE.0 * 0.5), RadPerSec(0.0)).unwrap_err().to_string().contains("tracking is disabled"));
+    }
+
+    #[test]
+    fn guide_for_sends_the_pulse_with_its_real_length() {
+        let mut m = mount("1");
+        m.set_tracking(true).unwrap();
+        m.port.replies.extend(b"1");
+        m.port.written.clear();
+        m.guide_for(RadPerSec(0.2 * SIDEREAL_RATE.0), RadPerSec(0.0), std::time::Duration::from_millis(640)).unwrap();
+        assert_eq!(m.port.written, ":RG2050#:ZS00640#:ZE00000#:ZC00000#");
+        m.port.replies.extend(b"1");
+        m.port.written.clear();
+        m.guide_for(RadPerSec(0.0), RadPerSec(-0.4 * SIDEREAL_RATE.0), std::time::Duration::from_millis(3)).unwrap();
+        assert!(m.port.written.contains(":ZC00010#"), "a pulse is at least 10 ms: {}", m.port.written);
     }
 
     #[test]

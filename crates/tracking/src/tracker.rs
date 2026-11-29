@@ -796,6 +796,10 @@ fn update_anchor(anchor: &mut (i32, i32), block: &[u8], frame: &Frame) -> Result
 /// and the result stands only when the picture outside the circle is flat sky and the inside clearly brighter. A frame with no limb in
 /// it gives `None` (craters, maria and shading make edges, and a circle can be fitted through those).
 pub fn locate_moon(frame: &Frame, expected_radius: Option<f64>) -> Option<SunLocation> {
+    // a disc that is whole in the frame (a short lens, a crescent) is found as the Sun's is: the lit part's centre and size
+    if let Some(whole) = locate_sun(frame, expected_radius).filter(|l| !l.partial) {
+        return Some(whole);
+    }
     let view = view_gain(frame)?;
     let grid = sample_grid(frame, view);
     let (thr, _) = sky_edge_threshold_p(&grid, 0.04, 40, true).or_else(|| sky_edge_threshold_p(&grid, 0.35, 110, true))?;

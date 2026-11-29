@@ -155,6 +155,11 @@ impl Guider {
     }
 
     /// Time keeping only: ends or continues a running pulse. Call on frames that carry no measurement.
+    /// How much longer the pulse just started (or running) lasts: what a mount that takes the length in its command is asked for.
+    pub fn pulse_remaining(&self, now: Instant) -> Option<Duration> {
+        self.pulse_end.map(|e| e.saturating_duration_since(now))
+    }
+
     pub fn tick(&mut self, now: Instant) -> Option<GuideCommand> {
         let end = self.pulse_end?;
         if now < end {
@@ -469,7 +474,18 @@ impl Calibrator {
                     CalAction::Guide(self.cmd(1))
                 } else {
                     match Calibration::from_motion(self.motion[0].unwrap(), self.motion[1].unwrap(), self.move_time.as_secs_f64(), self.speed) {
-                        Some(c) => CalAction::Done(c),
+                        Some(c) => {
+                            // RA and Dec are perpendicular on the sky, so on the picture too (a mirror or a rotation does not change that):
+                            // axes far from 90 degrees mean the tracker followed something else while the mount moved (a partial edge, the
+                            // terminator, a cloud edge), and every later pulse would go the wrong way
+                            let dot = c.primary_dir.x * c.secondary_dir.x + c.primary_dir.y * c.secondary_dir.y;
+                            let apart = dot.clamp(-1.0, 1.0).acos().to_degrees();
+                            if (90.0 - apart).abs() > 25.0 || c.rate.iter().any(|r| !(r.is_finite() && *r > 0.0)) {
+                                CalAction::Failed(format!("the two axes came out {apart:.0} degrees apart and they should be near 90: the tracker did not follow one feature while the mount moved. Calibrate on a sharp feature (a crater or the whole disc), not on a partial edge"))
+                            } else {
+                                CalAction::Done(c)
+                            }
+                        }
                         None => CalAction::Failed("axis directions are parallel; calibration unusable".into()),
                     }
                 }
@@ -489,11 +505,11 @@ mod tests {
 
     /// Fake world: the true image position integrates drift + commanded guide motion in 100 ms steps;
     /// measurements add seeing jitter (deterministic pseudo-random, uniform within +-`jitter` px).
-    struct World { t0: Instant, now: Instant, pos: Vec2, cmd: GuideCommand, cmd_age: f64, drift: Vec2, jitter: f64, rng: u64 }
+    struct World { t0: Instant, now: Instant, pos: Vec2, cmd: GuideCommand, cmd_age: f64, drift: Vec2, jitter: f64, rng: u64, axes: Option<(Vec2, Vec2)> }
     impl World {
         fn new(drift: Vec2, jitter: f64) -> World {
             let t = Instant::now();
-            World { t0: t, now: t, pos: Vec2::new(640.0, 480.0), cmd: GuideCommand::STOP, cmd_age: 0.0, drift, jitter, rng: 0x2545F4914F6CDD1D }
+            World { t0: t, now: t, pos: Vec2::new(640.0, 480.0), cmd: GuideCommand::STOP, cmd_age: 0.0, drift, jitter, rng: 0x2545F4914F6CDD1D, axes: None }
         }
         fn noise(&mut self) -> f64 {
             self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
@@ -502,7 +518,7 @@ mod tests {
         /// Sends a command to the mount: it restarts the mount's own 3 s timer.
         fn issue(&mut self, c: GuideCommand) { self.cmd = c; self.cmd_age = 0.0; }
         fn tick(&mut self) {
-            let (p, q) = axis_dirs();
+            let (p, q) = self.axes.unwrap_or_else(axis_dirs);
             // like the real mount: a guide command runs for at most 3 s on its own
             self.cmd_age += 0.1;
             let c = if self.cmd_age > 3.0 { GuideCommand::STOP } else { self.cmd };
@@ -512,6 +528,36 @@ mod tests {
         /// What the tracker would report: the true position plus seeing jitter.
         fn measured(&mut self) -> Vec2 { let (nx, ny) = (self.noise(), self.noise()); self.pos + Vec2::new(nx, ny) }
         fn elapsed(&self) -> f64 { self.now.duration_since(self.t0).as_secs_f64() }
+    }
+
+    /// The Moon calibration that sent the guider the wrong way for a whole session: the tracker followed a partial edge, and the two
+    /// axes came out 128 degrees apart. It must be refused with a message that says what to do, not stored.
+    #[test]
+    fn a_calibration_whose_axes_are_not_near_perpendicular_is_refused() {
+        let mut w = World::new(Vec2::new(0.0, 0.0), 0.0);
+        let a = 128f64.to_radians();
+        w.axes = Some((Vec2::new(1.0, 0.0), Vec2::new(a.cos(), a.sin())));
+        let mut c = Calibrator::new();
+        for _ in 0..1000 {
+            let m = w.measured();
+            match c.step(w.now, m) {
+                CalAction::Guide(g) => w.issue(g),
+                CalAction::Done(cal) => panic!("accepted axes {cal:?}"),
+                CalAction::Failed(e) => { assert!(e.contains("128 degrees apart") && e.contains("near 90"), "{e}"); return; }
+                CalAction::None => {}
+            }
+            w.tick();
+        }
+        panic!("calibration never finished");
+    }
+
+    #[test]
+    fn perpendicular_axes_a_little_off_are_still_accepted() {
+        let mut w = World::new(Vec2::new(0.0, 0.0), 0.0);
+        let a = 80f64.to_radians();
+        w.axes = Some((Vec2::new(1.0, 0.0), Vec2::new(a.cos(), a.sin())));
+        let cal = calibrate(&mut w);
+        assert!(cal.primary_dir.x * cal.secondary_dir.x + cal.primary_dir.y * cal.secondary_dir.y < 0.25);
     }
 
     fn calibrate(w: &mut World) -> Calibration {

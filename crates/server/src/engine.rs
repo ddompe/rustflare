@@ -1200,6 +1200,7 @@ impl Engine {
     /// Follows a flip assist: slew, solar tracking back on, then centre the Sun at its pre-flip place.
     fn step_flip(&mut self) {
         let noun = self.noun();
+        let gp = self.effective_guide_params();
         let Some(f) = self.flip.as_mut() else { return };
         if f.last_check.elapsed() < Duration::from_secs(1) {
             return;
@@ -1256,7 +1257,7 @@ impl Engine {
                                 None => self.finish_flip(format!("the mount {} but there is no guiding calibration: centre the {} by hand and calibrate", if rotated { "turned over" } else { "did not turn over" }, noun), None),
                                 Some(cal) => {
                                     self.status.guiding.target = Some((target.x, target.y));
-                                    self.guide = GuideState::Guiding(Guider::new(target, cal, self.guide_params));
+                                    self.guide = GuideState::Guiding(Guider::new(target, cal, gp));
                                     self.drift_model.clear();
                                     self.dead = None;
                                     f.phase = "centring";
@@ -1274,7 +1275,7 @@ impl Engine {
                         let (Some(cal), Some((t, _))) = (self.calibration, f.centre) else { return self.finish_flip("recalibrated, but the target is unknown".into(), None) };
                         let target = Vec2::new(t.0, t.1);
                         self.status.guiding.target = Some(t);
-                        self.guide = GuideState::Guiding(Guider::new(target, cal, self.guide_params));
+                        self.guide = GuideState::Guiding(Guider::new(target, cal, gp));
                         self.drift_model.clear();
                         self.dead = None;
                         f.good_since = None;
@@ -2067,7 +2068,7 @@ impl Engine {
                 };
                 self.status.guiding.target = Some((pos.x, pos.y));
                 self.event("guiding_start", json!({ "target": [pos.x, pos.y], "centred": center }));
-                self.guide = GuideState::Guiding(Guider::new(pos, self.calibration.unwrap(), self.guide_params));
+                self.guide = GuideState::Guiding(Guider::new(pos, self.calibration.unwrap(), self.effective_guide_params()));
                 self.drift_model.clear();
                 self.dead = None;
                 Ok(json!({}))
@@ -3135,6 +3136,19 @@ impl Engine {
     /// Feeds the one Sun model with a measurement (or `None`) and publishes its estimate. A cloud, a shadow or an eclipse makes
     /// a measurement jump or vanish, and nothing downstream may follow that: it gets the model's prediction, corrected only by
     /// measurements that agree with it.
+    /// The guide parameters in use. The dead band and the fast-correction threshold are set in pixels, which suited the Sun at about 1
+    /// arcsecond a pixel; at 0.28 arcsec a pixel the same numbers are ordinary seeing (a wobble of 2 arcseconds is 7 px), and the
+    /// guider chased it with fast pulses and went into a swing. Each has a floor in arcseconds, so a longer focal length does not
+    /// need them set by hand (an optical setup with a known scale is needed; without one the pixel values stand).
+    fn effective_guide_params(&self) -> GuideParams {
+        let mut p = self.guide_params;
+        if let Some(scale) = self.status.optics.scale_arcsec_per_px.filter(|s| *s > 0.0) {
+            p.deadband_px = p.deadband_px.max(2.5 / scale);
+            p.fast_above_px = p.fast_above_px.max(12.0 / scale);
+        }
+        p
+    }
+
     fn feed_sun_model(&mut self, meas: Option<SunLocation>, now: Instant, dims: (u32, u32)) -> Option<crate::sunmodel::Estimate> {
         // the image moves on purpose while slewing, calibrating or pulsing: follow the measurements then
         let free = self.mount_state.slewing == Some(true) || self.goto.is_some() || self.flip.is_some() || now < self.manual_slew_until
@@ -3194,7 +3208,7 @@ impl Engine {
                         log::info!("tracking found again: guiding resumed");
                         self.event("guiding_resumed", json!({ "target": [target.x, target.y] }));
                         self.status.guiding.target = Some((target.x, target.y));
-                        self.guide = GuideState::Guiding(Guider::new(target, cal, self.guide_params));
+                        self.guide = GuideState::Guiding(Guider::new(target, cal, self.effective_guide_params()));
                         self.drift_model.clear();
                         self.dead = None;
                         self.status.error = None;
@@ -3501,8 +3515,13 @@ impl Engine {
             self.pulsing = c != GuideCommand::STOP;
             if !self.pulsing { self.pulse_settle_until = now + Duration::from_millis(1500); }
             self.slog.note_pulse(c.primary, c.secondary);
+            // a pulse the guider just started has a length: a mount that takes it in the command (the HAE69C) ends the pulse itself
+            let pulse_for = if c != GuideCommand::STOP { if let GuideState::Guiding(g) = &self.guide { g.pulse_remaining(now) } else { None } } else { None };
             let r = match self.mount.as_mut() {
-                Some(m) => m.guide(RadPerSec(c.primary * SIDEREAL_RATE.0), RadPerSec(c.secondary * SIDEREAL_RATE.0)).map_err(s),
+                Some(m) => match pulse_for {
+                    Some(d) if d > Duration::ZERO => m.guide_for(RadPerSec(c.primary * SIDEREAL_RATE.0), RadPerSec(c.secondary * SIDEREAL_RATE.0), d).map_err(s),
+                    _ => m.guide(RadPerSec(c.primary * SIDEREAL_RATE.0), RadPerSec(c.secondary * SIDEREAL_RATE.0)).map_err(s),
+                },
                 None => Err("mount disconnected".to_string()),
             };
             if let Err(e) = r {
