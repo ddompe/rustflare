@@ -438,6 +438,9 @@ pub struct Engine {
     focuser: Option<OpenFocuser>,
     occluder: crate::occluder::OccluderModel,
     last_focuser_poll: Instant,
+    /// The detector's latest location of the target: when, whether it was a partial disc, its radius, and whether the occluder model has counted it yet.
+    /// The detector runs on every 20th analysis and the Moon fit twice a second: they do not fall on the same frame, so the model reads this.
+    last_detect: Option<(Instant, bool, f64, bool)>,
     autofocus: Option<AutoFocus>,
     autofocus_result: Option<AutofocusStatus>,
     last_focuser_try: Instant,
@@ -663,6 +666,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         focuser: None,
         occluder: Default::default(),
         last_focuser_poll: Instant::now(),
+        last_detect: None,
         autofocus: None,
         autofocus_result: None,
         last_focuser_try: Instant::now(),
@@ -3515,6 +3519,7 @@ impl Engine {
             let hint = self.radius_hint();
             let t_loc = Instant::now();
             let sun = if need_detect { detect_target(self.status.profile, &frame, hint, if self.sun_held || self.analysis_n % 10 == 0 { None } else { self.status.sun.as_ref() }) } else { None };
+            if let Some(l) = sun.as_ref() { self.last_detect = Some((Instant::now(), l.partial, l.radius, false)); }
             if need_detect {
                 self.status.perf.locate_ms = ema(self.status.perf.locate_ms, t_loc.elapsed().as_secs_f64() * 1000.0);
             }
@@ -3660,8 +3665,16 @@ impl Engine {
         };
         // The whole disc lit and nothing across it counts towards the end of the eclipse. The detector's area radius of a whole disc is a little under
         // the optics' (limb darkening, the threshold): a tenth under still counts; a crescent's (under 70 percent) does not
-        if meas.is_none() && loc.is_some_and(|l| !l.partial && l.radius >= 0.9 * radius) { self.occluder.whole_sun_seen(); }
+        // (each detection counts once, and only a recent one: the detector does not run on the frame of every Moon fit)
+        if let Some(d) = self.last_detect.as_mut() {
+            if !d.3 && d.0.elapsed() < Duration::from_secs(3) && meas.is_none() && !d.1 && d.2 >= 0.9 * radius { self.occluder.whole_sun_seen(); d.3 = true; }
+        }
         self.occluder.update(now, meas);
+        // The model's own prediction says the Moon has left: further from the Sun than the two discs could touch (with a margin for its error).
+        // Independent of the detector seeing the whole Sun three times, which a slow machine or a noisy frame can delay.
+        if let Some((p, r)) = self.occluder.predict(now) {
+            if p.len() > 1.5 * (radius + r) { self.occluder.reset(); }
+        }
     }
 
     /// The Moon's disc in picture coordinates: the Sun model's place plus the Moon's place against the Sun.

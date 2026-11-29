@@ -83,7 +83,7 @@ impl OccluderModel {
     }
 
     /// Where the model puts the Moon at `now`: the last measurement carried on at the learned speed.
-    fn predict(&self, now: Instant) -> Option<(Vec2, f64)> {
+    pub fn predict(&self, now: Instant) -> Option<(Vec2, f64)> {
         let (t, p, _) = *self.samples.back()?;
         let age = now.saturating_duration_since(t);
         if age > MAX_AGE { return None; }

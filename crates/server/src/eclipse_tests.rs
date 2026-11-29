@@ -103,7 +103,8 @@ async fn eclipse_with(h: &Handle, sky: &SimSky, control: &str, lead: f64, ingres
         else if t < lead + ingress { 0.5 * (t - lead) / ingress }
         else if t < lead + ingress + total { 0.5 }
         else if t < lead + ingress + total + egress { 0.5 + 0.5 * (t - lead - ingress - total) / egress }
-        else { 1.0 }
+        // after the last contact the Moon moves on (it does not stay tangent to the Sun's limb)
+        else { 1.0 + 0.2 * ((t - lead - ingress - total - egress) / 10.0).min(1.0) }
     };
     let mut last = -1.0;
     while t0.elapsed().as_secs_f64() < end {

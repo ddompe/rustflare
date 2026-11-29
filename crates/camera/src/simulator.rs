@@ -147,7 +147,7 @@ impl Camera for SimCamera {
             c(CTRL_DEFOCUS, "Sim defocus (px)", 0.0, 30.0, 0.5, self.defocus, None, false),
             c(CTRL_PHASE, "Sim Moon phase (0 new, 0.5 full)", 0.0, 1.0, 0.05, self.phase, None, false),
             c(CTRL_SEEING, "Sim seeing jitter (px)", 0.0, 10.0, 0.5, self.seeing, None, false),
-            c(CTRL_ECLIPSE, "Sim eclipse (0 before, 0.5 total, 1 after)", 0.0, 1.0, 0.001, self.eclipse, None, false),
+            c(CTRL_ECLIPSE, "Sim eclipse (0 before, 0.5 total, 1 last contact, up to 1.2 the Moon moving on)", 0.0, 1.2, 0.001, self.eclipse, None, false),
             c(CTRL_LUNAR_ECLIPSE, "Sim lunar eclipse (0 before, 0.5 total, 1 after)", 0.0, 1.0, 0.001, self.lunar_eclipse, None, false),
         ])
     }
@@ -165,7 +165,7 @@ impl Camera for SimCamera {
             }
             CTRL_PHASE => self.phase = value.clamp(0.0, 1.0),
             CTRL_SEEING => self.seeing = value.clamp(0.0, 10.0),
-            CTRL_ECLIPSE => self.eclipse = value.clamp(0.0, 1.0),
+            CTRL_ECLIPSE => self.eclipse = value.clamp(0.0, 1.2),
             CTRL_LUNAR_ECLIPSE => self.lunar_eclipse = value.clamp(0.0, 1.0),
             CTRL_ZOOM => self.zoom = value.clamp(0.5, 4.0),
             CTRL_DEFOCUS => self.defocus = value.clamp(0.0, 30.0),
