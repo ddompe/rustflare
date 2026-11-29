@@ -32,7 +32,7 @@ test('every tab renders without horizontal overflow or console errors', async ({
   page.on('console', (m) => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text()) })
   page.on('response', (r) => { if (r.status() >= 400) errors.push(`${r.status()} ${r.url()}`) })
   await page.goto('/')
-  for (const t of ['Camera', 'Aim', 'Track', 'Record', 'More']) {
+  for (const t of ['Camera', 'Focus', 'Aim', 'Track', 'Record', 'More']) {
     await page.getByRole('tab', { name: new RegExp('^' + t) }).click()
     const over = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)
     expect(over, `${t} overflows horizontally`).toBe(false)
@@ -216,8 +216,7 @@ test('the prominence recording with the coronagraph masks the disc in its lane o
 
 test('focus assist scores the image, falls when defocused and keeps a best marker', async ({ page }) => {
   await page.goto('/')
-  await page.getByRole('tab', { name: /^Camera/ }).click()
-  await page.getByText('Focus assist').first().click()
+  await page.getByRole('tab', { name: /^Focus/ }).click()
   await page.getByRole('switch', { name: 'Focus assist' }).check()
   await expect.poll(async () => (await (await page.request.get('/api/status')).json()).focus.history.length, { timeout: 15_000 }).toBeGreaterThan(1)
   const sharp = (await (await page.request.get('/api/status')).json()).focus.lucky

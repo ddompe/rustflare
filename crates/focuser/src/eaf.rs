@@ -174,6 +174,13 @@ impl FocuserDriver for EafDriver {
         let n: c_int = id.parse().map_err(|_| Error::NotFound(format!("focuser {id}")))?;
         {
             let _g = sdk.lock.lock().unwrap_or_else(|e| e.into_inner());
+            // After the focuser was unplugged and plugged in again (or lost its power) the library's list of devices is stale and EAFOpen answers "invalid id"
+            // until the devices have been counted and asked for their ids again (seen after the camera it hangs from lost power)
+            let count = unsafe { (sdk.num)() };
+            for i in 0..count.max(0) {
+                let mut tmp: c_int = 0;
+                unsafe { (sdk.get_id)(i, &mut tmp) };
+            }
             sdk.check("EAFOpen", unsafe { (sdk.open)(n) })?;
         }
         let mut f = Eaf { sdk: sdk.clone(), id: n, hardware_max: 65_000, name: "ZWO EAF".into() };

@@ -5,6 +5,7 @@ import { useSetting } from './settings'
 import { LiveView } from './components/LiveView'
 import { StatusStrip, TabId } from './components/StatusStrip'
 import { CameraTab } from './components/CameraTab'
+import { FocusTab } from './components/FocusTab'
 import { AimTab } from './components/AimTab'
 import { TrackTab } from './components/TrackTab'
 import { RecordTab } from './components/RecordTab'
@@ -20,6 +21,7 @@ import { FirstRun, GuidesMenu, Tour, TourLevel } from './components/Tour'
 
 const TABS: { id: TabId; label: string }[] = [
   { id: 'camera', label: 'Camera' },
+  { id: 'focus', label: 'Focus' },
   { id: 'aim', label: 'Aim' },
   { id: 'track', label: 'Track' },
   { id: 'record', label: 'Record' },
@@ -159,8 +161,10 @@ export function App() {
               tabIndex={tab === x.id ? 0 : -1}
               className={tab === x.id ? 'on' : ''}
               title={tn ? `${x.label}: ${toneText[tn.tone]}, ${tn.reason}` : undefined}
+              aria-label={`${x.label}${tn ? ` (${toneText[tn.tone]}: ${tn.reason})` : ''}`}
               onClick={() => setTab(x.id)}
             >
+              <TabIcon id={x.id} />
               <span>{x.label}</span>
               {tn && <ToneIcon tone={tn.tone} size={13} />}
               {tn && <span className="sr-only"> ({toneText[tn.tone]}: {tn.reason})</span>}
@@ -173,6 +177,7 @@ export function App() {
         {region.active && <RegionPanel region={region} />}
         {!region.active && <RegionDone region={region} />}
         {!region.active && tab === 'camera' && <CameraTab status={status} region={region} next={() => goto('aim')} openOptics={() => setOpticsOpen(true)} setup={<SetupStrip status={status} onStep={onSetupStep} variant="bar" />} />}
+        {!region.active && tab === 'focus' && <FocusTab status={status} />}
         {!region.active && tab === 'aim' && <AimTab status={status} next={() => goto('track')} openMore={openMore} focus={aimFocus} onClockOpen={setClockOpen} />}
         {!region.active && tab === 'track' && <TrackTab status={status} anchorPick={anchorPick} setAnchorPick={setAnchorPick} goto={() => goto('aim')} next={() => goto('record')} toCamera={() => setTab('camera')} />}
         {!region.active && tab === 'record' && <RecordTab status={status} goto={(_t, f) => openMore(f)} openFiles={openFiles} saved={saved} dismissSaved={dismissSaved} toCamera={() => setTab('camera')} />}
@@ -232,4 +237,17 @@ function StatusBar({ status, connected }: { status: Status | null; connected: bo
         : <div className="sbar-pop" onClick={() => setOpen(false)}>{text}</div>)}
     </div>
   )
+}
+
+/** A small line icon for a tab, above its label on a phone and beside it on a wide screen (the label stays: the tests and screen readers use it). */
+function TabIcon({ id }: { id: TabId }) {
+  const p = { viewBox: '0 0 20 20', width: 18, height: 18, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, className: 'tabico' } as const
+  switch (id) {
+    case 'camera': return <svg {...p}><rect x="2.5" y="5.5" width="15" height="10.5" rx="2" /><circle cx="10" cy="10.7" r="3" /><path d="M7 5.5l1-2h4l1 2" /></svg>
+    case 'focus': return <svg {...p}><path d="M3 7V3.5h3.5M17 7V3.5h-3.5M3 13v3.5h3.5M17 13v3.5h-3.5" /><circle cx="10" cy="10" r="2.4" /></svg>
+    case 'aim': return <svg {...p}><circle cx="10" cy="10" r="6" /><path d="M10 1.5v4M10 14.5v4M1.5 10h4M14.5 10h4" /></svg>
+    case 'track': return <svg {...p}><circle cx="10" cy="10" r="7" /><circle cx="10" cy="10" r="1.6" fill="currentColor" /></svg>
+    case 'record': return <svg {...p}><circle cx="10" cy="10" r="7" /><circle cx="10" cy="10" r="3.4" fill="currentColor" /></svg>
+    default: return <svg {...p}><circle cx="4.5" cy="10" r="1.3" fill="currentColor" /><circle cx="10" cy="10" r="1.3" fill="currentColor" /><circle cx="15.5" cy="10" r="1.3" fill="currentColor" /></svg>
+  }
 }

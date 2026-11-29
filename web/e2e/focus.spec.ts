@@ -1,0 +1,87 @@
+import { expect, Page, test } from '@playwright/test'
+import { resetSimulators, stopCapture } from './reset'
+
+// The Focus tab: the focus assist (for focusing by hand) and, with a focuser connected, the focuser's controls. A simulated focuser stands in.
+
+const status = async (page: Page) => (await (await page.request.get('/api/status')).json()) as { focuser: { position: number; beep: boolean; setup: string | null; setup_position: number | null; moving: boolean } | null; capture: { state: string } }
+
+test.describe('the Focus tab', () => {
+  test.beforeEach(async ({ page }) => { await resetSimulators(page); await page.request.post('/api/focuser/close') })
+  test.afterEach(async ({ page }) => {
+    await stopCapture(page)
+    await page.request.post('/api/focuser/close')
+    await page.request.delete('/api/optics/setups/Focus%20test')
+  })
+  const open = async (page: Page) => {
+    await page.goto('/')
+    await page.getByRole('tab', { name: /^Focus/ }).click()
+  }
+
+  test('with no focuser the focus assist is there and the focuser section says so', async ({ page }) => {
+    await open(page)
+    await expect(page.getByRole('switch', { name: 'Focus assist' })).toBeVisible()
+    await expect(page.getByText('No focuser is connected.')).toBeVisible()
+    await page.getByRole('button', { name: 'Find a focuser' }).click()
+    await expect(page.getByRole('button', { name: /Connect Simulated focuser/ })).toBeVisible()
+    await page.getByRole('button', { name: /Connect Simulated focuser/ }).click()
+    await expect(page.getByRole('group', { name: 'Focuser position' })).toContainText('4000 of 8000')
+  })
+
+  test('small moves, a position to go to, stop, and the beep setting', async ({ page }) => {
+    await page.request.post('/api/focuser/open', { data: { driver: 'simulator', id: 'sim_eaf' } })
+    await open(page)
+    await page.getByRole('button', { name: 'Move 50 steps up' }).click()
+    await expect.poll(async () => (await status(page)).focuser?.position, { timeout: 10_000 }).toBe(4050)
+    await page.getByRole('radio', { name: '200' }).check()
+    await page.getByRole('button', { name: 'Move 200 steps down' }).click()
+    await expect.poll(async () => (await status(page)).focuser?.position, { timeout: 10_000 }).toBe(3850)
+    await page.getByLabel('Go to position').fill('4100')
+    await page.getByRole('button', { name: 'Go', exact: true }).click()
+    await expect.poll(async () => (await status(page)).focuser?.position, { timeout: 10_000 }).toBe(4100)
+    // beyond the maximum is not offered
+    await page.getByLabel('Go to position').fill('9000')
+    await expect(page.getByRole('button', { name: 'Go', exact: true })).toBeDisabled()
+    // the beep setting
+    await page.getByText('Focuser settings').click()
+    const beep = page.getByRole('switch', { name: 'Beep when it moves' })
+    await expect(beep).not.toBeChecked()
+    await beep.click()
+    await expect.poll(async () => (await status(page)).focuser?.beep).toBe(true)
+  })
+
+  test('the position is remembered for the optical setup, and never applied by itself', async ({ page }) => {
+    await page.request.post('/api/focuser/open', { data: { driver: 'simulator', id: 'sim_eaf' } })
+    await open(page)
+    // no setup is active: saving says what to do
+    await expect(page.getByText('No optical setup is active')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Save position for this setup' })).toBeDisabled()
+    // a setup
+    expect((await page.request.put('/api/optics/setups/Focus%20test', { data: {} })).ok()).toBe(true)
+    await expect(page.getByText(/Optical setup Focus test: no focus position saved yet/)).toBeVisible()
+    await page.getByRole('button', { name: 'Move 50 steps up' }).click()
+    await expect.poll(async () => (await status(page)).focuser?.position).toBe(4050)
+    await page.getByRole('button', { name: 'Save position for this setup' }).click()
+    await expect.poll(async () => (await status(page)).focuser?.setup_position).toBe(4050)
+    // away from it: the note says so and the button goes back, only when pressed
+    await page.getByRole('radio', { name: '200' }).check()
+    await page.getByRole('button', { name: 'Move 200 steps up' }).click()
+    await expect.poll(async () => (await status(page)).focuser?.position).toBe(4250)
+    await expect(page.getByText(/in focus at 4050, the focuser is at 4250/)).toBeVisible()
+    await page.getByRole('button', { name: 'Go to 4050' }).click()
+    await expect.poll(async () => (await status(page)).focuser?.position, { timeout: 10_000 }).toBe(4050)
+  })
+
+  test('the focuser does not move while a recording runs, and the screen says why', async ({ page }) => {
+    await page.request.post('/api/focuser/open', { data: { driver: 'simulator', id: 'sim_eaf' } })
+    await open(page)
+    expect((await page.request.post('/api/capture/sequence', { data: { name: 'focusrec', frames: 400, format: 'ser' } })).ok()).toBe(true)
+    await expect.poll(async () => (await status(page)).capture.state, { timeout: 10_000 }).not.toBe('idle')
+    await expect(page.getByText(/does not move while a recording runs/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Move 50 steps up' })).toBeDisabled()
+    // the engine refuses too, not only the screen
+    const r = await page.request.post('/api/focuser/move', { data: { by: 50 } })
+    expect(r.status()).toBe(400)
+    expect(await r.text()).toContain('while a recording runs')
+    expect((await status(page)).focuser?.position).toBe(4000)
+  })
+})

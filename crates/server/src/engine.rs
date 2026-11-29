@@ -133,6 +133,8 @@ pub enum Command {
     /// Move to a position (`to`) or by a number of steps from where it is (`by`, negative is inward). One of the two.
     FocuserMove { to: Option<u32>, by: Option<i32> },
     FocuserHalt,
+    /// Remember the focuser's position for the active optical setup.
+    FocuserSavePosition,
     /// Settings the focuser keeps; fields left out stay as they are. `position` calls the current position that number (a new zero).
     FocuserSettings { max_step: Option<u32>, backlash: Option<u32>, reverse: Option<bool>, beep: Option<bool>, position: Option<u32> },
     OpenCamera { driver: String, id: String },
@@ -1368,6 +1370,7 @@ impl Engine {
     }
 
     fn publish(&mut self) {
+        self.refresh_focuser_status(); // the active optical setup (and where it was in focus) may have changed
         self.refresh_optics();
         self.refresh_ntp(false);
         {
@@ -1577,7 +1580,21 @@ impl Engine {
                 self.save_startup();
                 Ok(json!({}))
             }
+            Command::FocuserSavePosition => {
+                let name = self.setups.active.clone().ok_or("no optical setup is active: choose or save one first (More, Optical setup)")?;
+                let f = self.focuser.as_mut().ok_or("no focuser open")?;
+                let pos = f.dev.state().map_err(s)?.position;
+                let mut next = self.setups.clone();
+                next.set_focuser_position(&name, pos)?;
+                next.persist(self.storage.config_file())?;
+                self.setups = next;
+                self.event("focuser_position_saved", json!({ "setup": name, "position": pos }));
+                self.refresh_focuser_status();
+                self.publish();
+                Ok(json!({ "setup": name, "position": pos }))
+            }
             Command::FocuserMove { to, by } => {
+                self.require_no_recording("the focuser does not move")?;
                 let f = self.focuser.as_mut().ok_or("no focuser open")?;
                 if f.state.hand_control { return Err("the focuser is being turned by its hand controller".into()); }
                 let from = f.dev.state().map_err(s)?.position;
@@ -1602,6 +1619,7 @@ impl Engine {
                 Ok(json!({}))
             }
             Command::FocuserSettings { max_step, backlash, reverse, beep, position } => {
+                if position.is_some() { self.require_no_recording("a new zero is not set")?; }
                 let f = self.focuser.as_mut().ok_or("no focuser open")?;
                 let mut want = f.settings;
                 if let Some(v) = max_step { want.max_step = v; }
@@ -2960,11 +2978,14 @@ impl Engine {
     /// Never switches on mount tracking.
     fn auto_connect_tick(&mut self) {
         let Some(until) = self.auto_until else { return };
-        if !self.startup.enabled || Instant::now() > until {
+        if !self.startup.enabled {
             self.auto_until = None;
             return;
         }
-        if self.last_auto_try.elapsed() < Duration::from_secs(5) {
+        // Looking for the remembered camera and mount goes on after the first minutes, only more slowly: a device that lost its power or was plugged in
+        // later (the camera ran out of battery on 2026-11-29) is picked up when it is back, without anyone opening the app and pressing Connect.
+        let patient = Instant::now() > until;
+        if self.last_auto_try.elapsed() < Duration::from_secs(if patient { 20 } else { 5 }) {
             return;
         }
         self.last_auto_try = Instant::now();
@@ -3022,6 +3043,14 @@ impl Engine {
         }
     }
 
+    /// The focuser must not turn while frames are being taken (the focus would change under them).
+    fn require_no_recording(&self, what: &str) -> Result<(), String> {
+        match &self.job {
+            Job::Capture(_) | Job::Darks(_) | Job::Flats(_) | Job::Prominence(_) => Err(format!("{what} while a recording runs: it would spoil the frames being taken (stop the recording first)")),
+            _ => Ok(()),
+        }
+    }
+
     fn open_focuser(&mut self, driver: &str, id: &str) -> Result<(), String> {
         let d = self.focuser_drivers.iter().find(|d| d.name() == driver).ok_or_else(|| format!("no focuser driver {driver}"))?;
         let mut dev = d.open(id).map_err(s)?;
@@ -3054,6 +3083,8 @@ impl Engine {
             backlash: f.settings.backlash,
             reverse: f.settings.reverse,
             beep: f.settings.beep,
+            setup: self.setups.active.clone(),
+            setup_position: self.setups.active_setup().and_then(|s| s.focuser_position),
         });
     }
 
@@ -5330,6 +5361,18 @@ mod focuser_tests {
         assert!(h.call(Command::FocuserSettings { max_step: Some(70_000), backlash: None, reverse: None, beep: None, position: None }).await.is_err());
         h.call(Command::FocuserSettings { max_step: None, backlash: None, reverse: None, beep: None, position: Some(0) }).await.unwrap();
         assert_eq!(status(&h).await.position, 0);
+
+        // the position is remembered for the active optical setup, and only when there is one
+        assert!(h.call(Command::FocuserSavePosition).await.unwrap_err().contains("no optical setup is active"));
+        h.call(Command::SaveSetup { name: "Test train".into(), body: json!({}) }).await.unwrap();
+        h.call(Command::FocuserMove { to: Some(1234), by: None }).await.unwrap();
+        settled(&h).await;
+        h.call(Command::FocuserSavePosition).await.unwrap();
+        let f = status(&h).await;
+        assert_eq!((f.setup.as_deref(), f.setup_position), (Some("Test train"), Some(1234)));
+        // updating the setup keeps it
+        h.call(Command::SaveSetup { name: "Test train".into(), body: json!({ "notes": "x" }) }).await.unwrap();
+        assert_eq!(status(&h).await.setup_position, Some(1234));
 
         h.call(Command::CloseFocuser).await.unwrap();
         assert!(h.status.borrow().focuser.is_none());

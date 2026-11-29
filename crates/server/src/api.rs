@@ -39,6 +39,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/focuser/close", post(|s| run(s, Command::CloseFocuser)))
         .route("/api/focuser/move", post(focuser_move))
         .route("/api/focuser/halt", post(|s| run(s, Command::FocuserHalt)))
+        .route("/api/focuser/save-position", post(|s| run(s, Command::FocuserSavePosition)))
         .route("/api/focuser/settings", put(focuser_settings))
         .route("/api/camera/close", post(|s| run(s, Command::CloseCamera)))
         .route("/api/camera/control", put(camera_control))

@@ -259,6 +259,9 @@ pub struct FocuserStatus {
     pub backlash: u32,
     pub reverse: bool,
     pub beep: bool,
+    /// The active optical setup's name and where the focuser was in focus with it (None: none saved, or no setup is active).
+    pub setup: Option<String>,
+    pub setup_position: Option<u32>,
 }
 
 #[derive(Clone, Serialize, Default)]

@@ -70,7 +70,7 @@ test.describe('phone landscape and every size: nothing important is clipped (P3a
       await put(page, '/profile', { id: 'planet' }) // the longest option labels and the most greyed options
       await post(page, '/tracking/stop')
       await page.goto('/')
-      for (const t of ['Camera', 'Aim', 'Track', 'Record', 'More']) {
+      for (const t of ['Camera', 'Focus', 'Aim', 'Track', 'Record', 'More']) {
         await tab(page, t)
         await page.waitForTimeout(150)
         const bad = await page.evaluate(() => {
@@ -391,7 +391,7 @@ test.describe('tap targets and legibility (accessibility)', () => {
         expect(b.height, `${what} height ${(await el.innerText().catch(() => ''))}`).toBeGreaterThanOrEqual(43.5)
       }
     }
-    for (const t of ['Camera', 'Aim', 'Track', 'Record', 'More']) {
+    for (const t of ['Camera', 'Focus', 'Aim', 'Track', 'Record', 'More']) {
       await tab(page, t)
       await small('.sbar-btn', 'status bar')
       await small('.hud-w', 'status overlay')

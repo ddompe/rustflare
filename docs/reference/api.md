@@ -117,6 +117,10 @@ JSON over HTTP; errors are `400 {"error": "…"}`. The web UI uses only this API
 
 `status` also carries `site`, `sky_sun` (altitude/azimuth/RA/Dec of the Sun now), `target` (`{id, name}`: what the profile images; null for `other` and for `planet` until a planet was gone to), `flip_target` (the body the meridian flip follows: `{id, name, ra_hours, dec_deg, hour_angle_h, minutes_to_meridian, rate}`; for the Sun the same numbers as `sky_sun`, for the Moon its own hour-angle rate, `rate` is what is restored after a flip), `optics.target_radius_arcsec` (the Sun's, the Moon's or the planet's apparent radius), `optics.setup` (`{active, modified}`: the optical setup in use), `clock.ntp_synchronized` and `flats` (`available`, `applied`, `name`).
 
+## Focuser
+
+`GET /api/focusers` lists focusers (a ZWO EAF, the simulator); `POST /api/focuser/open {driver, id}` and `/api/focuser/close`; `POST /api/focuser/move {to}` or `{by}`; `POST /api/focuser/halt`; `PUT /api/focuser/settings {max_step, backlash, reverse, beep, position}` (`position: 0` makes the present position the new zero). `POST /api/focuser/save-position` remembers the present position for the active optical setup (`status.focuser.setup`, `setup_position`); it is never applied by itself. Moves and a new zero are refused with 400 while a recording runs.
+
 ## Storage and captures
 
 | | body |
