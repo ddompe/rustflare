@@ -133,7 +133,8 @@ pub enum Command {
     SetCooler { req: rustflare_core::CoolerRequest, immediate: bool },
     ConnectMount { driver: String, device: Option<String> },
     DisconnectMount,
-    MountTracking { enabled: bool, rate: Option<TrackingRate> },
+    /// `enabled: None` with a rate changes the rate only and leaves tracking as it is (on or off)
+    MountTracking { enabled: Option<bool>, rate: Option<TrackingRate> },
     MountSlew { axis: Axis, speed: f64 },
     MountStop,
     /// Moves the mount to its home (zero) position; the API asks for explicit confirmation.
@@ -1568,7 +1569,20 @@ impl Engine {
                 self.save_startup();
                 Ok(json!({}))
             }
-            Command::MountTracking { enabled, rate } => {
+            Command::MountTracking { enabled: None, rate } => {
+                // only the rate: a mount that is not tracking stays that way
+                let Some(want) = rate else { return Err("say whether tracking is on or off, or which rate".into()) };
+                let was_on = self.mount_tracking;
+                let m = self.mount.as_mut().ok_or("no mount connected")?;
+                m.set_tracking_rate(want).map_err(s)?;
+                self.mount_rate = want;
+                // some mounts start tracking when given a rate: put it back
+                if !was_on && m.state().ok().and_then(|st| st.tracking) == Some(true) {
+                    m.set_tracking(false).map_err(s)?;
+                }
+                Ok(json!({}))
+            }
+            Command::MountTracking { enabled: Some(enabled), rate } => {
                 if enabled {
                     self.require_not_parked()?;
                 }

@@ -46,7 +46,7 @@ JSON over HTTP; errors are `400 {"error": "…"}`. The web UI uses only this API
 | `GET /api/mount/scan` | nearby Bluetooth mounts (takes about 6 s; 409 if a scan is already running): `[{name, address, rssi}]` |
 | `POST /api/mount/connect` | `{"driver":"zwo"\|"ioptron","device":"/dev/ttyACM0"}`, `{"driver":"zwo","transport":"ble","device":"AA:BB:CC:DD:EE:FF"}` (Bluetooth, ZWO only; the address comes from the scan) or `{"driver":"simulator"}`. `transport` is `usb` (default) or `ble` |
 | `POST /api/mount/disconnect` | |
-| `POST /api/mount/tracking` | `{"enabled":true,"rate"?:"solar"\|"lunar"\|"sidereal"}`: switches tracking on or off. Without `rate`, enabling keeps the rate the mount last had (a Go to Saturn leaves it sidereal); `status.mount.rate` says which |
+| `POST /api/mount/tracking` | `{"enabled"?:bool,"rate"?:"solar"\|"lunar"\|"sidereal"}`: switches tracking on or off. With only `rate` (no `enabled`) it changes the rate and leaves tracking as it is. Without `rate`, enabling keeps the rate the mount last had (a Go to Saturn leaves it sidereal); `status.mount.rate` says which |
 | `POST /api/mount/slew` | `{"axis":"primary"\|"secondary","speed":8}` — signed multiples of sidereal; `0` stops |
 | `POST /api/mount/stop` | stops all motion (does not change sky tracking) |
 | `POST /api/mount/search-home` | `{"confirm":true}`: the mount moves both axes until its homing sensors find the mechanical zero and **makes that its new zero** (not the same as `/api/mount/home`). Only for drivers with `status.mount.can_search_home` (the iOptron, `:MSH#`); 400 without `confirm` or when the driver cannot |

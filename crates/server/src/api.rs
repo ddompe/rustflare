@@ -231,7 +231,7 @@ async fn mount_scan() -> Res {
 }
 
 #[derive(Deserialize)]
-struct TrackBody { enabled: bool, rate: Option<rustflare_core::TrackingRate> }
+struct TrackBody { enabled: Option<bool>, rate: Option<rustflare_core::TrackingRate> }
 async fn mount_tracking(s: State<AppState>, Json(b): Json<TrackBody>) -> Res {
     run(s, Command::MountTracking { enabled: b.enabled, rate: b.rate }).await
 }

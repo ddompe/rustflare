@@ -552,6 +552,12 @@ test('tracking rate: a Go to leaves the rate of its target on, and switching tra
   await page.getByRole('group', { name: 'Tracking rate' }).getByRole('button', { name: 'Lunar' }).click()
   await expect.poll(async () => (await status()).mount.rate).toBe('lunar')
   await post(page, '/mount/tracking', { enabled: false })
+  // a rate chosen while tracking is off changes the rate and does not switch tracking on
+  await page.getByRole('group', { name: 'Tracking rate' }).getByRole('button', { name: 'Star' }).click()
+  await expect.poll(async () => (await status()).mount.rate).toBe('sidereal')
+  expect((await status()).mount.tracking).toBe(false)
+  await post(page, '/mount/tracking', { enabled: true, rate: 'lunar' })
+  await post(page, '/mount/tracking', { enabled: false })
   await post(page, '/mount/tracking', { enabled: true }) // no rate given: the last one stays
   expect((await status()).mount.rate).toBe('lunar')
   await page.getByRole('group', { name: 'Tracking rate' }).getByRole('button', { name: 'Solar' }).click()
