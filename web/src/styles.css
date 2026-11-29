@@ -1142,3 +1142,9 @@ progress.buf { height: .5rem; }
 .focuser-bar > div { height: 100%; background: var(--accent); }
 .focuser-setup { margin-top: .6rem; }
 .focuser .btnrow .field { flex: 1; margin: 0; }
+
+.focuser-af { margin-top: .8rem; }
+.focuser-af h4 { margin: 0 0 .3rem; font-size: .95rem; }
+.af-result p { margin: .2rem 0; }
+.af-curve { width: 100%; height: auto; color: var(--muted); display: block; margin-top: .3rem; }
+.af-failed b { color: var(--warn, #c0392b); }

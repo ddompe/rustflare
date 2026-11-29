@@ -40,6 +40,8 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/focuser/move", post(focuser_move))
         .route("/api/focuser/halt", post(|s| run(s, Command::FocuserHalt)))
         .route("/api/focuser/save-position", post(|s| run(s, Command::FocuserSavePosition)))
+        .route("/api/focuser/autofocus", post(autofocus_start))
+        .route("/api/focuser/autofocus/stop", post(|s| run(s, Command::AutofocusStop)))
         .route("/api/focuser/settings", put(focuser_settings))
         .route("/api/camera/close", post(|s| run(s, Command::CloseCamera)))
         .route("/api/camera/control", put(camera_control))
@@ -179,6 +181,14 @@ struct FocuserMoveBody { to: Option<u32>, by: Option<i32> }
 /// Moves the focuser to a position (`to`) or by some steps (`by`, negative is inward); it returns at once and the status follows the move.
 async fn focuser_move(s: State<AppState>, Json(b): Json<FocuserMoveBody>) -> Res {
     run(s, Command::FocuserMove { to: b.to, by: b.by }).await
+}
+
+#[derive(Deserialize)]
+struct AutofocusBody { span: Option<u32>, points: Option<u32> }
+/// Sweeps the focuser across `span` steps either side of where it is (default 400) in `points` steps (default 9), scores each position with the
+/// focus assist and goes to the peak. The status (`focuser.autofocus`) follows it. Send `{}` for the defaults.
+async fn autofocus_start(s: State<AppState>, Json(b): Json<AutofocusBody>) -> Res {
+    run(s, Command::AutofocusStart { span: b.span, points: b.points }).await
 }
 
 #[derive(Deserialize)]

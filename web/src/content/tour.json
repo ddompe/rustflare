@@ -54,7 +54,7 @@
     {
      "id": "picture",
      "title": "The live picture",
-     "text": "This is what the camera sees. It never scrolls, and the controls sit under it in five tabs.",
+     "text": "This is what the camera sees. It never scrolls, and the controls sit under it in six tabs.",
      "target": "[data-tour='picture']",
      "tab": "camera"
     },

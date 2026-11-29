@@ -42,7 +42,7 @@ Headless, web-controlled **solar and planetary imaging** in Rust (planetary incl
 - Automatic calibration of both mount axes, then a guider that corrects **slow drift only**: it averages away the seeing, uses a dead band and gentle pulses. All parameters are adjustable.
 
 **Live view**
-- A fixed screen that never scrolls: the picture, a **Start** strip (Start and Snap, with one line saying what the recording keeps), five tabs, and a **Tools** sheet on the picture (zoom, prominence view, stretch, overlays, widgets, display). **Hide controls** leaves only the picture. A **Set up N of 5** strip walks through the first session.
+- A fixed screen that never scrolls: the picture, a **Start** strip (Start and Snap, with one line saying what the recording keeps), six tabs, and a **Tools** sheet on the picture (zoom, prominence view, stretch, overlays, widgets, display). **Hide controls** leaves only the picture. A **Set up N of 5** strip walks through the first session.
 - Draggable, semi-transparent **overlays**: camera/screen/disk fps, exposure, gain, temperature, mount state, flat applied, recording, RAM buffer, guiding error graph, histogram, and where the mount points with the time to the meridian.
 - **Guided tours and a glossary**: the first run asks what you want to do (just record, follow with a mount, many recordings and stacking, everything) and lights up the controls that matter, in order of complexity; the **?** opens the guides again, and a small **i** after a word opens its meaning. The text lives in one place and the manual's walkthrough and glossary pages are generated from it.
 - Centring aids (bullseye, Sun outline), zoom, brightness/contrast/gamma, auto-stretch, H-alpha tint.

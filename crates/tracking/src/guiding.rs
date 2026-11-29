@@ -122,11 +122,26 @@ pub struct Guider {
     last_judge: Option<Instant>,
     /// Sparse mode: the large offset seen at the previous judgement, to be confirmed by the next before acting on it.
     pending_offset: Option<(Instant, Vec2)>,
+    /// Divergence watchdog: the averaged offset (pixels) at the last judgement, whether pulses were sent for it, and in how many judgements in a
+    /// row the offset was larger than before although pulses had been sent. A mount that moves the wrong way (axes reversed by a flip, a
+    /// calibration that does not fit) makes every correction worse; seeing and drift cannot do that three times running.
+    last_offset_len: Option<f64>,
+    last_sent: bool,
+    growing: u32,
+    diverged: bool,
 }
+
+/// Judgements in a row with a growing offset after pulses that mean the guider is making it worse.
+const DIVERGE_AFTER: u32 = 3;
 
 impl Guider {
     pub fn new(target: Vec2, cal: Calibration, params: GuideParams) -> Guider {
-        Guider { target, cal, params, samples: VecDeque::new(), pending: VecDeque::new(), pulse_end: None, judge_after: None, filtered_error: None, quick: false, applied: Vec2::default(), sparse: false, drift: None, last_judge: None, pending_offset: None }
+        Guider { target, cal, params, samples: VecDeque::new(), pending: VecDeque::new(), pulse_end: None, judge_after: None, filtered_error: None, quick: false, applied: Vec2::default(), sparse: false, drift: None, last_judge: None, pending_offset: None, last_offset_len: None, last_sent: false, growing: 0, diverged: false }
+    }
+
+    /// The error kept growing after corrections, three judgements in a row: the guider should stop, the mount is not doing what the calibration says.
+    pub fn diverged(&self) -> bool {
+        self.diverged
     }
 
     /// Image motion the guide pulses so far were meant to cause, in pixels (from the calibration).
@@ -219,6 +234,16 @@ impl Guider {
         let mean = self.samples.iter().fold(Vec2::default(), |a, (_, p)| a + *p) * (1.0 / n);
         let offset = self.target - mean;
         self.filtered_error = Some(offset);
+        // watchdog: did the offset grow after the pulses sent for the last one? (by more than the seeing could explain)
+        let len = offset.len();
+        if let Some(prev) = self.last_offset_len.filter(|_| self.last_sent) {
+            if len > 1.15 * prev + 3.0 { self.growing += 1 } else { self.growing = 0 }
+            if self.growing >= DIVERGE_AFTER && len > 3.0 * self.params.deadband_px { self.diverged = true; }
+        } else {
+            self.growing = 0;
+        }
+        self.last_offset_len = Some(len);
+        self.last_sent = false;
         // feed-forward: where the Sun will be half-way to the next judgement, if nothing is done
         let interval = self.last_judge.map_or(self.params.min_interval, |t| now.duration_since(t)).clamp(self.params.min_interval, Duration::from_secs(120));
         self.last_judge = Some(now);
@@ -274,6 +299,7 @@ impl Guider {
             self.applied = self.applied + dir * (self.cal.rate[i] * v * dur.as_secs_f64());
         }
         let (cmd, dur) = self.pending.pop_front()?;
+        self.last_sent = true;
         self.pulse_end = Some(now + dur);
         self.samples.clear();
         Some(cmd)
@@ -602,6 +628,29 @@ mod tests {
         for r in cal.rate {
             assert!((r - PX_PER_SIDEREAL).abs() < 1.5, "measured {r} px/s at 1x sidereal, expected {PX_PER_SIDEREAL}");
         }
+    }
+
+    #[test]
+    fn a_guider_whose_corrections_make_it_worse_says_so_and_a_healthy_one_does_not() {
+        // healthy: no flag over several minutes of drift under seeing
+        let mut w = World::new(TRACKING_DRIFT, 3.5);
+        let cal = calibrate(&mut w);
+        let mut g = Guider::new(w.pos, cal, GuideParams::default());
+        run(&mut w, &mut g, 300.0, 0.0);
+        assert!(!g.diverged(), "a healthy guider was flagged");
+        // the mount now moves the opposite way to what the calibration says (a flip that was not recalibrated)
+        let (p, q) = axis_dirs();
+        w.axes = Some((p * -1.0, q * -1.0));
+        w.pos = w.pos + Vec2::new(30.0, 25.0);
+        let mut found = false;
+        let start = w.elapsed();
+        while w.elapsed() - start < 400.0 && !found {
+            let m = w.measured();
+            if let Some(c) = g.step(w.now, m) { w.issue(c); }
+            w.tick();
+            found = g.diverged();
+        }
+        assert!(found, "reversed axes were not noticed");
     }
 
     #[test]

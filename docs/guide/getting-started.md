@@ -27,7 +27,7 @@ That is the whole install. For a Pi that will run unattended at the telescope, f
 !!! warning
     By default there is no password and the server can move your mount. Keep it on a trusted network, or set a password.
 
-The screen has the live view on top and five tabs along the bottom: **Camera, Aim, Track, Record, More**. They follow a session. The page does not scroll; the version you run is shown at the right of the status bar. Start with the [tour of the screen](screen.md).
+The screen has the live view on top and six tabs along the bottom: **Camera, Focus, Aim, Track, Record, More**. They follow a session. The page does not scroll; the version you run is shown at the right of the status bar. Start with the [tour of the screen](screen.md).
 
 ## Before the first night
 

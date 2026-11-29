@@ -19,6 +19,23 @@ pub fn axis_dirs() -> (Vec2, Vec2) {
     (Vec2::new(a.cos(), a.sin()), Vec2::new(-a.sin(), a.cos()))
 }
 
+/// Where the simulated focuser is (steps), or -1 when none is open: the simulated camera blurs its picture by the distance from [`SIM_BEST_FOCUS`].
+static SIM_FOCUS: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(-1);
+/// The position at which the simulated telescope is in focus.
+pub const SIM_BEST_FOCUS: i64 = 4300;
+/// Blur in pixels per step away from the best focus.
+const SIM_BLUR_PER_STEP: f64 = 1.0 / 40.0;
+
+pub fn set_sim_focus(position: Option<u32>) {
+    SIM_FOCUS.store(position.map_or(-1, |p| p as i64), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The blur (pixels) the simulated focuser's position adds; 0 with no simulated focuser open.
+pub fn sim_focus_blur() -> f64 {
+    let p = SIM_FOCUS.load(std::sync::atomic::Ordering::Relaxed);
+    if p < 0 { 0.0 } else { ((p - SIM_BEST_FOCUS).abs() as f64 * SIM_BLUR_PER_STEP).min(30.0) }
+}
+
 #[derive(Debug)]
 struct State {
     offset: Vec2,

@@ -262,6 +262,23 @@ pub struct FocuserStatus {
     /// The active optical setup's name and where the focuser was in focus with it (None: none saved, or no setup is active).
     pub setup: Option<String>,
     pub setup_position: Option<u32>,
+    /// The autofocus sweep: running, or how the last one ended (kept until the next).
+    pub autofocus: Option<AutofocusStatus>,
+}
+
+#[derive(Clone, Serialize)]
+pub struct AutofocusStatus {
+    /// `running`, `done`, `failed` or `stopped`.
+    pub state: String,
+    /// What it is doing, or what it found and why.
+    pub message: String,
+    pub step: usize,
+    pub of: usize,
+    /// (position, lucky score, its error) per point measured.
+    pub points: Vec<[f64; 3]>,
+    /// Where it went to (the fitted peak) when it is done.
+    pub best: Option<u32>,
+    pub start: u32,
 }
 
 #[derive(Clone, Serialize, Default)]

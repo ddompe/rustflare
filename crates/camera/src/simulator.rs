@@ -190,6 +190,8 @@ impl Camera for SimCamera {
         let bpp = if self.high_bit { 2 } else { 1 };
         let mut data = Vec::with_capacity(W as usize * H as usize * bpp);
 
+        // the simulated focuser (when one is open) blurs the picture away from its best position
+        let defocus = (self.defocus + rustflare_core::sim::sim_focus_blur()).min(30.0);
         for y in 0..H {
             for x in 0..W {
                 let signal = if self.scene >= 2 {
@@ -197,9 +199,9 @@ impl Camera for SimCamera {
                     if self.scene == 2 {
                         let m = moon_signal(dx, dy, radius, self.phase, level);
                         if self.lunar_eclipse > 0.0 { m * umbra_factor(dx, dy, radius, self.lunar_eclipse) } else { m }
-                    } else if self.defocus > 0.1 && dx * dx + dy * dy < (1.4 * radius + 2.0 * self.defocus).powi(2) {
+                    } else if defocus > 0.1 && dx * dx + dy * dy < (1.4 * radius + 2.0 * defocus).powi(2) {
                         // out of focus: the planet seen through a disc of confusion (9 samples), which softens the limb and the bands
-                        let k = self.defocus * 0.7;
+                        let k = defocus * 0.7;
                         let mut sum = planet_signal(dx, dy, radius, level);
                         for i in 0..8 {
                             let a = i as f64 * std::f64::consts::FRAC_PI_4;
@@ -212,7 +214,7 @@ impl Camera for SimCamera {
                 } else if self.scene == 0 {
                     let (dx, dy) = (x as f64 - cx, y as f64 - cy);
                     let r2 = (dx * dx + dy * dy) / (radius * radius);
-                    let blur = self.defocus;
+                    let blur = defocus;
                     if blur > 0.1 && r2 < (1.0 + 8.0 * blur / radius).powi(2) {
                         // out of focus: the limb is a soft ramp and the surface detail loses contrast
                         let rr = r2.sqrt() * radius;

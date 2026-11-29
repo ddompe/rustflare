@@ -135,6 +135,9 @@ pub enum Command {
     FocuserHalt,
     /// Remember the focuser's position for the active optical setup.
     FocuserSavePosition,
+    /// Sweep the focuser across `span` steps either side of where it is in `points` steps, score each with the focus assist and go to the peak.
+    AutofocusStart { span: Option<u32>, points: Option<u32> },
+    AutofocusStop,
     /// Settings the focuser keeps; fields left out stay as they are. `position` calls the current position that number (a new zero).
     FocuserSettings { max_step: Option<u32>, backlash: Option<u32>, reverse: Option<bool>, beep: Option<bool>, position: Option<u32> },
     OpenCamera { driver: String, id: String },
@@ -395,6 +398,31 @@ fn reference_lane(specs: &[LaneSpec]) -> usize {
 }
 
 /// An open focuser and what is known of it between two polls.
+/// One autofocus sweep: positions to visit (rising, so every measurement is approached from the same side), a score for each, then the move to the peak.
+struct AutoFocus {
+    start: u32,
+    plan: Vec<u32>,
+    idx: usize,
+    phase: AfPhase,
+    /// Moves still to make before the phase ends (the first goes a little past, then to the target, so the last move is always upward).
+    moves: std::collections::VecDeque<u32>,
+    points: Vec<[f64; 3]>,
+    /// When the focus bursts that count began (seconds on the focus session's clock).
+    t0: f64,
+    phase_since: Instant,
+    best: Option<u32>,
+    message: String,
+}
+
+#[derive(Copy, Clone, PartialEq)]
+enum AfPhase { Moving, Settling(Instant), Measuring, Returning }
+
+/// Bursts averaged at each point, and the wait after a move for the picture to settle.
+const AF_BURSTS: usize = 2;
+const AF_SETTLE: Duration = Duration::from_millis(1200);
+/// A phase that takes longer than this has failed (a focuser that does not arrive, a picture that gives no score).
+const AF_TIMEOUT: Duration = Duration::from_secs(90);
+
 struct OpenFocuser {
     driver: String,
     id: String,
@@ -410,6 +438,8 @@ pub struct Engine {
     focuser: Option<OpenFocuser>,
     occluder: crate::occluder::OccluderModel,
     last_focuser_poll: Instant,
+    autofocus: Option<AutoFocus>,
+    autofocus_result: Option<AutofocusStatus>,
     last_focuser_try: Instant,
     sky: SimSky,
     camera: Option<Box<dyn Camera>>,
@@ -633,6 +663,8 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         focuser: None,
         occluder: Default::default(),
         last_focuser_poll: Instant::now(),
+        autofocus: None,
+        autofocus_result: None,
         last_focuser_try: Instant::now(),
         sky,
         camera: None,
@@ -824,6 +856,7 @@ impl Engine {
             self.auto_connect_tick();
             self.poll_mount();
             self.poll_focuser();
+            self.step_autofocus();
             self.step_goto();
             self.step_flip();
             self.step_auto_flip();
@@ -1593,8 +1626,45 @@ impl Engine {
                 self.publish();
                 Ok(json!({ "setup": name, "position": pos }))
             }
+            Command::AutofocusStart { span, points } => {
+                self.require_no_recording("autofocus does not start")?;
+                if self.autofocus.is_some() { return Err("autofocus is already running".into()); }
+                if self.camera.is_none() { return Err("no camera open: autofocus judges the picture".into()); }
+                let f = self.focuser.as_mut().ok_or("no focuser open")?;
+                if f.state.hand_control { return Err("the focuser is being turned by its hand controller".into()); }
+                let span = span.unwrap_or(400).clamp(20, 5000);
+                let n = points.unwrap_or(9).clamp(5, 21) as usize;
+                let pos = f.dev.state().map_err(s)?.position;
+                let lo = pos.saturating_sub(span);
+                let hi = (pos + span).min(f.settings.max_step);
+                if hi <= lo { return Err("there is no room to sweep here: move the focuser away from its end".into()); }
+                let mut plan: Vec<u32> = (0..n).map(|i| lo + ((hi - lo) as f64 * i as f64 / (n - 1) as f64).round() as u32).collect();
+                plan.dedup();
+                let margin = f.settings.backlash.max(100);
+                let mut moves = std::collections::VecDeque::new();
+                if lo > 0 { moves.push_back(lo.saturating_sub(margin)); }
+                moves.push_back(plan[0]);
+                if self.focus.is_none() {
+                    let now = Instant::now();
+                    self.focus = Some(FocusState { started: now, last_scored: now - Duration::from_secs(1), burst_started: now, burst: vec![], live: None, history: vec![], window: None });
+                    self.status.focus = FocusStatus { enabled: true, ..Default::default() };
+                }
+                self.event("autofocus_start", json!({ "from": pos, "lo": plan[0], "hi": plan[plan.len() - 1], "points": plan.len() }));
+                self.autofocus = Some(AutoFocus { start: pos, plan, idx: 0, phase: AfPhase::Moving, moves, points: vec![], t0: 0.0, phase_since: Instant::now(), best: None, message: "Moving to the start of the sweep".into() });
+                self.autofocus_result = None;
+                self.refresh_focuser_status();
+                self.publish();
+                Ok(json!({}))
+            }
+            Command::AutofocusStop => {
+                if self.autofocus.is_none() { return Err("autofocus is not running".into()); }
+                self.finish_autofocus("stopped", "Stopped; the focuser stays where it is.");
+                if let Some(f) = self.focuser.as_mut() { let _ = f.dev.halt(); f.target = None; }
+                Ok(json!({}))
+            }
             Command::FocuserMove { to, by } => {
                 self.require_no_recording("the focuser does not move")?;
+                if self.autofocus.is_some() { return Err("autofocus is running: stop it first".into()); }
                 let f = self.focuser.as_mut().ok_or("no focuser open")?;
                 if f.state.hand_control { return Err("the focuser is being turned by its hand controller".into()); }
                 let from = f.dev.state().map_err(s)?.position;
@@ -1612,6 +1682,7 @@ impl Engine {
                 Ok(json!({ "from": from, "target": target }))
             }
             Command::FocuserHalt => {
+                if self.autofocus.is_some() { self.finish_autofocus("stopped", "Stopped; the focuser stays where it is."); }
                 let f = self.focuser.as_mut().ok_or("no focuser open")?;
                 f.dev.halt().map_err(s)?;
                 f.target = None;
@@ -3085,7 +3156,113 @@ impl Engine {
             beep: f.settings.beep,
             setup: self.setups.active.clone(),
             setup_position: self.setups.active_setup().and_then(|s| s.focuser_position),
+            autofocus: self.autofocus_status(),
         });
+    }
+
+    fn autofocus_status(&self) -> Option<AutofocusStatus> {
+        match &self.autofocus {
+            Some(a) => Some(AutofocusStatus { state: "running".into(), message: a.message.clone(), step: a.idx.min(a.plan.len()), of: a.plan.len(), points: a.points.clone(), best: a.best, start: a.start }),
+            None => self.autofocus_result.clone(),
+        }
+    }
+
+    /// Ends the sweep with a state and a message that stay on the screen until the next one.
+    fn finish_autofocus(&mut self, state: &str, message: &str) {
+        if let Some(a) = self.autofocus.take() {
+            self.event("autofocus_end", json!({ "state": state, "message": message, "best": a.best, "points": a.points }));
+            self.autofocus_result = Some(AutofocusStatus { state: state.into(), message: message.into(), step: a.points.len(), of: a.plan.len(), points: a.points, best: a.best, start: a.start });
+            self.refresh_focuser_status();
+            self.publish();
+        }
+    }
+
+    /// Where the sweep goes next. Called from the loop; cheap when nothing is due.
+    fn step_autofocus(&mut self) {
+        let Some(mut a) = self.autofocus.take() else { return };
+        let fail = if self.focuser.is_none() { Some("The focuser stopped answering.") }
+            else if self.camera.is_none() || self.focus.is_none() { Some("Focus assist was switched off or the camera closed.") }
+            else if self.require_no_recording("").is_err() { Some("A recording started: the focuser must not move under it.") }
+            else if self.focuser.as_ref().map_or(false, |f| f.state.hand_control) { Some("The focuser is being turned with its hand controller.") }
+            else if a.phase_since.elapsed() > AF_TIMEOUT { Some("Timed out waiting for the focuser or for a score (is the target in view, the cap off, the exposure right?).") }
+            else { None };
+        if let Some(m) = fail {
+            self.autofocus = Some(a);
+            self.finish_autofocus("failed", m);
+            return;
+        }
+        let moving = self.focuser.as_ref().map_or(false, |f| f.target.is_some() || f.state.moving);
+        let mut changed = false;
+        match a.phase {
+            AfPhase::Moving | AfPhase::Returning if !moving => {
+                if let Some(t) = a.moves.pop_front() {
+                    let f = self.focuser.as_mut().unwrap();
+                    match f.dev.move_to(t) {
+                        Ok(()) => { f.target = Some(t); f.state.moving = true; self.last_focuser_poll = Instant::now() - Duration::from_secs(10); }
+                        Err(e) => { let m = format!("The focuser refused a move: {e}"); self.autofocus = Some(a); self.finish_autofocus("failed", &m); return; }
+                    }
+                } else if a.phase == AfPhase::Moving {
+                    a.phase = AfPhase::Settling(Instant::now() + AF_SETTLE);
+                    a.message = format!("Point {} of {}: letting the picture settle", a.idx + 1, a.plan.len());
+                    changed = true;
+                } else {
+                    let m = a.message.clone();
+                    let st = if a.best.is_some() { "done" } else { "failed" };
+                    self.autofocus = Some(a);
+                    self.finish_autofocus(st, &m);
+                    return;
+                }
+            }
+            AfPhase::Settling(until) if Instant::now() >= until => {
+                let f = self.focus.as_mut().unwrap();
+                let now = Instant::now();
+                f.burst.clear();
+                f.burst_started = now;
+                a.t0 = now.duration_since(f.started).as_secs_f64();
+                a.phase = AfPhase::Measuring;
+                a.phase_since = now;
+                a.message = format!("Point {} of {}: measuring", a.idx + 1, a.plan.len());
+                changed = true;
+            }
+            AfPhase::Measuring => {
+                let f = self.focus.as_ref().unwrap();
+                let fresh: Vec<[f64; 3]> = f.history.iter().filter(|h| h[0] > a.t0).copied().collect();
+                if fresh.len() >= AF_BURSTS {
+                    let k = fresh.len() as f64;
+                    let score = fresh.iter().map(|h| h[1]).sum::<f64>() / k;
+                    let err = fresh.iter().map(|h| h[2]).fold(0.0, f64::max) / k.sqrt();
+                    let pos = self.focuser.as_ref().map_or(a.plan[a.idx], |f| f.state.position);
+                    a.points.push([pos as f64, score, err]);
+                    a.idx += 1;
+                    a.phase_since = Instant::now();
+                    if a.idx < a.plan.len() {
+                        a.moves.push_back(a.plan[a.idx]);
+                        a.phase = AfPhase::Moving;
+                        a.message = format!("Moving to point {} of {}", a.idx + 1, a.plan.len());
+                    } else {
+                        // analysis: the sharpest point, refined by a parabola through it and its neighbours
+                        let backlash = self.focuser.as_ref().map_or(0, |f| f.settings.backlash);
+                        let (target, msg) = analyse_sweep(&a.points, a.start);
+                        let margin = backlash.max(100);
+                        let from = self.focuser.as_ref().map_or(0, |f| f.state.position);
+                        match target {
+                            Some(t) => {
+                                a.best = Some(t);
+                                if t < from { a.moves.push_back(t.saturating_sub(margin)); }
+                                a.moves.push_back(t);
+                            }
+                            None => { if a.start < from { a.moves.push_back(a.start.saturating_sub(margin)); } a.moves.push_back(a.start); }
+                        }
+                        a.message = msg;
+                        a.phase = AfPhase::Returning;
+                    }
+                    changed = true;
+                }
+            }
+            _ => {}
+        }
+        self.autofocus = Some(a);
+        if changed { self.refresh_focuser_status(); self.publish(); }
     }
 
     /// Reads the focuser (four times a second while it moves, every two seconds otherwise) and publishes what changed. A focuser that stops
@@ -3855,8 +4032,14 @@ impl Engine {
     fn step_guide(&mut self, now: Instant, input: GuideInput) {
         let mut cmd = None;
         let mut failure = None;
+        let mut diverged = false;
         match &mut self.guide {
             GuideState::Off => {}
+            GuideState::Guiding(g) if g.diverged() => {
+                // the error grew after three corrections in a row: the mount is not moving the way the calibration says (axes reversed by a flip, a
+                // calibration that does not fit). Stop pulsing instead of pushing the Sun out of the frame.
+                diverged = true;
+            }
             GuideState::Guiding(g) => {
                 match input {
                     GuideInput::Pos(pos) => {
@@ -3893,6 +4076,15 @@ impl Engine {
                     cmd = Some(GuideCommand::STOP);
                 }
             },
+        }
+        if diverged {
+            self.event("guiding_diverged", json!({}));
+            self.guide = GuideState::Off;
+            self.guide_hold = None;
+            self.status.guiding.target = None;
+            self.status.guiding.error_px = None;
+            cmd = Some(GuideCommand::STOP);
+            failure = Some("guiding stopped: the error grew after three corrections in a row, so the mount is not moving the way the calibration says (a pier flip, or a calibration made on a bad measurement). Calibrate again.".into());
         }
         if let Some(c) = cmd {
             self.pulsing = c != GuideCommand::STOP;
@@ -5297,6 +5489,51 @@ mod roi_tests {
     }
 }
 
+/// Picks the focus from a sweep of (position, score, error): the sharpest point, refined by a parabola through it and its neighbours.
+/// Returns where to go (None when the scores show no peak at all) and what to tell the owner.
+fn analyse_sweep(points: &[[f64; 3]], start: u32) -> (Option<u32>, String) {
+    let n = points.len();
+    let (mut bi, mut hi, mut lo) = (0usize, f64::MIN, f64::MAX);
+    for (i, p) in points.iter().enumerate() {
+        if p[1] > hi { hi = p[1]; bi = i; }
+        lo = lo.min(p[1]);
+    }
+    if n < 3 || !(hi > 0.0) || hi < 1.25 * lo.max(1e-9) {
+        return (None, format!("No clear peak: the scores hardly changed across the sweep. Is the target in view, the cap off and the exposure right? The focuser went back to {start}."));
+    }
+    let noise = points[bi][2];
+    let a = bi.saturating_sub(2);
+    let b = (bi + 2).min(n - 1);
+    let w = &points[a..=b];
+    // least squares parabola y = c0 + c1 x + c2 x^2 on x centred on the best point
+    let x0 = points[bi][0];
+    let (mut s0, mut s1, mut s2, mut s3, mut s4, mut t0, mut t1, mut t2) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    for p in w {
+        let x = (p[0] - x0) / 100.0;
+        s0 += 1.0; s1 += x; s2 += x * x; s3 += x * x * x; s4 += x * x * x * x;
+        t0 += p[1]; t1 += x * p[1]; t2 += x * x * p[1];
+    }
+    // solve the 3x3 normal equations by Cramer's rule
+    let det = |m: [[f64; 3]; 3]| m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1]) - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0]) + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    let m = [[s0, s1, s2], [s1, s2, s3], [s2, s3, s4]];
+    let d = det(m);
+    let mut best = x0;
+    if w.len() >= 3 && d.abs() > 1e-9 {
+        let c1 = det([[s0, t0, s2], [s1, t1, s3], [s2, t2, s4]]) / d;
+        let c2 = det([[s0, s1, t0], [s1, s2, t1], [s2, s3, t2]]) / d;
+        if c2 < 0.0 {
+            let v = x0 + (-c1 / (2.0 * c2)) * 100.0;
+            best = v.clamp(w[0][0], w[w.len() - 1][0]);
+        }
+    }
+    let target = best.round().max(0.0) as u32;
+    let edge = bi == 0 || bi == n - 1;
+    let mut msg = format!("Focus at {target} (score {:.2} at the best point, {:.2} at the weakest; {n} points).", hi, lo);
+    if edge { msg.push_str(" The sharpest point was at the end of the sweep, so the true focus may lie further that way: run it again from here, with a wider range."); }
+    else if hi - lo < 2.0 * noise { msg.push_str(" The difference between the best and the weakest point is within the noise: treat the result with care."); }
+    (Some(target), msg)
+}
+
 #[cfg(test)]
 mod focuser_tests {
     use super::*;
@@ -5321,6 +5558,55 @@ mod focuser_tests {
             if !f.moving { return f; }
         }
         panic!("the focuser never stopped");
+    }
+
+    #[tokio::test]
+    async fn autofocus_sweeps_finds_the_peak_goes_there_from_below_and_refuses_what_it_should() {
+        let (h, dir) = engine("af");
+        assert!(h.call(Command::AutofocusStart { span: None, points: None }).await.is_err());
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        // a tracking mount keeps the Sun in the scoring window (untracked, the simulated Sun drifts out of it in seconds)
+        h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+        h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+        h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
+        // the simulated telescope is in focus at 4300; the focuser starts at 4000
+        h.call(Command::AutofocusStart { span: Some(500), points: Some(9) }).await.unwrap();
+        // while it runs, moving by hand is refused
+        assert!(h.call(Command::FocuserMove { to: Some(4100), by: None }).await.unwrap_err().contains("autofocus is running"));
+        assert!(h.call(Command::AutofocusStart { span: None, points: None }).await.unwrap_err().contains("already running"));
+        let mut last = None;
+        for _ in 0..600 {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let a = status(&h).await.autofocus.clone().unwrap();
+            if a.state != "running" { last = Some(a); break; }
+        }
+        let a = last.expect("the sweep ended");
+        assert_eq!(a.state, "done", "{}", a.message);
+        let best = a.best.unwrap() as i64;
+        assert!((best - 4300).abs() <= 60, "found {best}: {} points {:?}", a.message, a.points);
+        assert_eq!(a.points.len(), 9);
+        let f = settled(&h).await;
+        assert!((f.position as i64 - best).abs() <= 2, "the focuser went to the peak: {} vs {best}", f.position);
+        h.call(Command::CloseFocuser).await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_analysis_finds_a_peak_between_points_and_says_when_there_is_none() {
+        // a parabola peaking at 4300, measured every 100 steps
+        let pts: Vec<[f64; 3]> = (0..9).map(|i| { let x = 3900.0 + 100.0 * i as f64; [x, 10.0 - (x - 4310.0).powi(2) / 20_000.0, 0.1] }).collect();
+        let (t, msg) = analyse_sweep(&pts, 4000);
+        assert!((t.unwrap() as i64 - 4310).abs() <= 3, "{t:?} {msg}");
+        // the peak at the end of the sweep says so
+        let rising: Vec<[f64; 3]> = (0..9).map(|i| [3900.0 + 100.0 * i as f64, 1.0 + i as f64, 0.1]).collect();
+        let (t, msg) = analyse_sweep(&rising, 4000);
+        assert_eq!(t, Some(4700));
+        assert!(msg.contains("end of the sweep"), "{msg}");
+        // flat scores: no peak, back to the start
+        let flat: Vec<[f64; 3]> = (0..9).map(|i| [3900.0 + 100.0 * i as f64, 5.0, 0.1]).collect();
+        let (t, msg) = analyse_sweep(&flat, 4000);
+        assert_eq!(t, None);
+        assert!(msg.contains("No clear peak"), "{msg}");
     }
 
     #[tokio::test]

@@ -3,7 +3,7 @@ import { resetSimulators, stopCapture } from './reset'
 
 // The Focus tab: the focus assist (for focusing by hand) and, with a focuser connected, the focuser's controls. A simulated focuser stands in.
 
-const status = async (page: Page) => (await (await page.request.get('/api/status')).json()) as { focuser: { position: number; beep: boolean; setup: string | null; setup_position: number | null; moving: boolean } | null; capture: { state: string } }
+const status = async (page: Page) => (await (await page.request.get('/api/status')).json()) as { focuser: { position: number; moving: boolean; beep: boolean; setup: string | null; setup_position: number | null; moving: boolean } | null; capture: { state: string } }
 
 test.describe('the Focus tab', () => {
   test.beforeEach(async ({ page }) => { await resetSimulators(page); await page.request.post('/api/focuser/close') })
@@ -32,7 +32,7 @@ test.describe('the Focus tab', () => {
     await open(page)
     await page.getByRole('button', { name: 'Move 50 steps up' }).click()
     await expect.poll(async () => (await status(page)).focuser?.position, { timeout: 10_000 }).toBe(4050)
-    await page.getByRole('radio', { name: '200' }).check()
+    await page.getByRole('radio', { name: '200', exact: true }).check()
     await page.getByRole('button', { name: 'Move 200 steps down' }).click()
     await expect.poll(async () => (await status(page)).focuser?.position, { timeout: 10_000 }).toBe(3850)
     await page.getByLabel('Go to position').fill('4100')
@@ -63,12 +63,30 @@ test.describe('the Focus tab', () => {
     await page.getByRole('button', { name: 'Save position for this setup' }).click()
     await expect.poll(async () => (await status(page)).focuser?.setup_position).toBe(4050)
     // away from it: the note says so and the button goes back, only when pressed
-    await page.getByRole('radio', { name: '200' }).check()
+    await page.getByRole('radio', { name: '200', exact: true }).check()
     await page.getByRole('button', { name: 'Move 200 steps up' }).click()
     await expect.poll(async () => (await status(page)).focuser?.position).toBe(4250)
     await expect(page.getByText(/in focus at 4050, the focuser is at 4250/)).toBeVisible()
     await page.getByRole('button', { name: 'Go to 4050' }).click()
     await expect.poll(async () => (await status(page)).focuser?.position, { timeout: 10_000 }).toBe(4050)
+  })
+
+  test('autofocus sweeps, shows the curve and goes to the sharpest position', async ({ page }) => {
+    test.setTimeout(150_000)
+    await page.request.post('/api/mount/tracking', { data: { enabled: true } }) // untracked, the simulated Sun drifts out of the scoring window
+    await page.request.post('/api/focuser/open', { data: { driver: 'simulator', id: 'sim_eaf' } })
+    await page.request.post('/api/focuser/move', { data: { to: 4250 } }) // the simulated telescope is in focus at 4300
+    await expect.poll(async () => (await status(page)).focuser?.moving, { timeout: 10_000 }).toBe(false)
+    await open(page)
+    await page.getByRole('radio', { name: '±200' }).check()
+    await page.getByRole('button', { name: 'Start autofocus' }).click()
+    await expect(page.getByText(/Autofocus, point \d of 9/)).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Stop autofocus' })).toBeVisible()
+    // moving by hand is refused meanwhile
+    expect((await page.request.post('/api/focuser/move', { data: { by: 50 } })).status()).toBe(400)
+    await expect(page.getByText('Autofocus done')).toBeVisible({ timeout: 120_000 })
+    await expect(page.getByRole('img', { name: /Sharpness score at 9 focuser positions, best at/ })).toBeVisible()
+    await expect.poll(async () => Math.abs(((await status(page)).focuser?.position ?? 0) - 4300), { timeout: 10_000 }).toBeLessThanOrEqual(70)
   })
 
   test('the focuser does not move while a recording runs, and the screen says why', async ({ page }) => {

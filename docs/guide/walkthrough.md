@@ -15,7 +15,7 @@ The **?** button in the header opens the guides: short tours that light up the c
 
 All you need to record: the camera and a drive. No mount, no optics. Needs a camera.
 
-1. **The live picture.** This is what the camera sees. It never scrolls, and the controls sit under it in five tabs.
+1. **The live picture.** This is what the camera sees. It never scrolls, and the controls sit under it in six tabs.
 2. **Brightness.** Raise the exposure until the picture is bright, but keep the histogram off the right edge: that is clipping. Use gain only if exposure alone is not enough.
 3. **Focus.** Focus by eye, or turn Focus assist on and turn the focuser until the score peaks. With a focuser connected it is on this tab too: small steps, a position to go to, and the position that was in focus with this optical setup.
 4. **What to record.** On the Record tab pick frames or seconds. This records a raw SER video.
