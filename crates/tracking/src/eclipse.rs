@@ -1,15 +1,17 @@
 //! Whether an eclipse of the Sun is possible, from the ephemeris: the Sun and the Moon's separation as the observer sees it, and how much of the
 //! Sun the Moon would cover if the ephemeris were exact.
 //!
-//! The Moon series in `bodies` is the low-precision one (about 0.3 degree: as much as the Sun's own radius), so this is a gate and a prior, never a
-//! position: it says whether an eclipse can be going on, and roughly how deep, and the picture says the rest. A better series (issue "precise
-//! Moon") will shrink `EPHEMERIS_ERROR_DEG` and make the contact times believable.
+//! The Moon comes from Meeus' chapter 47 series (`lunar`, about 10 arcseconds) and the Sun from chapter 25 (a few arcseconds to 20), the Moon seen
+//! from the observer's place. Against NASA's published greatest eclipse of 2024 April 8 the separation was 20 arcseconds and the closest approach
+//! 45 seconds from the published time: good for a gate, a depth and contact times to about a minute, not for the picture's own job of drawing the edge.
 
 use crate::bodies::{self, Body};
 use crate::solar;
 
-/// How far the Sun to Moon separation may be wrong (degrees): the Moon series' stated accuracy, a little over.
-pub const EPHEMERIS_ERROR_DEG: f64 = 0.35;
+/// How far the Sun to Moon separation may be wrong (degrees): measured against NASA's greatest eclipse of 2024 it was 0.006 degree (20 arcseconds); this
+/// leaves much more, because a site typed in 100 km off or a clock two minutes out each move it by about 0.015 degree, and a false "no eclipse"
+/// warning in a real one is worse than a loose gate.
+pub const EPHEMERIS_ERROR_DEG: f64 = 0.1;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Forecast {
@@ -56,7 +58,7 @@ pub fn forecast(unix_secs: f64, latitude_deg: f64, longitude_east_deg: f64) -> F
     let cos = d1.sin() * d2.sin() + d1.cos() * d2.cos() * (a1 - a2).cos();
     let sep = cos.clamp(-1.0, 1.0).acos().to_degrees();
     let rs = solar::angular_radius_arcsec(day_of_year(unix_secs)) / 3600.0;
-    let rm = bodies::angular_radius_arcsec(Body::Moon, unix_secs) / 3600.0;
+    let rm = bodies::moon_radius_arcsec_topocentric(unix_secs, latitude_deg, longitude_east_deg) / 3600.0;
     Forecast {
         separation_deg: sep,
         sun_radius_deg: rs,
@@ -99,6 +101,30 @@ mod tests {
         assert!((overlap_fraction(0.0, 1.0, 0.5) - 0.25).abs() < 1e-9);
         // two equal discs a radius apart overlap by 39.1 percent of one
         assert!((overlap_fraction(1.0, 1.0, 1.0) - 0.3910).abs() < 1e-3);
+    }
+
+    /// NASA/Espenak's circumstances of the total eclipse of 2024 April 8: greatest eclipse at 18:17:20.2 UTC at 25.290 N 104.148 W (the Sun 69.8 degrees
+    /// up), where the Moon's disc is centred on the Sun's (gamma 0.3431), the diameter ratio ("magnitude") 1.0566.
+    #[test]
+    fn the_precise_series_finds_the_greatest_eclipse_of_2024_where_and_when_nasa_says() {
+        let t0 = unix(2024, 4, 8, 18.0) + 17.0 * 60.0 + 20.2;
+        let (lat, lon) = (25.290, -104.148);
+        let f = forecast(t0, lat, lon);
+        eprintln!("at greatest eclipse: separation {:.4} deg, sun {:.4}, moon {:.4}, ratio {:.4}", f.separation_deg, f.sun_radius_deg, f.moon_radius_deg, f.moon_radius_deg / f.sun_radius_deg);
+        // the discs are concentric to within the Sun's own fraction of a percent: 0.01 degree is 36 arcseconds
+        assert!(f.separation_deg < 0.01, "{f:?}");
+        let ratio = f.moon_radius_deg / f.sun_radius_deg;
+        assert!((ratio - 1.0566).abs() < 0.003, "diameter ratio {ratio}");
+        // and the closest approach there is within a minute of the published time. The Moon moves 0.5 degree an hour against the Sun, so a minute is
+        // about 25 arcseconds of along-track error: the truncated series' honest accuracy (seconds would need the full lunar theory and VSOP87 for the Sun)
+        let mut best = (f64::MAX, 0.0);
+        for k in -300..=300 {
+            let t = t0 + k as f64;
+            let d = forecast(t, lat, lon).separation_deg;
+            if d < best.0 { best = (d, k as f64); }
+        }
+        eprintln!("closest approach {:.4} deg at {:+} s from the published time", best.0, best.1);
+        assert!(best.1.abs() <= 60.0, "closest approach {:+} s from NASA's time", best.1);
     }
 
     #[test]

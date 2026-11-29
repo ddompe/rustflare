@@ -3662,7 +3662,12 @@ impl Engine {
             } else {
                 let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
                 let day = chrono::Utc::now().format("%j").to_string().parse::<u32>().unwrap_or(1);
-                rustflare_tracking::bodies::angular_radius_arcsec(rustflare_tracking::bodies::Body::Moon, unix) / rustflare_tracking::solar::angular_radius_arcsec(day)
+                // the Moon as the observer sees it (up to 1.7 percent larger than from the Earth's centre when it is high), when the site is known
+                let moon = match self.site {
+                    Some(st) => rustflare_tracking::bodies::moon_radius_arcsec_topocentric(unix, st.latitude, st.longitude),
+                    None => rustflare_tracking::bodies::angular_radius_arcsec(rustflare_tracking::bodies::Body::Moon, unix),
+                };
+                moon / rustflare_tracking::solar::angular_radius_arcsec(day)
             };
             rustflare_tracking::tracker::fit_occluder(frame, pos, radius, Some(radius * ratio)).map(|(c, r, _)| (c - pos, r))
         };

@@ -6,10 +6,15 @@
 /// the Sun's 0.5 degree disc.
 pub fn sun_equatorial(unix_secs: f64) -> (f64, f64) {
     let n = unix_secs / 86400.0 + 2440587.5 - 2451545.0; // days since J2000.0
-    let l = (280.460 + 0.9856474 * n).rem_euclid(360.0); // mean longitude
-    let g = (357.528 + 0.9856003 * n).rem_euclid(360.0).to_radians(); // mean anomaly
-    let lambda = (l + 1.915 * g.sin() + 0.020 * (2.0 * g).sin()).to_radians(); // ecliptic longitude
-    let eps = (23.439 - 0.0000004 * n).to_radians();
+    let t = n / 36525.0;
+    // Meeus chapter 25: the equation of the centre with its slow terms, and the apparent place (aberration and the main nutation term), so that
+    // the Sun and the Moon of `lunar` are comparable to a few arcseconds
+    let l = (280.46646 + 36000.76983 * t + 0.0003032 * t * t).rem_euclid(360.0); // mean longitude
+    let g = (357.52911 + 35999.05029 * t - 0.0001537 * t * t).rem_euclid(360.0).to_radians(); // mean anomaly
+    let c = (1.914602 - 0.004817 * t - 0.000014 * t * t) * g.sin() + (0.019993 - 0.000101 * t) * (2.0 * g).sin() + 0.000289 * (3.0 * g).sin();
+    let omega = (125.04 - 1934.136 * t).to_radians();
+    let lambda = (l + c - 0.00569 - 0.00478 * omega.sin()).to_radians(); // apparent ecliptic longitude
+    let eps = (23.4392911 - 0.0130042 * t + 0.00256 * omega.cos()).to_radians();
     let ra = (eps.cos() * lambda.sin()).atan2(lambda.cos()).to_degrees().rem_euclid(360.0) / 15.0;
     let dec = (eps.sin() * lambda.sin()).asin().to_degrees();
     (ra, dec)

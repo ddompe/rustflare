@@ -9,6 +9,7 @@ pub mod eclipse;
 pub mod flip;
 pub mod focus;
 pub mod guiding;
+pub mod lunar;
 pub mod solar;
 pub mod tracker;
 

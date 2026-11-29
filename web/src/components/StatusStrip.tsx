@@ -35,7 +35,7 @@ export function chipsFor(status: Status | null): ChipSpec[] {
   if (ec) {
     const pct = (f: number | null) => (f == null ? '' : `${Math.round(f * 100)}%`)
     const how = [
-      ec.separation_deg != null ? `The ephemeris puts the Moon ${ec.separation_deg.toFixed(1)} degrees from the Sun${ec.expected_obscuration ? `, covering about ${pct(ec.expected_obscuration)}` : ''} (good to about 0.3 degree).` : 'The site is not set, so there is no ephemeris check: set it in More, Site.',
+      ec.separation_deg != null ? `The ephemeris puts the Moon ${ec.separation_deg.toFixed(1)} degrees from the Sun${ec.expected_obscuration ? `, covering about ${pct(ec.expected_obscuration)}` : ''} (good to about 0.01 degree).` : 'The site is not set, so there is no ephemeris check: set it in More, Site.',
       ec.measured_obscuration != null ? `The picture shows the Moon covering about ${pct(ec.measured_obscuration)} of the Sun.` : '',
     ].filter(Boolean).join(' ')
     const t = ec.carried_s != null ? `${Math.floor(ec.carried_s / 60)}:${String(Math.floor(ec.carried_s % 60)).padStart(2, '0')}` : ''

@@ -132,6 +132,14 @@ Nothing is lit, so the detector finds nothing, the tracker is lost after 2 s, an
 
 Earth's shadow has **no edge to speak of**: the picture darkens by a gradient. The sharp-edge rule keeps the detector from fitting it as a limb, the vote fit finds the Moon's centre from the part of its limb that is lit, and in the deep umbra (the Moon at a few percent of its brightness, nothing sharp left) the detector gives nothing and the model holds. In the simulation the tracker stays within 2 px of the Moon's centre as the shadow sweeps over it, is lost for the deep umbra, and recovers to within 1.5 px. *Limits:* a total lunar eclipse lasts up to 1 hour 40 minutes, far over the 15 minutes of dead reckoning, and the camera would see a dim disc if the exposure were raised; the intended use is to raise the exposure for totality, after which the detector sees the Moon again. The app does not do that by itself.
 
+### The ephemeris check (`eclipse.rs`, `lunar.rs`)
+
+The Moon comes from Meeus' chapter 47 series (60 longitude and distance terms, 60 latitude terms, about 10 arcseconds), seen from the observer (the Moon's parallax is up to a degree, and its apparent size grows by up to 1.7 percent when it is high), and the Sun from chapter 25 with aberration and nutation. `forecast` gives the Sun to Moon separation, the fraction of the Sun covered and whether an eclipse is possible (the discs within 0.1 degree of touching).
+
+*How well it works:* the series reproduces Meeus' worked example 47.a to 0.07 arcsecond. Against NASA's published greatest eclipse of 2024 April 8 (18:17:20.2 UTC at 25.290 N, 104.148 W) the discs came out concentric to 20 arcseconds, the Moon's diameter against the Sun's was 1.0575 against the published 1.0566, and the closest approach was 45 seconds from the published time (a minute is about 25 arcseconds of along-track error for the Moon's 0.5 degree an hour against the Sun). So: contact times and depth to about a minute, which is enough for the gate, the chip and the checklist; seconds would need the full lunar theory and VSOP87 for the Sun. The tests are in `crates/tracking/src/eclipse.rs` and `lunar.rs`.
+
+*What it is used for:* a chip on the picture ("Eclipse possible, about N percent"), a log event when the state changes, and a warning when the picture shows the Moon across the Sun and the ephemeris says no eclipse is possible (a wrong clock or site). It never switches the Moon model off: a wrong clock must not hide a real eclipse.
+
 ## 8. What is assumed (and what breaks it)
 
 | Assumption | Where it is used | What breaks it |
