@@ -64,3 +64,11 @@ have used it at the telescope.
 3. Beep off by default? (It is on in the factory settings.)
 4. Should a move during a recording be refused (it ruins the frames), or allowed with a note?
 5. Which of A, B and C do you want first?
+
+## Decisions (owner, 2026-11-29)
+
+- **The position is remembered per optical setup** (stored in the setup, next to its focal length): a button saves the current position for the setup, another goes to it; the app never moves the focuser by itself when a setup is applied, it only says when the position differs from the setup's.
+- **Beep** is a setting of the focuser (it beeps on every move by default).
+- **A move during a recording is refused**, with the reason written under the controls (ADR 0021's way: greyed, with the reason, never hidden). The engine refuses it too, not only the screen.
+- **A new Focus tab** replaces options A, B and C: the existing focus assist (score, history; it works without a focuser, for manual focusing) moves there from the Camera tab, and when a focuser is found a focuser block appears (position against the maximum, - / + with a step size, Go to, Stop, temperature; settings collapsed: maximum, backlash, reverse, beep, set zero). With no focuser: only the manual focus assist and a "No focuser found" line with a Connect button. Autofocus goes into the same tab later.
+- **Risk to settle first:** six tabs on a 375 px phone. Short label plus icon; the tests that check that no tab label is clipped (also with wide fonts) must cover six tabs at the small sizes; the fall-back is Focus under More on phones only. The tour steps and the guide that point at the focus section (Camera tab) must be re-pointed, and `docs/guide/` updated.
