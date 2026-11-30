@@ -430,6 +430,9 @@ struct AutoFocus {
 #[derive(Copy, Clone, PartialEq)]
 enum AfPhase { Moving, Settling(Instant), Measuring, Returning }
 
+/// The guider's dead band floor on the Planets profile, in arcseconds (the Sun's is 2.5): offsets below it are left alone.
+const PLANET_DEADBAND_ARCSEC: f64 = 1.5;
+
 /// Bursts averaged at each point, and the wait after a move for the picture to settle.
 const AF_BURSTS: usize = 2;
 const AF_SETTLE: Duration = Duration::from_millis(1200);
@@ -4137,7 +4140,9 @@ impl Engine {
     fn effective_guide_params(&self) -> GuideParams {
         let mut p = self.guide_params;
         if let Some(scale) = self.status.optics.scale_arcsec_per_px.filter(|s| *s > 0.0) {
-            p.deadband_px = p.deadband_px.max(2.5 / scale);
+            // a planet's centre is measured far more exactly than the Sun's edge, so its floor is lower (issue #154)
+            let floor_arcsec = if self.status.profile == "planet" { PLANET_DEADBAND_ARCSEC } else { 2.5 };
+            p.deadband_px = p.deadband_px.max(floor_arcsec / scale);
             p.fast_above_px = p.fast_above_px.max(12.0 / scale);
         }
         p
