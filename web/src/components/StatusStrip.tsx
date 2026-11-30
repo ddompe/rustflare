@@ -30,6 +30,9 @@ export function chipsFor(status: Status | null): ChipSpec[] {
   if (!status.sun && !status.tracking?.lost && (isSun(profileOf(status)) || !!status.tracking)) chips.push({ key: 'sun', tone: 'warn', label: `No ${noun(profileOf(status))} found`, tab: 'camera', title: 'Too dark? Try more exposure' })
   if (status.mount?.park === 'parked' || status.mount?.park === 'parking') chips.push({ key: 'park', tone: 'warn', label: 'Mount parked', tab: 'aim', title: 'Parked on the mount: motion is disabled' })
   // a lost target is shown once, in the status bar at the bottom
+  // the Pi is going to power off: always visible, until it is cancelled
+  const po = status.power_off
+  if (po) chips.push({ key: 'poweroff', tone: po.phase === 'armed' ? 'info' : 'warn', label: po.phase === 'countdown' ? `Power off in ${po.seconds_left} s` : po.phase === 'armed' ? 'Will power off after the recording' : 'Waiting to power off', tab: 'record', title: `${po.message} Switch it off in the Record tab to cancel.` })
   // what we believe about an eclipse, and on what grounds (the ephemeris and the picture), so it is never a silent assumption
   const ec = status.eclipse
   if (ec) {

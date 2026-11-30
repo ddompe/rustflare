@@ -37,6 +37,9 @@ export interface Status {
   /** Eclipse mode and the automatic eclipse trace. */
   /** A rehearsal of an eclipse on the simulated camera, while one runs. */
   rehearsal?: { mode: 'total' | 'partial'; phase: string; progress: number; wall_elapsed_s: number; wall_total_s: number; speed: number; totality_s: number | null; depth_pct: number | null } | null
+  /** Powering the Pi off when a recording finishes by itself: armed, waiting for the mount or the stacking, or counting down. */
+  power_off?: { phase: 'armed' | 'waiting_mount' | 'waiting_stacker' | 'countdown'; seconds_left: number | null; message: string } | null
+  power_off_available?: boolean
   eclipse_settings?: { mode: 'auto' | 'off' | 'force'; trace: boolean; trace_running: boolean; keyframes: number }
   occluder?: { x: number; y: number; r: number; predicted: boolean } | null
   sky_sun?: { altitude_deg: number; azimuth_deg: number; ra_hours: number; dec_deg: number; hour_angle_h: number; minutes_to_meridian: number } | null

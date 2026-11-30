@@ -269,6 +269,16 @@ pub struct RehearsalStatus {
     pub depth_pct: Option<f64>,
 }
 
+/// The Pi powering itself off after a recording that finished by itself.
+#[derive(Clone, Serialize, PartialEq)]
+pub struct PowerOffStatus {
+    /// `armed` (waiting for a recording to finish), `waiting_mount`, `waiting_stacker`, `countdown`.
+    pub phase: &'static str,
+    /// Whole seconds left of the countdown.
+    pub seconds_left: Option<u32>,
+    pub message: String,
+}
+
 /// What the software believes about an eclipse of the Sun, and on what grounds: the ephemeris (when the site is known) and the picture.
 #[derive(Clone, Serialize, PartialEq)]
 pub struct EclipseStatus {
@@ -545,6 +555,10 @@ pub struct Status {
     pub session_log: SessionLogStatus,
     /// Eclipse mode and the eclipse trace (a session log with key frames, started by itself for the post-mortem).
     pub eclipse_settings: EclipseSettings,
+    /// Power the Pi off when a recording finishes by itself: armed, or waiting for the mount and the stacking, or counting down.
+    pub power_off: Option<PowerOffStatus>,
+    /// The permission to power the Pi off is installed (the package's polkit rule): without it the switch is greyed with the reason.
+    pub power_off_available: bool,
     /// A rehearsal of an eclipse on the simulated camera, while one runs.
     pub rehearsal: Option<RehearsalStatus>,
     pub guide_params: GuideParamsStatus,
@@ -590,6 +604,8 @@ impl Default for Status {
         Status {
             version: build_version(),
             rehearsal: None,
+            power_off: None,
+            power_off_available: false,
             eclipse_settings: EclipseSettings { mode: "auto", trace: true, trace_running: false, keyframes: 0 },
             session_log: SessionLogStatus { lost_frames: true, lost_saved: 0, enabled: false, lines: 0, frames: 0, bytes: 0, file: None },
             roi: None,

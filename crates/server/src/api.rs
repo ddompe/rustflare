@@ -40,6 +40,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/focuser/move", post(focuser_move))
         .route("/api/focuser/halt", post(|s| run(s, Command::FocuserHalt)))
         .route("/api/focuser/save-position", post(|s| run(s, Command::FocuserSavePosition)))
+        .route("/api/power-off-when-done", put(power_off_put))
         .route("/api/eclipse", put(eclipse_put))
         .route("/api/eclipse/next", get(eclipse_next))
         .route("/api/eclipse/rehearsal", post(eclipse_rehearsal))
@@ -184,6 +185,13 @@ struct FocuserMoveBody { to: Option<u32>, by: Option<i32> }
 /// Moves the focuser to a position (`to`) or by some steps (`by`, negative is inward); it returns at once and the status follows the move.
 async fn focuser_move(s: State<AppState>, Json(b): Json<FocuserMoveBody>) -> Res {
     run(s, Command::FocuserMove { to: b.to, by: b.by }).await
+}
+
+#[derive(Deserialize)]
+struct PowerOffBody { enabled: bool }
+/// Arms or disarms powering the Pi off when a recording finishes by itself.
+async fn power_off_put(s: State<AppState>, Json(b): Json<PowerOffBody>) -> Res {
+    run(s, Command::SetPowerOff { enabled: b.enabled }).await
 }
 
 #[derive(Deserialize)]

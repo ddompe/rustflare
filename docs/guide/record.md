@@ -54,6 +54,17 @@ Flats and darks are everyday work, so they are on this tab, below the recording 
 
 ## One Start button
 
+## Power off the Pi when the recording finishes
+
+The **Power off the Pi when the recording finishes by itself** switch (Record tab, above *Advanced*) is for a night when you go to bed before the recording ends. When a recording with a set number of repeats, cycles, frames or time finishes **by itself**: the mount goes home, the stacking and the writing of the files finish, a **60 second countdown** starts (a chip on the picture says *Power off in N s*, and switching the switch off cancels it) and the Pi powers off.
+
+- It is armed for **one** recording (and switches itself off after a day): it is not remembered, so a forgotten switch never powers the Pi off a week later.
+- It does **not** power off when you press **Stop**, when the recording fails (a camera that drops, a full drive) or when a new recording starts during the countdown; it says so.
+- It does **not** power off while the **camera's cooler is on**: the cooler is yours. Switch it off (the Camera tab warms the sensor up gently first) and power off yourself; the app tells you when it skipped the power-off for this.
+- The mount goes home first even if *Send the mount home* is off (a Pi that powers off with the mount tracking is not what anyone wants); a parked mount counts as home. If the mount has not reached home in 10 minutes, the Pi stays on.
+- The Pi **cannot be switched on again from here**: use its power button (or the plug).
+- The switch needs the permission the package installs (a polkit rule for the recorder's account that allows powering off and nothing else: no reboot); without it the switch is greyed with the reason.
+
 There is a single **Start** button. It sits under the live picture on every tab, so a recording can be started from where you are, and it always starts the recording set up on this tab. Its second line says what happens to the frames: *Keep video*, *Video + stack*, *Stack only* or *Best frames + stack*. If the mode needs the stacker and the stacker is not running it turns amber and says *Stacker off, saves video*. It is greyed while the mount calibrates. The strip also has **Snap**, which saves a single frame (see [The screen](screen.md#the-start-strip)). Site and optics, which rarely change, are in More; Go to, flats, darks and recording are on the tabs.
 
 ## Files (file manager)
