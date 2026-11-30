@@ -888,7 +888,7 @@
         "SynScan handset",
         "DC power input"
       ],
-      "notes": "Payload 15 kg without a counterweight, 25 kg with the optional one; belt-driven stepper motors with a harmonic reducer (300:1 on both axes); highest speed 2400x sidereal (10 deg/s); dimensions 156 x 184 x 252 mm. RustFlare has no driver for the Wave yet (research: docs/project/research-skywatcher.md).",
+      "notes": "Payload 15 kg without a counterweight, 25 kg with the optional one; belt-driven stepper motors with a harmonic reducer (300:1 on both axes); highest speed 2400x sidereal (10 deg/s); dimensions 156 x 184 x 252 mm. RustFlare has a beta driver for the Sky-Watcher motor controller protocol (never tried on a Wave: docs/project/research-skywatcher.md says what to check first); the Wave's board may name itself only by a mount type code, in which case the generic Sky-Watcher entry shows.",
       "image": "sky-watcher-wave-150i.webp",
       "image_source": "https://skywatcher.com/product/wave-150i/",
       "sources": [
@@ -916,11 +916,33 @@
         "SynScan handset",
         "DC power input"
       ],
-      "notes": "Payload 10 kg without a counterweight, 15 kg with the optional one; belt-driven stepper motors with a harmonic reducer (300:1 on both axes); highest speed 2400x sidereal (10 deg/s); dimensions 235.5 x 128.5 x 171 mm. RustFlare has no driver for the Wave yet (research: docs/project/research-skywatcher.md).",
+      "notes": "Payload 10 kg without a counterweight, 15 kg with the optional one; belt-driven stepper motors with a harmonic reducer (300:1 on both axes); highest speed 2400x sidereal (10 deg/s); dimensions 235.5 x 128.5 x 171 mm. RustFlare has a beta driver for the Sky-Watcher motor controller protocol (never tried on a Wave: docs/project/research-skywatcher.md says what to check first); the Wave's board may name itself only by a mount type code, in which case the generic Sky-Watcher entry shows.",
       "image": "sky-watcher-wave-100i.webp",
       "image_source": "https://skywatcher.com/product/wave-100i/",
       "sources": [
         "https://skywatcher.com/product/wave-100i/"
+      ]
+    },
+    {
+      "match": "Sky-Watcher",
+      "vendor": "Sky-Watcher",
+      "model": "Sky-Watcher mounts with the motor controller protocol (EQ6, HEQ5, AZ-EQ6, EQ8, Wave and relatives)",
+      "modes": [
+        "German equatorial (the beta driver does not do alt-azimuth)"
+      ],
+      "tracking_rates": [
+        "Sidereal",
+        "Lunar",
+        "Solar"
+      ],
+      "ports": [
+        "USB serial (115200 or 9600 baud, to be confirmed on a mount)",
+        "Wi-Fi (UDP 11880, not yet supported here)",
+        "EQDIR / ST4 guide port"
+      ],
+      "notes": "BETA, never tried on a real mount. Driven with Sky-Watcher's Motor Controller Command Set (the protocol EQMOD and INDI's EQMod speak). The motor boards only count steps: the driver keeps a two-offset pointing model (start the mount at its home, counterweight down and the telescope at the pole, or press Sync once) and needs the site and time, which the app sends. Targets below 5 degrees altitude are refused. See docs/project/research-skywatcher.md and the hardware checklist for what to check first.",
+      "sources": [
+        "https://inter-static.skywatcher.com/downloads/skywatcher_motor_controller_command_set.pdf"
       ]
     }
   ]

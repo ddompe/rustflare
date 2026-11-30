@@ -19,7 +19,7 @@ Crates:
 | `rustflare-core` | `Frame`, `Camera`/`CameraDriver`/`Mount` traits, `Vec2`/`Mat2`, `SimSky` |
 | `rustflare-camera` | `simulator` (mono, colour, cooled colour; scenes for the Sun, a flat, the Moon and a planet); `playerone` (feature); `asi` (feature, loads `libASICamera2` at run time) |
 | `rustflare-focuser` | `eaf` (feature `eaf`: ZWO EAF, a HID device, loads `libEAFFocuser` at run time), `simulator` (blurs the simulated camera away from its best position, 4300 steps); see [ADR 0025](../adr/0025-focuser-and-the-focus-tab.md) |
-| `rustflare-mount` | `zwo` (serial and Bluetooth, feature `ble`), `ioptron` (serial), `onstep` (serial; OnStep controllers such as the ML Astro SAL), `simulator`; `detect` asks a serial port which of them answers |
+| `rustflare-mount` | `zwo` (serial and Bluetooth, feature `ble`), `ioptron` (serial), `onstep` (serial; OnStep controllers such as the ML Astro SAL), `skywatcher` (serial, beta: Sky-Watcher motor controllers), `simulator`; `detect` asks a serial port which of them answers |
 | `rustflare-tracking` | `Tracker` (disc, limb, anchor), `Calibrator`, `Guider` — pure, time-injected |
 | `rustflare-ring` | the shared frame ring: one producer, any number of consumers, in memory that another process can map (ADR 0019); `ipc` passes its descriptor over a unix socket |
 | `rustflare-capture` | `FrameSink` (the frame ring and a writer thread that is one consumer of it: SER/PNG/FITS, FAT32 rollover, wait or drop when full, deferred bursts), `SerWriter`, `write_png`, flats logic — pure, tested |

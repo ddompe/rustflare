@@ -1,9 +1,10 @@
 //! Mount drivers. Add a new mount by implementing `rustflare_core::Mount`
-//! and adding a case to [`connect`]. Drivers: `zwo` (AM3/AM5, serial or Bluetooth), `ioptron` (CEM70 series and relatives, serial), `onstep` (OnStep controllers such as the ML Astro SAL, serial), `simulator`.
+//! and adding a case to [`connect`]. Drivers: `zwo` (AM3/AM5, serial or Bluetooth), `ioptron` (CEM70 series and relatives, serial), `onstep` (OnStep controllers such as the ML Astro SAL, serial), `skywatcher` (beta: Sky-Watcher motor controllers, serial), `simulator`.
 
 pub mod ble;
 pub mod ioptron;
 pub mod onstep;
+pub mod skywatcher;
 pub mod simulator;
 pub mod trace;
 pub mod zwo;
@@ -11,7 +12,7 @@ pub mod zwo;
 use rustflare_core::{sim::SimSky, Error, Mount, Result};
 
 /// Names accepted by [`connect`].
-pub const DRIVERS: &[&str] = &["zwo", "ioptron", "onstep", "simulator"];
+pub const DRIVERS: &[&str] = &["zwo", "ioptron", "onstep", "skywatcher", "simulator"];
 
 /// Finds out which driver a serial port belongs to, by asking it a read-only question of each protocol in turn. Returns the driver name and
 /// the model, or `None` when nothing that this application drives answers (an unknown device, or a mount that is off).
@@ -22,7 +23,10 @@ pub fn detect(device: &str) -> Option<(&'static str, String)> {
     if let Some(m) = ioptron::probe(device) {
         return Some(("ioptron", format!("iOptron {m}")));
     }
-    onstep::probe(device).map(|m| ("onstep", m))
+    if let Some(m) = onstep::probe(device) {
+        return Some(("onstep", m));
+    }
+    skywatcher::probe(device).map(|m| ("skywatcher", m))
 }
 
 /// Prefix of a `device` string that selects the Bluetooth transport: `ble:<address>` (stored that way in the
@@ -60,6 +64,10 @@ pub fn connect_with(driver: &str, device: Option<&str>, sky: &SimSky, opts: &Con
         "onstep" => {
             let dev = device.ok_or_else(|| Error::Invalid("an OnStep mount needs a serial device path (its USB port)".into()))?;
             Ok(Box::new(onstep::OnStep::open(dev)?))
+        }
+        "skywatcher" => {
+            let dev = device.ok_or_else(|| Error::Invalid("a Sky-Watcher mount needs a serial device path (its USB port)".into()))?;
+            Ok(Box::new(skywatcher::SkyWatcher::open(dev)?))
         }
         "simulator" => Ok(Box::new(simulator::SimMount::new(sky.clone()))),
         other => Err(Error::NotFound(format!("mount driver {other}"))),
