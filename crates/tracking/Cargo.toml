@@ -7,4 +7,5 @@ license.workspace = true
 [dependencies]
 rustflare-core.workspace = true
 serde.workspace = true
+schemars.workspace = true
 thiserror.workspace = true

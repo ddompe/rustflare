@@ -262,7 +262,7 @@ pub fn find_disc(frame: &Frame) -> Option<(Vec2, f64)> {
 }
 
 /// Where the Sun is in a frame, independent of any running tracker (for centring aids).
-#[derive(Copy, Clone, Debug, Serialize)]
+#[derive(Copy, Clone, Debug, Serialize, schemars::JsonSchema)]
 pub struct SunLocation {
     pub pos: Vec2,
     pub radius: f64,

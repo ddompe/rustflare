@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Vec2 {
     pub x: f64,
     pub y: f64,
@@ -35,7 +35,7 @@ impl std::ops::Mul<f64> for Vec2 {
 }
 
 /// Row-major 2x2 matrix.
-#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct Mat2 {
     pub m: [[f64; 2]; 2],
 }

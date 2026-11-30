@@ -8,7 +8,7 @@ use crate::Result;
 use serde::Serialize;
 
 /// A focuser a driver found.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct FocuserInfo {
     pub driver: String,
     pub id: String,
@@ -16,7 +16,7 @@ pub struct FocuserInfo {
 }
 
 /// Where the focuser is and what it is doing.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct FocuserState {
     pub position: u32,
     pub moving: bool,
@@ -27,7 +27,7 @@ pub struct FocuserState {
 }
 
 /// What the focuser keeps in itself between sessions.
-#[derive(Copy, Clone, Debug, PartialEq, Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct FocuserSettings {
     /// The furthest position the focuser may be sent to (at most `Focuser::hardware_max_step`): a stop short of where the draw tube would jam.
     pub max_step: u32,

@@ -2,6 +2,8 @@
 
 JSON over HTTP; errors are `400 {"error": "…"}`. The web UI uses only this API, so you can script a session with `curl` (see `scripts/smoke.sh`).
 
+**For tools and agents: an OpenAPI 3.1 description.** The Pi serves it itself: [`GET /api/openapi.json`](openapi.json) (a copy for reading without the Pi is [`docs/reference/openapi.json`](openapi.json)) and a browsable page at `/api/docs`. It describes every route (the table below is the long form), the full `Status` object (generated from the Rust types, with their doc comments as descriptions), and gives **every operation a safety tag** (`x-safety`, also its first tag): `read` never changes anything; `debug` is read-only diagnostics; `control` changes a setting or starts or stops something that does not move equipment; `moves` moves the mount or the focuser or switches the cooler; `destructive` deletes files or arms a power-off; `test` is a hook for the simulators. A harness can allow `read` and `debug` freely and ask a person for the rest. Request bodies are described in words in each operation's description. The routes live in `crates/server/data/api-routes.json`; a test fails when the router has a route that file does not describe, and when the committed copy is out of date (`UPDATE_OPENAPI=1 cargo test -p rustflare-server openapi` rewrites it). It is a LAN service: set a password and HTTPS before exposing it beyond your network.
+
 ## State
 
 | | |

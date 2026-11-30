@@ -1,0 +1,36 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RustFlare API</title>
+<style>
+body{font:15px/1.5 -apple-system,system-ui,sans-serif;background:#0d0c0b;color:#eee;margin:0;padding:1rem;max-width:60rem}
+h1{color:#ff7a3d;margin:.2rem 0}h2{margin:1.4rem 0 .3rem;border-bottom:1px solid #333;padding-bottom:.2rem}
+.m{color:#aaa}code{background:#222;padding:.05rem .3rem;border-radius:4px}a{color:#ff9a6d}
+.op{border-top:1px solid #222;padding:.45rem 0}.op b{font-family:ui-monospace,monospace}
+.t{display:inline-block;font-size:.75rem;padding:0 .4rem;border-radius:9px;margin-left:.4rem;background:#333}
+.t.moves{background:#7a4a00}.t.destructive{background:#7a1f1f}.t.control{background:#2b3f6b}.t.read{background:#1f5a2f}.t.debug{background:#4a3f6b}.t.test{background:#444}
+details summary{cursor:pointer}pre{white-space:pre-wrap;color:#ccc}
+</style>
+<h1>RustFlare API</h1>
+<p class="m" id="intro">Loading the description&hellip;</p>
+<p>The machine-readable description is <a href="/api/openapi.json"><code>/api/openapi.json</code></a> (OpenAPI 3.1). The state is <a href="/api/status"><code>/api/status</code></a>.</p>
+<div id="tags"></div><div id="ops"></div>
+<script>
+fetch("/api/openapi.json").then(function(r){return r.json()}).then(function(d){
+  document.getElementById("intro").textContent = d.info.title + " " + d.info.version + ". " + d.info.description;
+  var tags = document.getElementById("tags");
+  tags.innerHTML = "<h2>Safety tags</h2>" + d.tags.map(function(t){return "<div><span class='t "+t.name+"'>"+t.name+"</span> "+t.description+"</div>"}).join("");
+  var out = [], order = d.tags.map(function(t){return t.name});
+  Object.keys(d.paths).forEach(function(p){ Object.keys(d.paths[p]).forEach(function(m){
+    var o = d.paths[p][m]; out.push({tag:o["x-safety"],method:m.toUpperCase(),path:p,summary:o.summary,description:o.description});
+  })});
+  var html = "";
+  order.forEach(function(tag){
+    var list = out.filter(function(o){return o.tag===tag}); if(!list.length) return;
+    html += "<h2>"+tag+" <span class='m'>("+list.length+")</span></h2>";
+    list.sort(function(a,b){return a.path<b.path?-1:1}).forEach(function(o){
+      var esc = function(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;")};
+      html += "<div class='op'><b>"+o.method+" "+esc(o.path)+"</b><span class='t "+o.tag+"'>"+o.tag+"</span><br>"+esc(o.summary)+
+        (o.description && o.description!==o.summary ? "<details><summary class='m'>more</summary><pre>"+esc(o.description)+"</pre></details>" : "")+"</div>";
+    });
+  });
+  document.getElementById("ops").innerHTML = html;
+}).catch(function(e){document.getElementById("intro").textContent="Could not load /api/openapi.json: "+e});
+</script>
