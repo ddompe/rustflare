@@ -14,7 +14,7 @@ pub const PLACE_TOLERANCE_DEG: f64 = 0.05;
 pub const READ_INTERVAL: Duration = Duration::from_secs(30);
 
 /// A site and a clock, either the mount's or the Pi's. Fields are `None` when unknown (not reported, or no site saved).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct ClockPlace {
     pub latitude_deg: Option<f64>,
     pub longitude_east_deg: Option<f64>,
@@ -22,7 +22,7 @@ pub struct ClockPlace {
     pub utc_offset_minutes: Option<i32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct SiteTimeStatus {
     /// When the mount was last asked (Unix seconds, the Pi's clock).
     pub read_at_unix: i64,

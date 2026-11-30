@@ -31,6 +31,8 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
     let spa = ServeDir::new(&web_dir).not_found_service(ServeFile::new(index));
     Router::new()
         .route("/api/status", get(status))
+        .route("/api/openapi.json", get(openapi_json))
+        .route("/api/docs", get(openapi_docs))
         .route("/api/ws", get(ws))
         .route("/api/cameras", get(|s: State<AppState>| run(s, Command::ListCameras)))
         .route("/api/camera/open", post(camera_open))
@@ -586,6 +588,16 @@ async fn darks_applied(s: State<AppState>, Json(b): Json<FlatApplied>) -> Res {
 struct SessionLogBody { enabled: bool, frame_every_s: Option<f64> }
 async fn session_log(s: State<AppState>, Json(b): Json<SessionLogBody>) -> Res {
     run(s, Command::SetSessionLog { enabled: b.enabled, frame_every_s: b.frame_every_s }).await
+}
+
+/// The OpenAPI 3.1 description of this API (see `openapi.rs`).
+async fn openapi_json() -> Json<Value> {
+    Json(crate::openapi::document())
+}
+
+/// A browsable page over the description, grouped by safety tag.
+async fn openapi_docs() -> axum::response::Html<&'static str> {
+    axum::response::Html(crate::openapi::DOCS_PAGE)
 }
 
 /// Lists the files in the logs folder (events, session logs, lost-frame pictures), newest first; fetch them from /files/<path>.

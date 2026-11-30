@@ -2,7 +2,7 @@ use rustflare_core::ControlDesc;
 use rustflare_tracking::Calibration;
 use serde::Serialize;
 
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct CameraStatus {
     pub driver: String,
     pub id: String,
@@ -36,14 +36,14 @@ pub struct CameraStatus {
     pub usb: Option<UsbLinkStatus>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct UsbLinkStatus {
     pub speed_mbps: u32,
     pub slow: bool,
 }
 
 /// What the Camera tab shows about the cooler: the camera's own report plus the sensor temperature and whether a gentle switch-off is running.
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct CoolerView {
     pub available: bool,
     pub on: bool,
@@ -58,7 +58,7 @@ pub struct CoolerView {
     pub warming_up: bool,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct MountStatus {
     /// Whether the Pi sends its site and time by itself when it connects to a mount whose clock or place is off (setting `auto_sync_site_time`).
     pub auto_sync_site_time: bool,
@@ -87,7 +87,7 @@ pub struct MountStatus {
 }
 
 /// What the mount points at: its own coordinates, and with a saved site the altitude, azimuth and how long until it crosses the meridian (the flip).
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct PointingStatus {
     pub ra_hours: f64,
     pub dec_deg: f64,
@@ -101,7 +101,7 @@ pub struct PointingStatus {
 }
 
 /// Something the user should know about that stays on screen until they dismiss it: a fallback, a lost frame, a failed stack.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct Notice {
     pub id: u64,
     /// `error` (data may be lost) or `warning` (something did not go as asked, nothing is lost).
@@ -112,7 +112,7 @@ pub struct Notice {
 }
 
 /// What happens after each burst (docs/guide/recording-modes.md), and whether the stacker is there to do it.
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct AfterBurstStatus {
     pub mode: String,
     pub stack_keep_percent: f64,
@@ -128,7 +128,7 @@ pub struct AfterBurstStatus {
     pub stack_s_per_frame: f64,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct TrackingStatus {
     pub mode: &'static str,
     pub x: f64,
@@ -138,7 +138,7 @@ pub struct TrackingStatus {
     pub lost: bool,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct GuidingStatus {
     /// "off" | "calibrating" | "guiding"
     pub state: &'static str,
@@ -153,7 +153,7 @@ pub struct GuidingStatus {
     pub dead_reckoning: bool,
 }
 
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, Serialize, schemars::JsonSchema)]
 pub struct DirectIoStatus {
     /// The setting.
     pub wanted: bool,
@@ -162,7 +162,7 @@ pub struct DirectIoStatus {
     pub problem: Option<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct CaptureStatus {
     /// "idle" | "single" | "sequence" | "flats"
     pub state: &'static str,
@@ -203,7 +203,7 @@ pub struct CaptureStatus {
     pub direct_io: DirectIoStatus,
 }
 
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct OpticsStatus {
     /// Native focal length of the telescope.
     pub focal_length_mm: Option<f64>,
@@ -232,14 +232,14 @@ pub struct OpticsStatus {
     pub setup: SetupStatus,
 }
 
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct SetupStatus {
     pub active: Option<String>,
     pub modified: bool,
 }
 
 /// The Moon's disc across the Sun's in an eclipse, in picture pixels.
-#[derive(Clone, Copy, Serialize)]
+#[derive(Clone, Copy, Serialize, schemars::JsonSchema)]
 pub struct OccluderStatus {
     pub x: f64,
     pub y: f64,
@@ -250,7 +250,7 @@ pub struct OccluderStatus {
 
 /// How eclipses are handled: `auto` (the Moon is fitted when the Sun is in view and drawn once three fits agree), `off` (never), `force` (any profile
 /// but the planets, drawn from the first fit). `trace`: start a session log with key frames by itself when an eclipse is possible, for the post-mortem.
-#[derive(Clone, Serialize, PartialEq)]
+#[derive(Clone, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct EclipseSettings {
     pub mode: &'static str,
     pub trace: bool,
@@ -261,7 +261,7 @@ pub struct EclipseSettings {
 }
 
 /// A rehearsal: the simulated Moon crosses the simulated Sun at the pace of a real eclipse (or faster), through the real tracker, guider and Moon model.
-#[derive(Clone, Serialize, PartialEq)]
+#[derive(Clone, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct RehearsalStatus {
     /// `total` or `partial`.
     pub mode: &'static str,
@@ -276,7 +276,7 @@ pub struct RehearsalStatus {
 }
 
 /// The Pi powering itself off after a recording that finished by itself.
-#[derive(Clone, Serialize, PartialEq)]
+#[derive(Clone, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct PowerOffStatus {
     /// `armed` (waiting for a recording to finish), `waiting_mount`, `waiting_stacker`, `countdown`.
     pub phase: &'static str,
@@ -286,7 +286,7 @@ pub struct PowerOffStatus {
 }
 
 /// What the software believes about an eclipse of the Sun, and on what grounds: the ephemeris (when the site is known) and the picture.
-#[derive(Clone, Serialize, PartialEq)]
+#[derive(Clone, Serialize, PartialEq, schemars::JsonSchema)]
 pub struct EclipseStatus {
     /// `possible`: the ephemeris says one can be going on and none is seen in the picture; `partial`: the Moon is measured across the Sun;
     /// `carried`: the Moon has not been measured for a while (totality, or it is out of sight) and its place is carried on at its speed.
@@ -302,7 +302,7 @@ pub struct EclipseStatus {
 }
 
 /// An open focuser: where it is, what it is doing and what it keeps in itself.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct FocuserStatus {
     pub driver: String,
     pub id: String,
@@ -327,7 +327,7 @@ pub struct FocuserStatus {
     pub autofocus: Option<AutofocusStatus>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct AutofocusStatus {
     /// `running`, `done`, `failed` or `stopped`.
     pub state: String,
@@ -342,7 +342,7 @@ pub struct AutofocusStatus {
     pub start: u32,
 }
 
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct StartupStatus {
     /// Reconnect the remembered camera and mount automatically.
     pub enabled: bool,
@@ -353,14 +353,14 @@ pub struct StartupStatus {
 }
 
 /// Observer site (east-positive longitude), as saved on the Pi.
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct SiteStatus {
     pub latitude: f64,
     pub longitude: f64,
 }
 
 /// Where the Sun is in the sky now, for the saved site (shown next to Go to Sun).
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct SkySun {
     pub altitude_deg: f64,
     pub azimuth_deg: f64,
@@ -371,13 +371,13 @@ pub struct SkySun {
     pub minutes_to_meridian: f64,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct TargetStatus {
     pub id: &'static str,
     pub name: &'static str,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct FlipTargetStatus {
     pub id: &'static str,
     pub name: &'static str,
@@ -391,7 +391,7 @@ pub struct FlipTargetStatus {
 }
 
 /// The Moon and bright planets for the saved site (the targets of Go to besides the Sun).
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct SkyTarget {
     pub id: &'static str,
     pub name: &'static str,
@@ -402,20 +402,20 @@ pub struct SkyTarget {
 }
 
 /// The Pi's clock decides the Sun's computed position and what the mount is told the time is.
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct ClockStatus {
     /// `systemd` says the clock is synchronised to a time server (None where that cannot be read).
     pub ntp_synchronized: Option<bool>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct FlipStatus {
     pub phase: &'static str,
     pub elapsed_s: f64,
     pub detail: String,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct AutoFlipStatus {
     pub enabled: bool,
     pub record_min: f64,
@@ -428,14 +428,14 @@ pub struct AutoFlipStatus {
     pub resume_pending: bool,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct GotoStatus {
     pub target: &'static str,
     /// "starting" until the mount reports motion, then "slewing".
     pub phase: &'static str,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct FlatsStatus {
     pub available: bool,
     /// The live view is flat-corrected right now.
@@ -445,7 +445,7 @@ pub struct FlatsStatus {
     pub differs: Vec<&'static str>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct GuideParamsStatus {
     pub window_s: f64,
     pub deadband_px: f64,
@@ -455,7 +455,7 @@ pub struct GuideParamsStatus {
     pub fast_above_px: f64,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct SessionLogStatus {
     /// Saving the frame whenever tracking is lost, and how many were saved since the service started.
     pub lost_frames: bool,
@@ -468,7 +468,7 @@ pub struct SessionLogStatus {
 }
 
 /// Where the engine thread spends its time (smoothed milliseconds per occurrence), for performance work.
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct PerfStatus {
     /// Whole `on_frame` (every camera frame).
     pub frame_ms: f64,
@@ -486,7 +486,7 @@ pub struct PerfStatus {
     pub publish_ms: f64,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct RoiStatus {
     pub x: u32,
     pub y: u32,
@@ -498,7 +498,7 @@ pub struct RoiStatus {
     pub limits: rustflare_core::RoiLimits,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct DarksStatus {
     pub available: bool,
     pub applied: bool,
@@ -511,7 +511,7 @@ pub struct DarksStatus {
     pub differs: Vec<&'static str>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct ColourStatus {
     pub mode: &'static str,
     pub r: f64,
@@ -521,7 +521,7 @@ pub struct ColourStatus {
 }
 
 /// Focus assist: live and lucky sharpness scores and their history while the user turns the focuser.
-#[derive(Clone, Serialize, Default)]
+#[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct FocusStatus {
     pub enabled: bool,
     /// Smoothed score of the latest frames (immediate feedback while turning).
@@ -539,13 +539,13 @@ pub struct FocusStatus {
     pub note: Option<String>,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct CoronagraphStatus {
     pub enabled: bool,
     pub scale: f64,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct Status {
     /// The software version, and for a local build the commit it was built from (`0.7.1 (local 48fb5bc)`): shown in a corner of every screen.
     pub version: String,
