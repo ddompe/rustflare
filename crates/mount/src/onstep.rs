@@ -297,8 +297,8 @@ impl<P: Port> Mount for OnStep<P> {
         self.cmd(match (axis, speed.positive()) {
             (Axis::Primary, true) => ":Mw#",
             (Axis::Primary, false) => ":Me#",
-            (Axis::Secondary, true) => ":Ms#",
-            (Axis::Secondary, false) => ":Mn#",
+            (Axis::Secondary, true) => ":Mn#",
+            (Axis::Secondary, false) => ":Ms#",
         })
     }
 
@@ -590,7 +590,7 @@ mod tests {
         m.slew(Axis::Secondary, SlewSpeed::Specific(RadPerSec(-20.0 * SIDEREAL_RATE.0))).unwrap();
         m.slew(Axis::Primary, SlewSpeed::Max(false)).unwrap();
         m.slew(Axis::Primary, SlewSpeed::zero()).unwrap();
-        assert_eq!(m.port.written, ":RC#:Mw#:RM#:Mn#:RS#:Me#:Qe#:Qw#");
+        assert_eq!(m.port.written, ":RC#:Mw#:RM#:Ms#:RS#:Me#:Qe#:Qw#");
         assert!(m.slewing_speed_supported(RadPerSec(48.0 * SIDEREAL_RATE.0)));
         assert!(!m.slewing_speed_supported(RadPerSec(3.0 * SIDEREAL_RATE.0)));
         assert_eq!(m.slew_speeds(), vec![1.0, 8.0, 20.0, 48.0]);
