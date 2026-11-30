@@ -90,7 +90,9 @@ Status: tested on the simulator; the score has not yet been tuned on real solar 
 
 **Close camera** asks first when a recording, a calibration or guiding is running, and says what closing will end.
 
-## Focuser (ZWO EAF)
+## Focuser (ZWO EAF, Gemini EAF)
+
+**Two focusers are supported.** The **ZWO EAF** (a USB HID device; needs ZWO's library from the libasi package) and the **Gemini Astro focuser** (Gemini EAF, about $75; a USB serial device, a CH340 adapter, found among the serial ports; **beta, never tried on a real unit**: it speaks the MyFocuserPro2 protocol that INDI's driver for it uses; if it does not answer, `scripts/probe-gemini-eaf.py` and issue #185 say what to send back). Everything below is the same for both.
 
 The **Focus** tab also holds the electronic focuser when one is connected (it is found by itself when plugged in; otherwise choose it in the *Focuser* list and press *Connect focuser*, the same as a camera, and *Rescan* looks again).
 

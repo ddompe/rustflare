@@ -1548,6 +1548,7 @@ dependencies = [
  "libloading",
  "log",
  "rustflare-core",
+ "serialport",
 ]
 
 [[package]]
