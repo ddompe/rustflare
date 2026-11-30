@@ -37,6 +37,19 @@ polkit.addRule(function (action, subject) {
 });
 RULE
         chmod 644 /etc/polkit-1/rules.d/50-rustflare-stack.rules
+        # lets the recorder power the Pi off, for a recording that finished by itself with the owner's "Power off the Pi" switched on, and nothing else:
+        # not a reboot, not any other unit. The app only shows the switch when this file is there.
+        cat > /etc/polkit-1/rules.d/50-rustflare-poweroff.rules <<RULE
+// Lets the recorder (account "$RUN_USER") power the Pi off (the owner asks for it in the Record tab), and nothing else: no reboot, no other action.
+polkit.addRule(function (action, subject) {
+    if ((action.id == "org.freedesktop.login1.power-off" ||
+         action.id == "org.freedesktop.login1.power-off-multiple-sessions") &&
+        subject.user == "$RUN_USER") {
+        return polkit.Result.YES;
+    }
+});
+RULE
+        chmod 644 /etc/polkit-1/rules.d/50-rustflare-poweroff.rules
     fi
     if command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules 2>/dev/null || true
