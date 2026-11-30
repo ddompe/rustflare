@@ -132,6 +132,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/files/delete", post(file_delete))
         .route("/api/optics", put(optics_put))
         .route("/api/optics/setups", get(setups_list))
+        .route("/api/optics/sampling", get(optics_sampling))
         .route("/api/optics/setups/:name", put(setup_put).delete(setup_delete))
         .route("/api/optics/setups/:name/apply", post(setup_apply))
         .route("/api/startup", put(startup_put))
@@ -832,6 +833,14 @@ async fn run_setup(st: State<AppState>, cmd: Command) -> Res {
         Err(e) => (if e.starts_with(crate::setups::NOT_FOUND) { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, Json(json!({ "error": e }))).into_response(),
     }
 }
+#[derive(Deserialize)]
+struct SamplingQuery { seeing: Option<String> }
+/// The sampling report of the optical setup in use: under-sampled, about right or over-sampled for the profile and the seeing (`?seeing=good|average|poor`,
+/// default average), with the field of view and suggestions that would change it.
+async fn optics_sampling(s: State<AppState>, axum::extract::Query(q): axum::extract::Query<SamplingQuery>) -> Res {
+    run(s, Command::OpticsSampling { seeing: q.seeing.unwrap_or_else(|| "average".into()) }).await
+}
+
 /// The saved optical setups (trains), the active one and whether it was changed after saving.
 async fn setups_list(s: State<AppState>) -> Res { run(s, Command::ListSetups).await }
 /// Saves a setup (creates or replaces). Fields missing from the body come from the optics and profile in use now, so an empty body is "save as".

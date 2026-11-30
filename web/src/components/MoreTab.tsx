@@ -12,6 +12,7 @@ import { useSetting } from '../settings'
 import { noun, profileOf, why } from '../profile'
 import { Why } from './Profile'
 import { OpticalSetupPicker } from './OpticalSetups'
+import { SamplingReport } from './SamplingReport'
 import { canLocate, locate } from './SiteHelp'
 
 function SiteSettings({ status }: { status: Status | null }) {
@@ -120,6 +121,7 @@ function OpticsSettings({ status, openOptics, opticsOpen }: { status: Status | n
       <OpticalSetupPicker status={status} openManager={openOptics} modalOpen={opticsOpen} />
       {!o.expected_radius_px && <p className="hint-text">Choose or create an optical setup with the telescope's focal length (and the pixel size if the camera does not report it) so partial-disc tracking knows how big the Sun is.</p>}
       <BarlowCheck body={BODY[profileOf(status)] ?? 'target'} o={o} onApply={(focal, mult) => run(async () => { await api('PUT', '/optics', { focal_length_mm: focal, focal_multiplier: mult, pixel_size_um: o.pixel_size_override_um, binning: o.binning }) })} />
+      <SamplingReport status={status} />
       {mismatch && <div className="warn">Measured radius {sun!.radius.toFixed(0)} px differs from expected {o.expected_radius_px!.toFixed(0)} px: check focal length, reducer/barlow and binning.</div>}
       <ErrorLine error={err} />
     </div>

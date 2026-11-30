@@ -238,5 +238,10 @@
   "id": "sync",
   "term": "Sync",
   "short": "Telling the mount that where it points now is where a known object is, with the object centred in the picture. The mount's pointing model is corrected, so later Go to's land closer. It moves nothing."
+ },
+ {
+  "id": "sampling",
+  "term": "Sampling",
+  "short": "How many pixels fall across the smallest detail the telescope and the air allow. Two to three is what the detail needs; fewer loses detail (under-sampled), many more only makes a bigger, dimmer, noisier picture (over-sampled, which stacking absorbs). The Sampling report in More, Optical setup works it out for you."
  }
 ]

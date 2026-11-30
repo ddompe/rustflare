@@ -5789,6 +5789,37 @@
         "x-safety": "settings"
       }
     },
+    "/api/optics/sampling": {
+      "get": {
+        "description": "The sampling report of the optical setup in use: under-sampled, about right or over-sampled for what the profile images and the seeing (?seeing=good|average|poor, default average), the image scale, the field of view and whether the target fits, and suggestions (a Barlow or reducer, binning, another camera from the catalogue) that would change the verdict. Needs the focal length and a pixel size; the telescope's own limit needs the aperture of the active optical setup.",
+        "operationId": "get_api_optics_sampling",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "The sampling report of the optical setup in use: under-sampled, about right or over-sampled, with suggestions.",
+        "tags": [
+          "read"
+        ],
+        "x-safety": "read"
+      }
+    },
     "/api/optics/setups": {
       "get": {
         "description": "Optics: setups. Body: `{active, modified, setups: [...]}`: the named optical setups (trains) in the order saved, the one in use (`null` when none; nothing is created by itself) and whether the current optics or profile differ from it. A setup is `{name, profile, focal_length_mm, focal_multiplier, pixel_size_um, binning, aperture_mm, notes, flat, dark}`; `profile` is one of the profiles or `null` (applying leaves the profile alone), `pixel_size_um` is the override or `null`, `flat` and `dark` name the master files",

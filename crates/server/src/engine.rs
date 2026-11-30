@@ -250,6 +250,8 @@ pub enum Command {
     SetOptics { focal_length_mm: Option<f64>, focal_multiplier: f64, pixel_size_um: Option<f64>, binning: u32 },
     /// The named optical setups: `{ active, modified, setups }`.
     ListSetups,
+    /// The sampling report of the optical setup in use (`seeing`: good, average or poor), see `sampling.rs`.
+    OpticsSampling { seeing: String },
     /// Saves a setup under `name` from `body` (missing fields come from what is in use now).
     SaveSetup { name: String, body: Value },
     DeleteSetup { name: String },
@@ -2973,6 +2975,23 @@ impl Engine {
                 Ok(json!({}))
             }
             Command::ListSetups => Ok(self.setups.to_json(&self.current_use())),
+            Command::OpticsSampling { seeing } => {
+                let o = &self.status.optics;
+                let cam = self.status.camera.as_ref();
+                let input = crate::sampling::Input {
+                    focal_mm: o.effective_focal_mm,
+                    pixel_um: o.pixel_size_um,
+                    binning: o.binning.max(1),
+                    aperture_mm: self.setups.active_setup().and_then(|s| s.aperture_mm),
+                    profile: self.status.profile.to_string(),
+                    frame: cam.map(|c| (c.width, c.height)),
+                    target: o.target_radius_arcsec.map(|r| (match self.status.profile { "moon" => "Moon", "planet" => "planet", _ => "Sun" }.to_string(), 2.0 * r)),
+                    seeing,
+                    cameras: crate::sampling::catalogue_cameras(),
+                    camera_name: cam.map(|c| c.name.clone()),
+                };
+                Ok(crate::sampling::report(&input))
+            }
             Command::SaveSetup { name, body } => {
                 let cur = self.current_use();
                 let mut next = self.setups.clone();
