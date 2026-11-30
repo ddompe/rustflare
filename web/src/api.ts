@@ -74,7 +74,7 @@ export interface Status {
   /** What the mount itself reports (read back every ~2 s); everything but info and tracking may be null. */
   mount: { info: string; slew_speeds?: number[]; auto_sync_site_time?: boolean; can_search_home?: boolean; can_sync?: boolean; tracking: boolean; rate?: 'solar' | 'lunar' | 'sidereal'; slewing?: boolean | null; at_home?: boolean | null; park?: 'unparked' | 'parking' | 'parked' | null; alt_az?: boolean | null; link?: 'usb' | 'ble' | null; link_up?: boolean; site_time?: MountSiteTime | null; pointing?: { ra_hours: number; dec_deg: number; altitude_deg: number | null; azimuth_deg: number | null; hour_angle_h: number | null; minutes_to_meridian: number | null; age_s: number } | null } | null
   tracking: Tracking | null
-  guiding: { state: 'off' | 'calibrating' | 'guiding'; calibration: Calibration | null; target: [number, number] | null; error_px: number | null; held?: boolean; dead_reckoning?: boolean }
+  guiding: { state: 'off' | 'calibrating' | 'guiding'; calibration: Calibration | null; calibration_from?: string | null; target: [number, number] | null; error_px: number | null; held?: boolean; dead_reckoning?: boolean }
   capture: {
     state: 'idle' | 'single' | 'sequence' | 'bursts' | 'flats' | 'flushing'
     phase: string; done: number; total: number | null; file: string | null; last_file: string | null
