@@ -807,7 +807,7 @@
         "USB (serial, 9600 or 115200 baud)",
         "Wi-Fi (not yet supported here)"
       ],
-      "notes": "Driven with the OnStepX command reference (LX200-style commands) and checked against the OnStepX source (github.com/hjd1964/OnStepX). Written from that document and tested on a mock only: not yet run on a real mount. Controllers that run the same firmware are told apart by what they say about themselves: the pinmap (`:GVH#`, for the ML Astro SAL `SAL-XB1`) and the product description the maker set (`:GVC#`); both are part of the mount's name, so a mount with its own entry shows that entry and any other shows this one. Examples with their own entries: the ML Astro SAL, the U-Way, the JUWEI-17 (OnStep 4.24).",
+      "notes": "Driven with the OnStepX command reference (LX200-style commands) and checked against the OnStepX source (github.com/hjd1964/OnStepX). Written from that document and tested on a mock only: not yet run on a real mount. Controllers that run the same firmware are told apart by what they say about themselves: the pinmap (`:GVH#`, for the ML Astro SAL `SAL-XB1`) and the product description the maker set (`:GVC#`); both are part of the mount's name, so a mount with its own entry shows that entry and any other shows this one. Examples with their own entries: the ML Astro SAL, the Juwei.",
       "sources": [
         "https://github.com/hjd1964/OnStepX/blob/main/docs/COMMAND_REFERENCE.md"
       ]
@@ -838,27 +838,6 @@
         "https://github.com/hjd1964/OnStepX/blob/main/src/pinmaps/Pins.SAL_XB1.h"
       ],
       "weight_kg": 5.3
-    },
-    {
-      "match": "U-Way",
-      "vendor": "U-Way",
-      "model": "U-Way mount (OnStepX)",
-      "modes": [
-        "Equatorial"
-      ],
-      "tracking_rates": [
-        "Sidereal",
-        "Lunar",
-        "Solar",
-        "King"
-      ],
-      "ports": [
-        "USB serial (OnStepX)"
-      ],
-      "notes": "Runs OnStepX, as the ML Astro SAL does, so RustFlare's OnStep driver drives it: the driver reads the pinmap (`:GVH#`) and the product description (`:GVC#`) and calls it a U-Way when either says so; if yours says something else, send the two strings (the debug mount query answers GVC and GVH, and the mount's name on the Aim tab shows them) and the entry will match it. No specification sheet was found when this was written (payload, weight, ports and power are to be filled in). Not yet run on a real mount.",
-      "sources": [
-        "https://github.com/hjd1964/OnStepX"
-      ]
     },
     {
       "match": "iOptron CEM70",
@@ -993,6 +972,28 @@
       ]
     },
     {
+      "match": "Juwei",
+      "vendor": "Juwei (sold under the TeSeek name and by others)",
+      "model": "JUWEI harmonic mounts (JUWEI-14, JUWEI-17), OnStepX",
+      "modes": [
+        "Equatorial"
+      ],
+      "tracking_rates": [
+        "Sidereal",
+        "Lunar",
+        "Solar",
+        "King"
+      ],
+      "ports": [
+        "USB serial (OnStepX)"
+      ],
+      "notes": "Run OnStepX, as the ML Astro SAL does, so RustFlare's OnStep driver drives them: it reads the controller's pinmap (`:GVH#`) and product description (`:GVC#`) and calls the mount a Juwei when either says so (the name on the Aim tab shows both strings; if yours says something else, send them and the entry will match it). A community report of an earlier JUWEI-17 gives OnStep 4.24, so the firmware version differs between units: the commands used are the same family. The JUWEI-17 and JUWEI-14 have their own entries below, with what the retailer and AstroBin pages say. Not yet run on a real mount.",
+      "sources": [
+        "https://github.com/hjd1964/OnStepX",
+        "https://github.com/ArturJarosz/juwei-controler"
+      ]
+    },
+    {
       "match": "Juwei-17",
       "vendor": "Juwei (sold under the TeSeek name and by others)",
       "model": "JUWEI-17 harmonic equatorial mount",
@@ -1009,7 +1010,7 @@
         "Wi-Fi",
         "Bluetooth"
       ],
-      "notes": "Figures from retailer and user pages, not a manufacturer sheet: payload about 13 kg without a counterweight and about 18 kg with one (the same as the ZWO AM5's); net weight 5.15 kg; 400:1 harmonic reduction; latitude adjustment 10 to 90 degrees. Sold as working with ASCOM, INDI, ASIAIR and N.I.N.A. over USB, Wi-Fi or Bluetooth: its command protocol is not documented where this was looked up, and Its controller runs OnStep (OnStep 4.24 is reported; community pages: github.com/ArturJarosz/juwei-controler drives it with the LX200 commands of OnStep, :GVP# and the rest, over its USB serial port; a Juwei-17 fork of OnStep exists), so RustFlare's OnStep driver should drive it: Find my mount names it, but this was not tried on one (a user also reports a firmware update broke slewing from an ASIAIR, so the firmware matters). The tracking rates other than sidereal were not found.",
+      "notes": "Figures from retailer and user pages, not a manufacturer sheet: payload about 13 kg without a counterweight and about 18 kg with one (the same as the ZWO AM5's); net weight 5.15 kg; 400:1 harmonic reduction; latitude adjustment 10 to 90 degrees. Sold as working with ASCOM, INDI, ASIAIR and N.I.N.A. over USB, Wi-Fi or Bluetooth: its command protocol is not documented where this was looked up, and Its controller runs OnStep (OnStep 4.24 is reported; community pages: github.com/ArturJarosz/juwei-controler drives it with the LX200 commands of OnStep, :GVP# and the rest, over its USB serial port; a Juwei-17 fork of OnStep exists), so RustFlare's OnStep driver drives it: Find my mount names it as an OnStep mount (and a Juwei, by its hardware strings), but this was not tried on one (a user also reports a firmware update broke slewing from an ASIAIR, so the firmware matters). The tracking rates other than sidereal were not found.",
       "sources": [
         "https://astronomy.store/en/products/monture-equatoriale-harmonique-juwei-17-avec-controle-wifi-et-interface-multifonctionnelle",
         "https://app.astrobin.com/equipment/explorer/mount/16105",
