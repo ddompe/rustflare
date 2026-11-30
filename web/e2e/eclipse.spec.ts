@@ -52,7 +52,12 @@ test.describe('the silhouette of a partly covered Sun', () => {
 })
 
 test.describe('an eclipse in the live view (simulated Moon crossing the simulated Sun)', () => {
-  test.beforeEach(async ({ page }) => { await resetSimulators(page) })
+  // a tracking mount keeps the simulated Sun where it is: untracked it drifts 15 px a second, and on a slow machine a minute-long test sees it reach the
+  // edge of the frame, where a cut disc can never be seen whole again (CI)
+  test.beforeEach(async ({ page }) => {
+    await resetSimulators(page)
+    expect((await page.request.post('/api/mount/tracking', { data: { enabled: true } })).ok()).toBe(true)
+  })
   test.afterEach(async ({ page }) => {
     await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: 0 } })
     await page.request.put('/api/optics', { data: { focal_length_mm: null, focal_multiplier: 1, pixel_size_um: null, binning: 1 } })
