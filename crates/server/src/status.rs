@@ -561,6 +561,8 @@ pub struct Status {
     pub power_off: Option<PowerOffStatus>,
     /// The permission to power the Pi off is installed (the package's polkit rule): without it the switch is greyed with the reason.
     pub power_off_available: bool,
+    /// Switch the camera's cooler off (the gentle warm-up first) when a recording finishes by itself, without powering the Pi off.
+    pub cooler_off_when_done: bool,
     /// A rehearsal of an eclipse on the simulated camera, while one runs.
     pub rehearsal: Option<RehearsalStatus>,
     pub guide_params: GuideParamsStatus,
@@ -608,6 +610,7 @@ impl Default for Status {
             rehearsal: None,
             power_off: None,
             power_off_available: false,
+            cooler_off_when_done: false,
             eclipse_settings: EclipseSettings { mode: "auto", trace: true, trace_running: false, keyframes: 0 },
             session_log: SessionLogStatus { lost_frames: true, lost_saved: 0, enabled: false, lines: 0, frames: 0, bytes: 0, file: None },
             roi: None,

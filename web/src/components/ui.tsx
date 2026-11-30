@@ -161,11 +161,13 @@ export function afterText(status: Status | null | undefined): string {
   if (!c || !['sequence', 'bursts'].includes(c.state)) return ''
   const off = !!status?.power_off
   const home = !!c.home_when_done || (off && !!status?.mount) // powering off sends the mount home first
-  if (!home && !off) return ''
+  const cooler = !!status?.camera?.cooler?.available && status.camera.cooler.on && (off || !!status.cooler_off_when_done) // and switches a cooler that is on off
+  if (!home && !off && !cooler) return ''
+  const things = [home && 'the mount goes home', cooler && 'the cooler is warmed up and switched off', off && 'the Pi powers off'].filter(Boolean) as string[]
   // a sequence ends at its frame count; a series of bursts at its number of bursts (the frames of one burst are not the end of the series)
   const endsBySelf = c.state === 'sequence' ? c.total != null || (c.eta_s != null && c.eta_s > 0) : c.bursts_total != null
-  if (!endsBySelf) return ` · set to ${[home && 'send the mount home', off && 'power the Pi off'].filter(Boolean).join(' and ')} when it finishes by itself, but it runs until you stop it (a stop does neither)`
-  return ` · then ${[home && 'the mount goes home', off && 'the Pi powers off'].filter(Boolean).join(', then ')}`
+  if (!endsBySelf) return ` · set to do something when it finishes by itself (${things.join(', then ')}), but it runs until you stop it (a stop does none of it)`
+  return ` · then ${things.join(', then ')}`
 }
 
 export function endsText(seconds: number): string {

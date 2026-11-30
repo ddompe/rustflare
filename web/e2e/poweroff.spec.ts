@@ -58,10 +58,30 @@ test.describe('Power off the Pi when the recording finishes by itself', () => {
     expect((await page.request.put('/api/power-off-when-done', { data: { enabled: true } })).ok()).toBe(true)
     await expect(page.getByText(/then the mount goes home, then the Pi powers off/).first()).toBeVisible({ timeout: 10_000 })
     await stopCapture(page)
-    // a series of bursts with no end never finishes by itself, and a stop does neither: it says that instead of promising
+    // a series of bursts with no end never finishes by itself, and a stop does none of it: it says that instead of promising
     await page.request.put('/api/power-off-when-done', { data: { enabled: false } })
     expect((await page.request.post('/api/capture/bursts', { data: { name: 'after-open', frames: 5, interval_s: 6, format: 'ser', home_when_done: true } })).ok()).toBe(true)
-    await expect(page.getByText(/runs until you stop it \(a stop does neither\)/).first()).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText(/runs until you stop it \(a stop does none of it\)/).first()).toBeVisible({ timeout: 15_000 })
+  })
+
+  test('with a cooled camera: a switch for the cooler alone, armed for one recording', async ({ page }) => {
+    test.setTimeout(60_000)
+    // the uncooled simulated camera has no such switch
+    await page.goto('/')
+    await page.getByRole('tab', { name: /^Record/ }).click()
+    await expect(page.getByRole('switch', { name: /Switch the camera's cooler off when the recording finishes by itself/ })).toHaveCount(0)
+    // a cooled one has it
+    await page.request.post('/api/camera/close')
+    expect((await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim_cooled' } })).ok()).toBe(true)
+    const sw = page.getByRole('switch', { name: /Switch the camera's cooler off when the recording finishes by itself/ })
+    await expect(sw).toBeVisible({ timeout: 15_000 })
+    await sw.click()
+    await expect(sw).toBeChecked()
+    expect(((await (await page.request.get('/api/status')).json()) as { cooler_off_when_done: boolean }).cooler_off_when_done).toBe(true)
+    await sw.click()
+    await expect(sw).not.toBeChecked()
+    await page.request.post('/api/camera/close')
+    await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } })
   })
 })
 

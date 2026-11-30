@@ -41,6 +41,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/focuser/halt", post(|s| run(s, Command::FocuserHalt)))
         .route("/api/focuser/save-position", post(|s| run(s, Command::FocuserSavePosition)))
         .route("/api/power-off-when-done", put(power_off_put))
+        .route("/api/cooler-off-when-done", put(cooler_off_put))
         .route("/api/eclipse", put(eclipse_put))
         .route("/api/eclipse/next", get(eclipse_next))
         .route("/api/eclipse/rehearsal", post(eclipse_rehearsal))
@@ -189,6 +190,10 @@ async fn focuser_move(s: State<AppState>, Json(b): Json<FocuserMoveBody>) -> Res
 
 #[derive(Deserialize)]
 struct PowerOffBody { enabled: bool }
+/// Arms or disarms switching the camera's cooler off (the gentle warm-up first) when a recording finishes by itself.
+async fn cooler_off_put(s: State<AppState>, Json(b): Json<PowerOffBody>) -> Res {
+    run(s, Command::SetCoolerOffWhenDone { enabled: b.enabled }).await
+}
 /// Arms or disarms powering the Pi off when a recording finishes by itself.
 async fn power_off_put(s: State<AppState>, Json(b): Json<PowerOffBody>) -> Res {
     run(s, Command::SetPowerOff { enabled: b.enabled }).await
