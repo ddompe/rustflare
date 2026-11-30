@@ -93,12 +93,17 @@ pub fn landing_page(host: &str, https_port: u16) -> String {
 <style>body{{font:17px/1.5 -apple-system,system-ui,sans-serif;background:#0d0c0b;color:#eee;margin:0;padding:1.2rem;max-width:34rem}}h1{{color:#ff7a3d;margin:.2rem 0}}a.b{{display:block;background:#ff7a3d;color:#1a0b00;padding:.9rem 1rem;border-radius:10px;text-align:center;font-weight:700;text-decoration:none;margin:.8rem 0}}li{{margin:.5rem 0}}.m{{color:#aaa}}code{{background:#222;padding:.1rem .3rem;border-radius:4px}}</style>
 <h1>RustFlare</h1><p id="st" class="m">Checking the secure connection&hellip;</p>
 <a class="b" href="https://{host}:{https_port}/">Open RustFlare (https)</a>
-<div id="help" style="display:none"><p><b>This phone does not trust the RustFlare certificate yet.</b> Do these once:</p><ol>
+<div id="help" style="display:none"><p><b>This phone does not trust the RustFlare certificate yet.</b> Do these once:</p>
+<ol id="android" style="display:none">
+<li><a href="/rustflare-ca.crt">Download the certificate</a> in Chrome (tap Download anyway). Your phone needs a screen lock (PIN, pattern or password) for the next step.</li>
+<li>Settings &rsaquo; Security &amp; privacy &rsaquo; More security &amp; privacy &rsaquo; <b>Encryption &amp; credentials</b> &rsaquo; <b>Install a certificate</b> &rsaquo; <b>CA certificate</b> &rsaquo; Install anyway, then pick <b>rustflare-ca.crt</b> in Downloads. <span class="m">(Samsung: Settings &rsaquo; Security and privacy &rsaquo; More security settings &rsaquo; Install from device storage &rsaquo; CA certificate. Opening the file from Downloads does not install it.)</span></li>
+<li>Come back to this page: it continues by itself. If the page does not open by its name, use the Pi's IP address.</li></ol>
+<ol id="ios">
 <li><a href="/rustflare-ca.crt">Download the certificate</a> and tap Allow.</li>
 <li>Settings &rsaquo; <b>Profile Downloaded</b> &rsaquo; Install.</li>
 <li>Settings &rsaquo; General &rsaquo; About &rsaquo; <b>Certificate Trust Settings</b> &rsaquo; switch on <b>RustFlare local CA</b>. <span class="m">(Installing is not enough: this switch is the step that is usually missed.)</span></li>
 <li>Come back to this page: it continues by itself.</li></ol></div>
-<script>fetch("https://{host}:{https_port}/rustflare-probe",{{mode:"no-cors",cache:"no-store"}}).then(function(){{st.textContent="Secure connection works, opening…";location.replace("https://{host}:{https_port}/")}}).catch(function(){{st.textContent="Secure connection failed from this browser.";help.style.display="block"}})</script>"##)
+<script>if(/Android/i.test(navigator.userAgent)){{ios.style.display="none";android.style.display="block"}}fetch("https://{host}:{https_port}/rustflare-probe",{{mode:"no-cors",cache:"no-store"}}).then(function(){{st.textContent="Secure connection works, opening…";location.replace("https://{host}:{https_port}/")}}).catch(function(){{st.textContent="Secure connection failed from this browser.";help.style.display="block"}})</script>"##)
 }
 
 #[cfg(test)]
@@ -131,5 +136,14 @@ mod tests {
         assert!(p.contains("https://astropi.local:8443/") || p.contains("astropi.local"), "{p}");
         assert!(!p.contains("\"><script>"), "the host must not be able to inject markup");
         assert!(p.contains("/rustflare-ca.crt") && p.contains("Certificate Trust Settings"));
+    }
+
+    #[test]
+    fn the_landing_page_has_the_android_steps_and_shows_them_to_an_android_browser_only() {
+        let p = landing_page("astropi.local", 8443);
+        assert!(p.contains("Install a certificate") && p.contains("CA certificate") && p.contains("screen lock"));
+        assert!(p.contains("/Android/i.test(navigator.userAgent)"), "the script picks the steps by the browser");
+        // the iPhone steps are the default, the Android ones are hidden until the script shows them
+        assert!(p.contains("<ol id=\"android\" style=\"display:none\">") && p.contains("<ol id=\"ios\">"));
     }
 }
