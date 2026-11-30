@@ -3524,7 +3524,8 @@ impl Engine {
         if self.status.cooler_off_when_done != cooler_armed { self.status.cooler_off_when_done = cooler_armed; self.publish(); }
         let Some(po) = self.power_off.as_ref() else {
             if self.status.power_off.is_some() { self.status.power_off = None; }
-            self.status.power_off_available = power_off_available();
+            let available = power_off_available();
+            if self.status.power_off_available != available { self.status.power_off_available = available; self.publish(); }
             return;
         };
         let now = Instant::now();
