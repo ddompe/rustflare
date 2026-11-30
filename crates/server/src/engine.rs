@@ -7057,7 +7057,8 @@ mod power_tests {
         assert!(h.call(Command::SetPowerSettings { patch: json!({ "keep_awake": "sometimes" }) }).await.is_err());
         assert!(h.call(Command::SetPowerSettings { patch: json!({ "nonsense": 1 }) }).await.unwrap_err().contains("not a power setting"));
         assert!(h.call(Command::SetPowerSettings { patch: json!({ "low_battery_percent": 0 }) }).await.is_err());
-        // the hook is for the simulated camera only
+        // the hook is for the simulated camera only (the capture must have finished flushing before the camera closes)
+        until(&h, 30.0, "the capture is idle", |s| s.capture.state == "idle").await;
         h.call(Command::CloseCamera).await.unwrap();
         assert!(h.call(hw(true, true)).await.unwrap_err().contains("simulated camera"));
         let _ = std::fs::remove_dir_all(dir);
