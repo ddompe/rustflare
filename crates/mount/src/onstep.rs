@@ -99,11 +99,43 @@ pub fn probe(device: &str) -> Option<String> {
         if let Ok(r) = send(&mut port, ":GVP#", Reply::Hash) {
             if is_onstep(&String::from_utf8_lossy(&r)) {
                 let v = send(&mut port, ":GVN#", Reply::Hash).ok().map(|v| String::from_utf8_lossy(&v).trim().to_string()).unwrap_or_default();
-                return Some(if v.is_empty() { "OnStep".into() } else { format!("OnStep {v}") });
+                let hw = read_hardware(&mut port);
+                let base = if v.is_empty() { "OnStep".to_string() } else { format!("OnStep {v}") };
+                return Some(if hw.is_empty() { base } else { format!("{base} {hw}") });
             }
         }
     }
     None
+}
+
+/// Which hardware an OnStep controller is, from what it says about itself: `:GVH#` is the pinmap (the board design: `SAL-XB1` is the ML Astro SAL's) and
+/// `:GVC#` the product description the maker set in the firmware's configuration. Mounts that run the same firmware are told apart by these two strings,
+/// and both go into the mount's name so the catalogue can match on either. `None` for a board that is not in the table: it is then shown by its strings.
+fn known_hardware(pinmap: &str, description: &str) -> Option<&'static str> {
+    let text = format!("{pinmap} {description}").to_ascii_lowercase();
+    // (a token of the pinmap or the description, the mount's name)
+    const KNOWN: [(&str, &str); 4] = [("sal-xb1", "ML Astro SAL"), ("ml astro", "ML Astro SAL"), ("u-way", "U-Way"), ("uway", "U-Way")];
+    KNOWN.iter().find(|(token, _)| text.contains(token)).map(|(_, name)| *name)
+}
+
+/// The name shown for a controller: the hardware when it is known, else what it says, with the pinmap in brackets: `ML Astro SAL (SAL-XB1)`.
+fn hardware_label(pinmap: &str, description: &str) -> String {
+    let (pinmap, description) = (pinmap.trim(), description.trim());
+    let main = known_hardware(pinmap, description).map(String::from).or_else(|| (!description.is_empty()).then(|| description.to_string()));
+    match (main, pinmap.is_empty()) {
+        (Some(m), false) if !m.eq_ignore_ascii_case(pinmap) => format!("{m} ({pinmap})"),
+        (Some(m), _) => m,
+        (None, false) => pinmap.to_string(),
+        (None, true) => String::new(),
+    }
+}
+
+/// Asks `:GVC#` and `:GVH#` (OnStepX; an older OnStep may not answer, which is not an error) and gives the hardware label.
+fn read_hardware<T: Port>(port: &mut T) -> String {
+    let ask = |port: &mut T, c: &str| send(port, c, Reply::Hash).ok().map(|v| String::from_utf8_lossy(&v).trim().to_string()).unwrap_or_default();
+    let description = ask(port, ":GVC#");
+    let pinmap = ask(port, ":GVH#");
+    hardware_label(&pinmap, &description)
 }
 
 fn is_onstep(product: &str) -> bool {
@@ -119,7 +151,9 @@ impl<P: Port> OnStep<P> {
             return Err(Error::Mount(format!("an OnStep controller answers :GVP# with its product name (On-Step), this answered {product:?}")));
         }
         let version = send(&mut port, ":GVN#", Reply::Hash).ok().map(|v| String::from_utf8_lossy(&v).trim().to_string()).unwrap_or_default();
-        let mut m = OnStep { port, name: if version.is_empty() { "OnStep".into() } else { format!("OnStep {version}") }, device: device.into(), tracking: false };
+        let hw = read_hardware(&mut port);
+        let base = if version.is_empty() { "OnStep".to_string() } else { format!("OnStep {version}") };
+        let mut m = OnStep { port, name: if hw.is_empty() { base } else { format!("{base} {hw}") }, device: device.into(), tracking: false };
         // do not force a state: ask what the mount is doing now
         if let Ok(s) = m.state() {
             m.tracking = s.tracking.unwrap_or(false);
@@ -314,11 +348,12 @@ impl<P: Port> Mount for OnStep<P> {
         self.cmd(":Q#")
     }
 
-    /// A read-only question by name, for diagnosing: `GU` (status), `GE` (the last command error), `GVN` (firmware version), `Gm` (the pier side).
+    /// A read-only question by name, for diagnosing: `GU` (status), `GE` (the last command error), `GVN` (firmware version), `GVC` (the product
+    /// description), `GVH` (the pinmap: which board), `GVD` and `GVT` (build date and time), `Gm` (the pier side).
     fn query(&mut self, what: &str) -> Result<String> {
         match what {
-            "GU" | "GE" | "GVN" | "GVP" | "Gm" | "GW" => self.get(&format!(":{what}#")),
-            other => Err(Error::Invalid(format!("{other} is not one of the questions allowed: GU, GE, GVN, GVP, Gm, GW"))),
+            "GU" | "GE" | "GVN" | "GVP" | "GVM" | "GVC" | "GVH" | "GVD" | "GVT" | "Gm" | "GW" => self.get(&format!(":{what}#")),
+            other => Err(Error::Invalid(format!("{other} is not one of the questions allowed: GU, GE, GVN, GVP, GVM, GVC, GVH, GVD, GVT, Gm, GW"))),
         }
     }
 }
@@ -478,7 +513,7 @@ mod tests {
 
     /// A mount that answered `:GVP#`, `:GVN#` and `:GU#` with `status`, then the replies in `extra`.
     fn mount_with(status: &str, extra: &str) -> OnStep<Mock> {
-        OnStep::new(Mock { stale: VecDeque::new(), written: String::new(), replies: format!("On-Step#4.24o#{status}#{extra}").bytes().collect() }, "mock").unwrap()
+        OnStep::new(Mock { stale: VecDeque::new(), written: String::new(), replies: format!("On-Step#4.24o###{status}#{extra}").bytes().collect() }, "mock").unwrap()
     }
 
     fn mount(extra: &str) -> OnStep<Mock> { mount_with("nNpAH", extra) }
@@ -487,8 +522,25 @@ mod tests {
     fn identifies_the_controller_first_and_reads_the_state_without_changing_it() {
         let m = mount("");
         assert_eq!(m.info(), "OnStep 4.24o on mock");
-        assert_eq!(m.port.written, ":GVP#:GVN#:GU#");
+        assert_eq!(m.port.written, ":GVP#:GVN#:GVC#:GVH#:GU#");
         assert!(!m.tracking);
+    }
+
+    #[test]
+    fn mounts_that_run_the_same_firmware_are_told_apart_by_their_pinmap_and_description() {
+        // the ML Astro SAL's board design is the pinmap SAL-XB1 (OnStepX Models.h)
+        let m = OnStep::new(Mock { stale: VecDeque::new(), written: String::new(), replies: "On-Step#10.24c#SAL-33#SAL-XB1#nNpAH#".bytes().collect() }, "mock").unwrap();
+        assert_eq!(m.info(), "OnStep 10.24c ML Astro SAL (SAL-XB1) on mock");
+        // a board that is not in the table is shown by what it says, and both strings are in the name for the catalogue to match on
+        let m = OnStep::new(Mock { stale: VecDeque::new(), written: String::new(), replies: "On-Step#10.24c#Acme EQ-9#MaxESP3#nNpAH#".bytes().collect() }, "mock").unwrap();
+        assert_eq!(m.info(), "OnStep 10.24c Acme EQ-9 (MaxESP3) on mock");
+        // a description that names the mount is enough
+        assert_eq!(hardware_label("MaxESP4", "U-Way 17"), "U-Way (MaxESP4)");
+        assert_eq!(hardware_label("", "U-Way 17"), "U-Way");
+        // the pinmap alone, and nothing at all (an older OnStep does not answer)
+        assert_eq!(hardware_label("MaxPCB3", ""), "MaxPCB3");
+        assert_eq!(hardware_label("", ""), "");
+        assert_eq!(known_hardware("JTW MANTICORE v1.0", ""), None);
     }
 
     #[test]
@@ -522,7 +574,7 @@ mod tests {
         let mut m = mount("06:15.5#+89*59#");
         let (ra, dec) = m.equatorial().unwrap().unwrap();
         assert!((ra - (6.0 + 15.5 / 60.0)).abs() < 1e-9 && (dec - 89.98333).abs() < 1e-4, "{ra} {dec}");
-        assert_eq!(m.port.written, ":GVP#:GVN#:GU#:GR#:GD#");
+        assert_eq!(m.port.written, ":GVP#:GVN#:GVC#:GVH#:GU#:GR#:GD#");
     }
 
     #[test]
