@@ -47,6 +47,8 @@ The AM3 can run equatorial or alt-az; RustFlare calls the axes *primary/secondar
 (0.25× … 1440× sidereal; the Aim tab builds its speed list from the driver), pulse guiding. Guide rate is clamped to the mount's 0.1–0.9× range; the mount has one rate for both axes.
 The mount can also be connected over **Bluetooth** (Aim tab: Connection > Bluetooth > Scan for mounts; [ADR 0015](../adr/0015-ble-mount-transport.md)). Press the mount's pairing button and close the ZWO phone app first; the Pi needs `bluez` (a Recommends of the package). The Bluetooth link is verified on a real AM3 (see Status below). Protocol notes for developers: [ZWO mount Bluetooth protocol](../project/zwo-ble-protocol.md).
 
+**Sync** (`:Sr`, `:Sd`, then `:CM#`, from ZWO's serial protocol v2.1; the mount answers `N/A#` or `e<code>#`, for example e8 after tracking past the meridian) is built and mock-tested, not yet tried on a real mount.
+
 !!! note "Status"
     Verified on a real ZWO AM3 over USB and Bluetooth: connect, tracking, nudge, Send home and Go to Sun. Other models (AM3N, AM5, AM5N) probably behave the same but have not been tried. Guiding on a real sky and the meridian flip assist are not yet verified.
 
@@ -68,6 +70,34 @@ What works through the protocol: Go to (`:MS1#`, falling back to the counterweig
 - **ZWO AM3/AM5**: the clock only, from `:GAST#` (`MM/DD/YY&HH:MM:SS&+06:00#RA&Dec#flags#`). The date and time are the mount's **local** time and the offset has the opposite sign to the usual one (`+06:00` is UTC-6). No command that reads the mount's site back is documented in this repository, so latitude and longitude are reported as unknown rather than guessed.
 - The clock and place are read on connecting and every 30 s. Writing is `set_site_time` (ZWO `:SMGE#` and `:SMTI#`; iOptron `:SG`, `:SDS`, `:SUT`, `:SLO`, `:SLA`, `:SHE`); the Aim tab button, `POST /api/mount/sync-site-time` and the automatic send after connecting (`PUT /api/mount/auto-site-time`, on by default, only with a synchronised Pi clock, a saved site and a mount that is not moving) send the Pi's saved site and clock and read them back. They move nothing.
 - Tolerances (`crates/server/src/sitetime.rs`): the clock differs above 5 s, the place above 0.05 degrees of arc (longitude wraps at 180).
+
+## OnStep and OnStepX mounts (ML Astro SAL, Juwei and others)
+
+Driver name `onstep` (Aim tab > Mount). Mounts whose controller runs OnStep or OnStepX, over its USB serial port (a CH340 or CP210x adapter): the ML Astro SAL-33, the JUWEI-17 and JUWEI-14 harmonic mounts, and home-built controllers. **Find my mount** asks `:GVP#` (the answer is *On-Step*) at 9600 baud and then 115200. **One driver, one command set**: mounts that run the same firmware are told apart by what the controller says about itself, its hardware (the pinmap, `:GVH#`; the SAL's is `SAL-XB1`) and the product description its maker set (`:GVC#`); both appear in the mount's name and decide which catalogue entry (the specs card) it gets. `scripts/probe-onstep.py` is a read-only probe that prints them.
+
+Through the protocol: Go to (`:Sr`, `:Sd`, `:MS#`, with the controller's own refusal reasons shown), **Sync** (`:CM#`), tracking on and off at the sidereal, lunar and solar rates, the slew pad (rate presets), pulse guiding (`:Mg`), Send home (`:hC#`), the mount's status and position, and the site and time (the longitude is sent west positive, as OnStepX reads it).
+
+!!! note "Status: never tried on a real mount"
+    Written from the OnStepX command reference and checked against the OnStepX source (`Site.cpp`, `Goto.command.cpp`, `Guide.command.cpp`), tested against a mock port. Park and the pier side are not used yet. The first things to check on a real mount are the baud rate and the guide rate ([hardware checklist](../project/hardware-checklist.md)). The JUWEI-17 of one reported unit runs the older OnStep 4.24: the same command family.
+
+## Sky-Watcher mounts (beta)
+
+Driver name `skywatcher`: mounts that speak Sky-Watcher's motor controller protocol (the one EQMOD uses): EQ6, HEQ5, AZ-EQ6, EQ8 and the Wave, over a USB serial port, **German equatorial use only**. The motor boards only count steps, so the driver keeps a two-offset pointing model (start the mount at its home, counterweight down and the telescope at the pole, or press **Sync** once) and needs the site and time, which the app sends. Go to is refused below 5 degrees of altitude. Wi-Fi (UDP 11880) and alt-azimuth are not supported.
+
+!!! note "Status: never tried on a real mount"
+    Written from Sky-Watcher's *Motor Controller Command Set* and tested against a mock port. The direction of the RA counts, the baud rate and the brake point of a Go to are the first things to check ([hardware checklist](../project/hardware-checklist.md); research in [research-skywatcher.md](../project/research-skywatcher.md)).
+
+## Focusers
+
+The **Focus** tab drives an electronic focuser: the position, moves, **Autofocus** (with a finer second pass) and a saved in-focus position per optical setup.
+
+- **ZWO EAF** (driver `eaf`): a USB HID device, through ZWO's `libEAFFocuser` (the libasi package), loaded at run time. Verified on a real EAF, including an autofocus on Saturn.
+- **Gemini Astro focuser** (Gemini EAF, driver `gemini`; beta): a CH340 USB serial device, found among the serial ports, speaking the MyFocuserPro2 protocol that INDI's driver for it uses. **Never tried on a real unit**; if it does not answer, `scripts/probe-gemini-eaf.py` and [issue #185](https://github.com/ddompe/rustflare/issues/185) say what to send back.
+- `simulator`: blurs the simulated camera away from its best position.
+
+## Agents and scripts
+
+The Pi describes its own API (OpenAPI 3.1) and an MCP server lets an agent monitor and debug it: see [Monitoring and debugging with an agent](agents.md).
 
 ## Simulators
 

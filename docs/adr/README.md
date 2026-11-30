@@ -31,4 +31,5 @@ an accepted record: supersede it with a new one and link both ways.
 | [0023](0023-mount-site-and-time-sync.md) | The mount's own site and time: read back, compare, send | Accepted |
 | [0024](0024-file-layout-and-calibration-catalog.md) | A self-describing file layout, a calibration library per camera and a catalog per folder | Accepted (step 1 built) |
 | [0025](0025-focuser-and-the-focus-tab.md) | A focuser trait, a Focus tab, a position per optical setup, no moves while recording, a sweep autofocus | Accepted (simulators only) |
-| [0026](0026-eclipse-mode-and-the-trace.md) | Eclipse mode (auto, off, force), a start rule, the ephemeris as a gate and a prior, and a debug trace collected by itself | Accepted (simulators only) |
+| [0026](0026-eclipse-mode-and-the-trace.md) | Eclipse mode (auto, off, force), a start rule, the ephemeris as a gate and a prior, and a debug trace collected by itself | Accepted (simulators only)
+| [0027](0027-api-description-and-agents.md) | The Pi serves an OpenAPI description with a safety tag on every operation, and an MCP server built on it offers read and debug by default | Accepted (tried on the Pi read-only; no real MCP client yet) |

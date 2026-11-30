@@ -28,7 +28,7 @@ For the person using the app at the telescope. Task by task, in plain language. 
 
 Look-up material: what hardware works, what the files contain, settings and numbers.
 
-- [Hardware](reference/hardware.md): supported cameras and mounts
+- [Hardware](reference/hardware.md): supported cameras, mounts and focusers
 - [Capture formats and storage](reference/capture-formats.md), [File formats](reference/file-formats.md)
 - [Device images](reference/device-images.md): the photos in the device catalog
 - [Tracking and guiding concepts](reference/tracking-and-guiding.md)
