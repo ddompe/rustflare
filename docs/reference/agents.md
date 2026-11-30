@@ -35,7 +35,7 @@ Resources the agent can read at once: `rustflare://status`, `rustflare://events`
 
 When a session went wrong, the agent should read, in this order:
 
-1. **`GET /api/status`**: `error` and `notices` say what the recorder itself complains about; `capture.state` and `capture` the recording; `camera` (the temperature, the frame rate, `stats` of drops); `mount` (tracking, slewing, the link); `guiding.state`, `guiding.error_px`, `guiding.held`, `guiding.dead_reckoning` and `tracking.lost`; `eclipse` and `occluder` during an eclipse.
+1. **`GET /api/status`**: `error` and `notices` say what the recorder itself complains about; `capture.state`, `capture.dropped`, `capture.frames_lost`, `capture.disk_mb_s` and `capture.buffer_queued` the recording and whether the drive keeps up; `camera.fps`, `camera.temperature_c` and `camera.usb` the camera; `mount` (tracking, slewing, the link); `guiding.state`, `guiding.error_px`, `guiding.held`, `guiding.dead_reckoning` and `tracking.lost`; `eclipse` and `occluder` during an eclipse.
 2. **`GET /api/debug/events`**: the recorder's own log of what happened and when (`capture_start`, `capture_end`, `tracking_lost`, `guiding_start`, `guiding_stop`, camera errors, a mount that stopped answering, the power-off phases).
 3. **`GET /api/debug/mount`**: every mount command and its answer with times, for a mount that did something nobody asked for.
 4. **`GET /api/debug/state`** and **`GET /api/debug/logs`** (then `/files/<path>` for a day's logs): the engine's internal state and the logs on the capture drive.
