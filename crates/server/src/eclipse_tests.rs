@@ -589,3 +589,25 @@ async fn annular_eclipse_rehearsal() {
     assert!(h.status.borrow().camera.as_ref().unwrap().controls.iter().any(|c| c.id == "sim_moon_ratio" && (c.value - 1.1).abs() < 1e-6));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Issue #134, the exposure change at second contact: in totality the exposure is raised to see the corona (here 40 times) and brought back before the
+/// Moon moves on. The picture is bright again while the Sun is still covered, and dark again with a brighter exposure after: the darkness rules must not
+/// take the corona for the Sun, lose the guider, or fail to find the Sun after third contact.
+#[tokio::test]
+#[ignore = "long (about 5 minutes): run in CI with --ignored; cargo test eclipse_whole -- --ignored --nocapture"]
+async fn eclipse_whole_with_an_exposure_change_in_totality() {
+    let (h, sky, dir) = start().await;
+    guided_sun(&h).await;
+    // 80 s lead, 50 s ingress, 30 s of totality (the change is made 8 s into it and undone 14 s later), 50 s egress, 25 s tail
+    let (h2, normal) = (h.clone(), h.status.borrow().camera.as_ref().and_then(|c| c.controls.iter().find(|c| c.id == "exposure_us").map(|c| c.value)).unwrap_or(2000.0));
+    let change = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs_f64(80.0 + 50.0 + 8.0)).await;
+        h2.call(Command::SetControl { id: "exposure_us".into(), value: normal * 40.0 }).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(14)).await;
+        h2.call(Command::SetControl { id: "exposure_us".into(), value: normal }).await.unwrap();
+    });
+    let rows = eclipse(&h, &sky, 80.0, 50.0, 30.0, 50.0, 25.0).await;
+    let _ = change.await;
+    assert_held(&rows, "a total eclipse with the exposure raised in totality");
+    let _ = std::fs::remove_dir_all(dir);
+}
