@@ -46,14 +46,16 @@ name = "rustflare"
 maintainer = "Rustflare contributors"
 copyright = "2026, Rustflare contributors (portions Filip Szczerek, MIT)"
 license-file = ["../../LICENSE", "0"]
-extended-description = "Headless web-controlled solar and planetary imaging: Player One and ZWO cameras, ZWO and iOptron mounts, tracking, guiding, flats."
+extended-description = "Headless web-controlled solar and planetary imaging for a Raspberry Pi or an x86-64 Linux computer: Player One and ZWO cameras, ZWO, iOptron, OnStep and Sky-Watcher mounts, tracking, guiding, flats."
 section = "science"
 priority = "optional"
-depends = "libc6 (>= 2.36), libusb-1.0-0, python3, curl, ca-certificates"
-recommends = "libasi, bluez"
+depends = "libc6 (>= 2.35), libusb-1.0-0, python3, curl, ca-certificates"
+# libasi (ZWO cameras and the EAF) is in Debian non-free and Ubuntu multiverse; bluez is for a Bluetooth mount; avahi-daemon gives the <name>.local address
+recommends = "libasi, bluez, avahi-daemon"
 maintainer-scripts = "../../packaging/"
 conf-files = ["/etc/default/rustflare"]
 assets = [
+  ["../../packaging/10-cpu-pinning.conf.example", "usr/share/rustflare/", "644"],
   ["target/release/rustflare-server", "opt/rustflare/", "755"],
   ["target/release/libPlayerOneCamera.so.3", "opt/rustflare/", "755"],
   ["../../web/dist/**/*", "opt/rustflare/web/", "644"],

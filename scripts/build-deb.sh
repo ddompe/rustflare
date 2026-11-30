@@ -1,25 +1,33 @@
 #!/usr/bin/env bash
-# Cross-compile Rustflare for a Raspberry Pi (arm64) and build the .deb into ./dist/
+# Cross-compile Rustflare for a Raspberry Pi (arm64, the default) or an x86-64 Linux computer (amd64) and build the .deb into ./dist/
 #
-# Needs: rustup target aarch64-unknown-linux-gnu, zig, cargo-zigbuild, cargo-deb, node+npm
-#   rustup target add aarch64-unknown-linux-gnu
+# Needs: the rustup target of the architecture, zig, cargo-zigbuild, cargo-deb, node+npm
+#   rustup target add aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
 #   cargo install --locked cargo-zigbuild cargo-deb      (zig: https://ziglang.org/download/ or `pip install ziglang`)
-# Usage: scripts/build-deb.sh [--skip-web] [--version X.Y.Z-N]
+# Usage: scripts/build-deb.sh [--arch arm64|amd64] [--skip-web] [--version X.Y.Z-N]
+# SHA256SUMS in dist/ covers every package there, so building both architectures into one folder gives one checksum file.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-TARGET=aarch64-unknown-linux-gnu
-GLIBC=2.36        # Raspberry Pi OS bookworm and newer
+ARCH=arm64
+GLIBC=2.35        # Debian 12, Ubuntu 22.04, Raspberry Pi OS bookworm and newer (an older glibc target also runs on newer systems)
 SKIP_WEB=0
 VERSION=""
 while [ $# -gt 0 ]; do
   case "$1" in
+    --arch) ARCH="$2"; shift ;;
     --skip-web) SKIP_WEB=1 ;;
     --version) VERSION="$2"; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
   shift
 done
+
+case "$ARCH" in
+  arm64) TARGET=aarch64-unknown-linux-gnu ;;
+  amd64) TARGET=x86_64-unknown-linux-gnu ;;
+  *) echo "unknown architecture $ARCH (arm64 or amd64)" >&2; exit 2 ;;
+esac
 
 if [ "$SKIP_WEB" = 0 ]; then
   (cd web && npm ci --no-audit --no-fund && npm run build)
@@ -52,5 +60,5 @@ DEB_ARGS=(--no-build --no-strip --target "$TARGET" -p rustflare-server --output 
 [ -n "$VERSION" ] && DEB_ARGS+=(--deb-version "$VERSION")
 cargo deb "${DEB_ARGS[@]}"
 
-(cd dist && for f in rustflare_*_arm64.deb; do sha256sum "$f" 2>/dev/null || shasum -a 256 "$f"; done > SHA256SUMS)
+(cd dist && for f in rustflare_*.deb; do sha256sum "$f" 2>/dev/null || shasum -a 256 "$f"; done > SHA256SUMS)
 ls -la dist
