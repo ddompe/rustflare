@@ -136,7 +136,7 @@ pub enum Command {
     /// Remember the focuser's position for the active optical setup.
     FocuserSavePosition,
     /// Sweep the focuser across `span` steps either side of where it is in `points` steps, score each with the focus assist and go to the peak.
-    AutofocusStart { span: Option<u32>, points: Option<u32> },
+    AutofocusStart { span: Option<u32>, points: Option<u32>, bursts: Option<u32> },
     AutofocusStop,
     /// Eclipse mode (`auto`, `off`, `force`) and the automatic eclipse trace.
     SetEclipse { mode: Option<String>, trace: Option<bool> },
@@ -425,6 +425,8 @@ struct AutoFocus {
     phase_since: Instant,
     best: Option<u32>,
     message: String,
+    /// Focus bursts averaged at each point (more of them for a finer pass: seeing averages out).
+    bursts: usize,
 }
 
 #[derive(Copy, Clone, PartialEq)]
@@ -1768,7 +1770,7 @@ impl Engine {
                 self.publish();
                 Ok(json!({ "setup": name, "position": pos }))
             }
-            Command::AutofocusStart { span, points } => {
+            Command::AutofocusStart { span, points, bursts } => {
                 self.require_no_recording("autofocus does not start")?;
                 if self.autofocus.is_some() { return Err("autofocus is already running".into()); }
                 if self.camera.is_none() { return Err("no camera open: autofocus judges the picture".into()); }
@@ -1792,7 +1794,7 @@ impl Engine {
                     self.status.focus = FocusStatus { enabled: true, ..Default::default() };
                 }
                 self.event("autofocus_start", json!({ "from": pos, "lo": plan[0], "hi": plan[plan.len() - 1], "points": plan.len() }));
-                self.autofocus = Some(AutoFocus { start: pos, plan, idx: 0, phase: AfPhase::Moving, moves, points: vec![], t0: 0.0, phase_since: Instant::now(), best: None, message: "Moving to the start of the sweep".into() });
+                self.autofocus = Some(AutoFocus { start: pos, plan, idx: 0, phase: AfPhase::Moving, moves, points: vec![], t0: 0.0, phase_since: Instant::now(), best: None, message: "Moving to the start of the sweep".into(), bursts: bursts.map_or(AF_BURSTS, |b| (b as usize).clamp(1, 12)) });
                 self.autofocus_result = None;
                 self.refresh_focuser_status();
                 self.publish();
@@ -3737,7 +3739,7 @@ impl Engine {
             AfPhase::Measuring => {
                 let f = self.focus.as_ref().unwrap();
                 let fresh: Vec<[f64; 3]> = f.history.iter().filter(|h| h[0] > a.t0).copied().collect();
-                if fresh.len() >= AF_BURSTS {
+                if fresh.len() >= a.bursts {
                     let k = fresh.len() as f64;
                     let score = fresh.iter().map(|h| h[1]).sum::<f64>() / k;
                     let err = fresh.iter().map(|h| h[2]).fold(0.0, f64::max) / k.sqrt();
@@ -6200,17 +6202,17 @@ mod focuser_tests {
     #[tokio::test]
     async fn autofocus_sweeps_finds_the_peak_goes_there_from_below_and_refuses_what_it_should() {
         let (h, dir) = engine("af");
-        assert!(h.call(Command::AutofocusStart { span: None, points: None }).await.is_err());
+        assert!(h.call(Command::AutofocusStart { span: None, points: None, bursts: None }).await.is_err());
         h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
         // a tracking mount keeps the Sun in the scoring window (untracked, the simulated Sun drifts out of it in seconds)
         h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
         h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
         h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
         // the simulated telescope is in focus at 4300; the focuser starts at 4000
-        h.call(Command::AutofocusStart { span: Some(500), points: Some(9) }).await.unwrap();
+        h.call(Command::AutofocusStart { span: Some(500), points: Some(9), bursts: None }).await.unwrap();
         // while it runs, moving by hand is refused
         assert!(h.call(Command::FocuserMove { to: Some(4100), by: None }).await.unwrap_err().contains("autofocus is running"));
-        assert!(h.call(Command::AutofocusStart { span: None, points: None }).await.unwrap_err().contains("already running"));
+        assert!(h.call(Command::AutofocusStart { span: None, points: None, bursts: None }).await.unwrap_err().contains("already running"));
         let mut last = None;
         for _ in 0..600 {
             tokio::time::sleep(Duration::from_millis(250)).await;

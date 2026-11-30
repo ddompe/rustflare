@@ -230,11 +230,11 @@ async fn eclipse_next(s: State<AppState>, axum::extract::Query(q): axum::extract
 }
 
 #[derive(Deserialize)]
-struct AutofocusBody { span: Option<u32>, points: Option<u32> }
+struct AutofocusBody { span: Option<u32>, points: Option<u32>, bursts: Option<u32> }
 /// Sweeps the focuser across `span` steps either side of where it is (default 400) in `points` steps (default 9), scores each position with the
-/// focus assist and goes to the peak. The status (`focuser.autofocus`) follows it. Send `{}` for the defaults.
+/// focus assist (`bursts` of them averaged at each, default 2, up to 12: a finer pass uses more) and goes to the peak. The status (`focuser.autofocus`) follows it. Send `{}` for the defaults.
 async fn autofocus_start(s: State<AppState>, Json(b): Json<AutofocusBody>) -> Res {
-    run(s, Command::AutofocusStart { span: b.span, points: b.points }).await
+    run(s, Command::AutofocusStart { span: b.span, points: b.points, bursts: b.bursts }).await
 }
 
 #[derive(Deserialize)]
