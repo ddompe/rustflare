@@ -329,7 +329,7 @@ impl<P: Port> Mount for Ioptron<P> {
         self.guide_ms(a1, a2, (duration.as_millis() as u32).clamp(10, 99_999))
     }
 
-    /// `:SRn#` picks the moving rate, `:mw#`/`:me#` move RA+/RA-, `:ms#`/`:mn#` Dec+/Dec-; `:qR#` and `:qD#` stop one axis.
+    /// `:SRn#` picks the moving rate, `:mw#`/`:me#` move RA+/RA-, `:mn#`/`:ms#` Dec+/Dec- (north is positive, as on the other drivers and the pad's up arrow); `:qR#` and `:qD#` stop one axis.
     fn slew(&mut self, axis: Axis, speed: SlewSpeed) -> Result<()> {
         if speed.is_zero() {
             return self.set(if axis == Axis::Primary { ":qR#" } else { ":qD#" });
@@ -339,8 +339,8 @@ impl<P: Port> Mount for Ioptron<P> {
         self.cmd(match (axis, speed.positive()) {
             (Axis::Primary, true) => ":mw#",
             (Axis::Primary, false) => ":me#",
-            (Axis::Secondary, true) => ":ms#",
-            (Axis::Secondary, false) => ":mn#",
+            (Axis::Secondary, true) => ":mn#",
+            (Axis::Secondary, false) => ":ms#",
         })
     }
 
@@ -647,7 +647,8 @@ mod tests {
         m.port.written.clear();
         m.slew(Axis::Primary, SlewSpeed::Specific(RadPerSec(64.0 * SIDEREAL_RATE.0))).unwrap();
         m.slew(Axis::Secondary, SlewSpeed::Specific(RadPerSec(-8.0 * SIDEREAL_RATE.0))).unwrap();
-        assert_eq!(m.port.written, ":SR5#:mw#:SR3#:mn#");
+        // a negative Dec speed is south
+        assert_eq!(m.port.written, ":SR5#:mw#:SR3#:ms#");
         m.port.replies.extend(b"11");
         m.port.written.clear();
         m.slew(Axis::Primary, SlewSpeed::zero()).unwrap();
