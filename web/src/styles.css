@@ -422,7 +422,10 @@ button.danger-outline { border-color: var(--bad); }
 .strip > .sr-only { position: absolute; }
 
 /* File manager: full-screen overlay */
-.fm-screen { position: fixed; inset: 0; z-index: 50; background: var(--bg); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); display: grid; grid-template-rows: auto auto auto minmax(0, 1fr) auto; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+.fm-screen { position: fixed; inset: 0; z-index: 50; background: var(--bg); padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+/* the parts stack in order and only the list stretches: a fixed row count broke when the Hour chips (or a filter chip group) added a row, and the toolbar was drawn over the list */
+.fm-screen > * { flex: none; }
+.fm-screen > .fm-body { flex: 1 1 0; min-height: 0; }
 .fm-top { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .1rem .75rem; padding: .75rem 1rem .5rem; border-bottom: 1px solid var(--line-soft); }
 .fm-top h2 { margin: 0; font-size: 1.25rem; }
 .fm-summary { grid-column: 1; font-size: .85rem; }
@@ -591,7 +594,7 @@ button:disabled.danger { background: var(--raised); color: var(--faint); border-
 .fm-crumb[aria-current='page'] { color: var(--accent, var(--fg)); text-decoration: underline; text-underline-offset: 4px; }
 .fm-up { border: 1.5px solid var(--control-line); background: var(--raised); min-width: var(--tap); padding: 0; }
 .fm-find { flex: 1 1 10rem; min-width: 8rem; min-height: var(--tap); }
-.fm-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.fm-body { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
 .fm-tree { display: none; overflow-y: auto; border-right: 1px solid var(--line-soft); padding: .5rem .3rem; font-size: .9rem; }
 .fm-tnode { display: flex; align-items: center; }
 .fm-tnode.cur .fm-tname { background: rgba(255, 255, 255, .1); font-weight: 700; }

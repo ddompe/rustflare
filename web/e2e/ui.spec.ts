@@ -755,6 +755,40 @@ test('Files: a day with many items has hour chips, a UTC name shows the local ti
   }
 })
 
+test('Files: the parts of the screen never overlap, with the hour chips and a long folder (an iPad showed the toolbar over the list)', async ({ page }) => {
+  const fs = await import('node:fs')
+  const base = path.join(process.cwd(), '.e2e-data/data/2099-03-03')
+  const dir = path.join(base, 'saturn_camx_setupx')
+  fs.mkdirSync(dir, { recursive: true })
+  const t0 = new Date(2099, 2, 3, 20, 5).getTime() / 1000
+  for (let i = 0; i < 40; i++) {
+    const f = path.join(dir, `burst_${String(200000 + i)}Z_sat_b${String(i).padStart(3, '0')}.ser`)
+    fs.writeFileSync(f, 'x')
+    fs.utimesSync(f, t0 + (i % 2) * 3600, t0 + (i % 2) * 3600) // two hours: the Hour chips appear
+  }
+  try {
+    await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } }) // the Files button is under the picture of an open camera
+    for (const size of [{ width: 1000, height: 695 }, { width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+      await page.setViewportSize(size)
+      await page.goto('/')
+      await page.getByRole('tab', { name: /^Record/ }).click()
+      await page.getByRole('button', { name: /^Files ·/ }).click()
+      const fm = page.getByRole('dialog', { name: 'Files' })
+      await fm.locator('.fm-row', { hasText: '2099-03-03' }).locator('.fm-open').click()
+      await fm.locator('.fm-row', { hasText: 'saturn_camx_setupx' }).locator('.fm-open').click()
+      await expect(fm.getByRole('group', { name: 'Jump to an hour' })).toBeVisible()
+      // every part of the screen sits below the one before it, and the list has room
+      const parts = await fm.evaluate((el) => [...el.children].filter((c) => (c as HTMLElement).getClientRects().length > 0).map((c) => { const r = c.getBoundingClientRect(); return { cls: (c as HTMLElement).className || c.tagName, top: r.top, bottom: r.bottom } }))
+      for (let i = 1; i < parts.length; i++) expect(parts[i].top, `${parts[i].cls} starts below ${parts[i - 1].cls} at ${size.width}x${size.height}`).toBeGreaterThanOrEqual(parts[i - 1].bottom - 1)
+      const body = parts.find((p) => String(p.cls).includes('fm-body'))!
+      expect(body.bottom - body.top, `the list has room at ${size.width}x${size.height}`).toBeGreaterThan(100)
+      await fm.getByRole('button', { name: 'Close Files' }).click()
+    }
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true })
+  }
+})
+
 test('direct writes can be switched on, are used for a recording, and the file is a valid SER', async ({ page }) => {
   const sw = await put(page, '/capture/direct-io', { enabled: true })
   test.skip(sw.status() === 400, 'this filesystem does not allow O_DIRECT')
