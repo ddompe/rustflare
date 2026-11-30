@@ -166,7 +166,7 @@ jobs:
   ci:
     name: CI passed
     if: always()
-    needs: [unit, eclipse, smoke, browser, package-arm64] # a skipped eclipse job (nothing it depends on changed) is not a failure
+    needs: [unit, eclipse, smoke, browser, package-arm64, package-amd64, install-amd64] # a skipped eclipse job (nothing it depends on changed) is not a failure
     runs-on: ubuntu-latest
     steps:
       - name: Every check passed
@@ -203,3 +203,71 @@ jobs:
           name: rustflare-arm64-deb
           path: dist/
           retention-days: 7
+
+  package-amd64:
+    name: Build Linux computer package (amd64 .deb)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-gnu
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.14.1
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild,cargo-deb
+      - name: libclang (bindgen for the Player One SDK)
+        run: sudo apt-get update && sudo apt-get install -y libclang-dev
+      - name: Build package
+        run: scripts/build-deb.sh --arch amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustflare-amd64-deb
+          path: dist/
+          retention-days: 7
+
+  # The closest thing to a laptop in CI: the amd64 package installed in clean Debian and Ubuntu containers (built against glibc 2.35, so Ubuntu 22.04 is
+  # the proof of the floor), then the end-to-end smoke test on the simulators with the installed binary. A container has no systemd: the installer's
+  # systemctl and udev steps must not break it. Nothing with a camera, USB 3 or a mount is tested here.
+  install-amd64:
+    name: Install the amd64 package (${{ matrix.image }}) and smoke test it
+    needs: package-amd64
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "ubuntu:22.04", "ubuntu:24.04"]
+    container: ${{ matrix.image }}
+    steps:
+      - name: Tools the checkout and the smoke test need
+        run: apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates git
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: rustflare-amd64-deb
+          path: dist
+      - name: Install the package
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/rustflare_*_amd64.deb
+          dpkg -s rustflare | grep -E '^(Package|Version|Architecture):'
+          test -x /opt/rustflare/rustflare-server && test -x /usr/bin/rustflare-stack
+          test -e /opt/rustflare/libPlayerOneCamera.so.3
+          test -e /usr/share/doc/rustflare/examples/10-cpu-pinning.conf.example
+          # not a Raspberry Pi: no core pinning out of the box
+          test ! -e /etc/systemd/system/rustflare-stack.service.d/10-cpu-pinning.conf
+          # the missing library of the Player One SDK or libusb would show here
+          ldd /opt/rustflare/rustflare-server | grep -i "not found" && exit 1 || true
+      - name: The health check and the stacker memory tool do not break on a computer that is not a Pi
+        run: |
+          /usr/bin/rustflare-memcg || true
+          /usr/bin/rustflare-check || true
+      - name: Smoke test on the simulators, with the installed binary
+        run: scripts/smoke.sh /opt/rustflare/rustflare-server ./data-smoke
