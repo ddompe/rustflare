@@ -791,6 +791,28 @@
       "image_source": "https://www.zwoastro.com/product/am3n/"
     },
     {
+      "match": "OnStep",
+      "vendor": "OnStep (open source controller)",
+      "model": "Mounts run by an OnStep or OnStepX controller (for example the ML Astro SAL)",
+      "modes": [
+        "Equatorial or alt-azimuth, set in the controller"
+      ],
+      "tracking_rates": [
+        "Sidereal",
+        "Lunar",
+        "Solar",
+        "King"
+      ],
+      "ports": [
+        "USB (serial, 9600 or 115200 baud)",
+        "Wi-Fi (not yet supported here)"
+      ],
+      "notes": "Driven with the OnStepX command reference (LX200-style commands). Written from that document and tested on a mock only: not yet run on a real mount.",
+      "sources": [
+        "https://github.com/hjd1964/OnStepX/blob/main/docs/COMMAND_REFERENCE.md"
+      ]
+    },
+    {
       "match": "iOptron CEM70",
       "vendor": "iOptron",
       "model": "CEM70 series (CEM70, CEM70G, -EC)",
