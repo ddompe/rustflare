@@ -40,7 +40,7 @@ CI (`.github/workflows/ci.yml`) runs the unit tests, the two real-time eclipse s
 
 - **iOptron HAE69C (model code `0066`):** replies are slow, some 300 to 600 ms (`:ST1#` tracking, `:qR#` stop), so the driver waits 2 s for a reply and drops stray input before each command; read-backs run every 30 s, not with the 2 s poll. It has **no clock battery** and restarts from 2017-01-01 14:00 UTC, so the Pi sends its site and time once after connecting ([ADR 0023](docs/adr/0023-mount-site-and-time-sync.md)). *Search home* (`:MSH#`) makes the found position the new zero: it is not *Send home*. A ZWO mount reads its clock only.
 - **ZWO ASI533MC cooler:** the fan and anti-dew switches exist only where the SDK lists them; switching a cold sensor off raises the target 1 degree every 15 s first (`cooler.rs`), `immediate` skips it. Not yet run on a real cooled camera.
-- **USB on the Pi 5:** a USB 3 camera and a USB 3 drive together made both drop off the bus under load; the drive belongs on a black USB 2.0 port. A drive pulled without ejecting comes back read-only. The engine finds a re-enumerated mount again by itself (a camera that drops stops the capture without a message, issue #95).
+- **USB on the Pi 5:** a USB 3 camera and a USB 3 drive together made both drop off the bus under load; the drive belongs on a black USB 2.0 port. A drive pulled without ejecting comes back read-only. The engine finds a re-enumerated mount again by itself (a camera that drops stops the capture and raises a notice; the tracker and guiding start again by themselves once it is back, a recording does not, issue #95).
 
 ## Debugging a real system
 
