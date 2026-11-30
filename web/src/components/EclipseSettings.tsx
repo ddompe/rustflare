@@ -23,7 +23,7 @@ export function EclipseSettings({ status }: { status: Status | null }) {
       <RehearsalPanel status={status} />
       <h3>Settings</h3>
       <p className="hint-text">
-        {now ? `An eclipse is ${now.state === 'possible' ? 'possible now' : now.state === 'carried' ? 'on: the Moon is being carried on' : 'on: the Moon is measured across the Sun'}.` : 'No eclipse is going on.'}{' '}
+        {now ? `An eclipse is ${now.state === 'possible' ? 'possible now' : now.state === 'carried' ? 'on: the Moon is being carried on' : now.state === 'annular' ? 'on, annular: the Moon is inside the Sun, a ring is left' : 'on: the Moon is measured across the Sun'}.` : 'No eclipse is going on.'}{' '}
         The ephemeris needs the site (More, Site) and the clock to be right.
       </p>
       <Segmented<Mode> label="Eclipse mode" value={mode} onChange={(m) => set({ mode: m })} options={[

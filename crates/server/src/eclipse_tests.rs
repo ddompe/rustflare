@@ -513,3 +513,79 @@ fn the_meridian_rule_refuses_a_sync_after_the_mount_has_tracked_across() {
     assert!((super::engine::hour_angle_wrapped(23.0, 1.0) + 2.0).abs() < 1e-9);
 }
 
+
+/// Issue #133: an annular eclipse. The Moon (0.9 of the Sun's radius) is wholly inside the Sun's outline: no bite on the limb, a dark disc in the middle.
+/// The Moon is fitted and drawn as a disc inside the disc, at its own size, not taken for a hole in the Sun.
+#[tokio::test]
+async fn an_annular_moon_inside_the_sun_is_fitted_as_a_disc_inside_the_disc() {
+    let (h, _sky, dir) = start().await;
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "sun_ha".into() }).await.unwrap();
+    h.call(Command::SetOptics { focal_length_mm: Some(242.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+    h.call(Command::SetSite { latitude: 0.0, longitude: 0.0 }).await.unwrap();
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+    wait_for(&h, 15.0, "the Sun is found", |s| s.sun.is_some()).await;
+    h.call(Command::SetEclipse { mode: Some("force".into()), trace: None }).await.unwrap();
+    h.call(Command::SetControl { id: "sim_moon_ratio".into(), value: 0.9 }).await.unwrap();
+    // the middle of the annular phase: the Moon's centre on the Sun's
+    h.call(Command::SetControl { id: "sim_eclipse".into(), value: 0.5 }).await.unwrap();
+    wait_for(&h, 30.0, "the Moon is fitted inside the Sun", |s| s.occluder.is_some()).await;
+    let (sun, moon) = {
+        let s = h.status.borrow();
+        let o = s.occluder.as_ref().unwrap();
+        (s.sun.as_ref().map(|u| (u.pos.x, u.pos.y, u.radius)).unwrap(), (o.x, o.y, o.r))
+    };
+    wait_for(&h, 10.0, "the state says annular", |s| s.eclipse.as_ref().is_some_and(|e| e.state == "annular")).await;
+    let ob = h.status.borrow().eclipse.as_ref().and_then(|e| e.measured_obscuration).unwrap();
+    assert!((ob - 0.81).abs() < 0.08, "the Moon covers 0.9 squared of the Sun: {ob:.2}");
+    assert!((moon.2 / sun.2 - 0.9).abs() < 0.08, "the Moon's radius over the Sun's is {:.2}, expected 0.9 (moon {moon:?}, sun {sun:?})", moon.2 / sun.2);
+    assert!(((moon.0 - sun.0).powi(2) + (moon.1 - sun.1).powi(2)).sqrt() < 25.0, "the Moon is not in the middle of the Sun (moon {moon:?}, sun {sun:?})");
+    // a thinner ring (the real ones are 1 to 10 percent of the Sun's radius wide): 5 percent still has the Moon measured, and the Sun's own size and place
+    // stay right (from the whole outer limb, not from the area of the ring, which would give a Sun a third of the size)
+    h.call(Command::SetControl { id: "sim_moon_ratio".into(), value: 0.95 }).await.unwrap();
+    wait_for(&h, 30.0, "the 5 percent ring's Moon is measured", |s| match (s.occluder.as_ref(), s.sun.as_ref()) {
+        (Some(o), Some(u)) => (o.r / u.radius - 0.95).abs() < 0.04 && !o.predicted && (u.radius - 300.0).abs() < 15.0,
+        _ => false,
+    }).await;
+    // 3 percent: the Moon is no longer measured (carried on), but the Sun is still the whole Sun
+    h.call(Command::SetControl { id: "sim_moon_ratio".into(), value: 0.97 }).await.unwrap();
+    wait_for(&h, 30.0, "the Sun stays the whole Sun with a 3 percent ring", |s| s.sun.as_ref().is_some_and(|u| (u.radius - 300.0).abs() < 15.0 && !(u.pos.x < 0.0))).await;
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(h.status.borrow().sun.as_ref().is_some_and(|u| (u.radius - 300.0).abs() < 15.0), "the Sun's radius held with the thin ring");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Issue #133: an annular eclipse rehearsed through the real tracker and Moon model (about 90 s): the Sun is never lost (a ring is always left), the Moon
+/// is fitted and the state says annular while it is wholly inside the Sun, and the rehearsal and the Moon end by themselves.
+#[tokio::test]
+#[ignore = "long (about 90 s): run in CI with the eclipse simulations; cargo test eclipse_rehearsal -- --ignored --nocapture"]
+async fn annular_eclipse_rehearsal() {
+    let (h, _sky, dir) = start().await;
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "sun_ha".into() }).await.unwrap();
+    h.call(Command::SetOptics { focal_length_mm: Some(242.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+    wait_for(&h, 15.0, "the Sun is found", |s| s.sun.is_some()).await;
+    // 30 s of ring at 60 times the speed (the Moon's radius is 0.95 of the Sun's, so the ring phase is about 2.6 percent of first to last contact)
+    h.call(Command::EclipseRehearsal { action: "start".into(), mode: Some("annular".into()), totality_s: Some(30.0), depth_pct: None, speed: Some(60.0) }).await.unwrap();
+    let (mut saw_annular, mut saw_moon, mut max_progress) = (false, false, 0.0f64);
+    let t0 = Instant::now();
+    while t0.elapsed().as_secs_f64() < 120.0 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let s = h.status.borrow();
+        let Some(rh) = s.rehearsal.as_ref() else { break };
+        saw_moon |= s.occluder.is_some();
+        saw_annular |= s.eclipse.as_ref().is_some_and(|e| e.state == "annular");
+        max_progress = max_progress.max(rh.progress);
+        assert!(s.sun.is_some(), "the Sun was lost at {:.0}% ({}): a ring is always left", rh.progress * 100.0, rh.phase);
+    }
+    assert!(saw_moon && max_progress > 0.95, "the Moon was drawn ({saw_moon}) and the eclipse went through to {max_progress}");
+    assert!(saw_annular, "the state said annular while the Moon was inside the Sun");
+    assert!(h.status.borrow().rehearsal.is_none(), "the rehearsal ended by itself");
+    wait_for(&h, 25.0, "the Moon is gone", |s| s.occluder.is_none() && s.eclipse.is_none()).await;
+    // the camera's Moon is back to its own size for whatever comes next
+    assert!(h.status.borrow().camera.as_ref().unwrap().controls.iter().any(|c| c.id == "sim_moon_ratio" && (c.value - 1.1).abs() < 1e-6));
+    let _ = std::fs::remove_dir_all(dir);
+}

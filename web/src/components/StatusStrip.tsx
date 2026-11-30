@@ -44,8 +44,9 @@ export function chipsFor(status: Status | null): ChipSpec[] {
     const t = ec.carried_s != null ? `${Math.floor(ec.carried_s / 60)}:${String(Math.floor(ec.carried_s % 60)).padStart(2, '0')}` : ''
     const label = ec.state === 'possible' ? `Eclipse possible${ec.expected_obscuration ? ` (about ${pct(ec.expected_obscuration)})` : ''}`
       : ec.state === 'carried' ? `Eclipse: Moon carried on ${t}`
+      : ec.state === 'annular' ? `Annular eclipse ${pct(ec.measured_obscuration)} covered`
       : `Eclipse ${pct(ec.measured_obscuration)} covered`
-    const what = ec.state === 'carried' ? 'The Moon has not been measured for a while (totality, or the bite is out of sight): its place is carried on at its speed.' : ec.state === 'partial' ? 'The Moon is measured across the Sun.' : 'An eclipse can be going on, but no Moon is seen across the Sun yet.'
+    const what = ec.state === 'carried' ? 'The Moon has not been measured for a while (totality, or the bite is out of sight): its place is carried on at its speed.' : ec.state === 'partial' ? 'The Moon is measured across the Sun.' : ec.state === 'annular' ? 'The Moon is measured inside the Sun\'s outline: a ring of the Sun is left (annular).' : 'An eclipse can be going on, but no Moon is seen across the Sun yet.'
     const trace = status.eclipse_settings?.trace_running ? 'A debug trace is being collected for the post-mortem: keep it (More, Eclipse).' : status.eclipse_settings?.trace === false ? 'The debug trace is off: switch it on in More, Eclipse, to be able to look back at what happened.' : ''
     chips.push({ key: 'eclipse', tone: ec.warning ? 'warn' : 'info', label, tab: 'more', title: [what, how, ec.warning ?? '', trace].filter(Boolean).join(' ') })
   }

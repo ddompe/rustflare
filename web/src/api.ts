@@ -33,10 +33,10 @@ export interface Status {
   sky_targets?: { id: string; name: string; altitude_deg: number; azimuth_deg: number; ra_hours: number; dec_deg: number }[]
   /** In an eclipse: the Moon's disc against the Sun's, in picture pixels (`predicted`: carried on from earlier frames, as in totality). */
   /** What we believe about an eclipse and why: the ephemeris (when the site is set) and the picture. */
-  eclipse?: { state: 'possible' | 'partial' | 'carried'; separation_deg: number | null; expected_obscuration: number | null; measured_obscuration: number | null; carried_s: number | null; warning: string | null } | null
+  eclipse?: { state: 'possible' | 'partial' | 'annular' | 'carried'; separation_deg: number | null; expected_obscuration: number | null; measured_obscuration: number | null; carried_s: number | null; warning: string | null } | null
   /** Eclipse mode and the automatic eclipse trace. */
   /** A rehearsal of an eclipse on the simulated camera, while one runs. */
-  rehearsal?: { mode: 'total' | 'partial'; phase: string; progress: number; wall_elapsed_s: number; wall_total_s: number; speed: number; totality_s: number | null; depth_pct: number | null } | null
+  rehearsal?: { mode: 'total' | 'annular' | 'partial'; phase: string; progress: number; wall_elapsed_s: number; wall_total_s: number; speed: number; totality_s: number | null; depth_pct: number | null } | null
   /** Powering the Pi off when a recording finishes by itself: armed, waiting for the mount or the stacking, or counting down. */
   power_off?: { phase: 'armed' | 'waiting_cooler' | 'waiting_mount' | 'waiting_stacker' | 'countdown'; seconds_left: number | null; message: string } | null
   power_off_available?: boolean
