@@ -20,6 +20,12 @@ pub fn sun_equatorial(unix_secs: f64) -> (f64, f64) {
     (ra, dec)
 }
 
+/// The angle between two equatorial positions (RA in hours, Dec in degrees), in degrees.
+pub fn angular_separation_deg(ra1_hours: f64, dec1_deg: f64, ra2_hours: f64, dec2_deg: f64) -> f64 {
+    let (a1, d1, a2, d2) = ((ra1_hours * 15.0).to_radians(), dec1_deg.to_radians(), (ra2_hours * 15.0).to_radians(), dec2_deg.to_radians());
+    (d1.sin() * d2.sin() + d1.cos() * d2.cos() * (a1 - a2).cos()).clamp(-1.0, 1.0).acos().to_degrees()
+}
+
 /// Altitude and azimuth in degrees (azimuth from north through east) of an equatorial position, for an observer at
 /// `latitude_deg` / `longitude_east_deg` (east positive) at `unix_secs`.
 pub fn alt_az(ra_hours: f64, dec_deg: f64, unix_secs: f64, latitude_deg: f64, longitude_east_deg: f64) -> (f64, f64) {

@@ -6,6 +6,7 @@ import { DeviceCard } from './DeviceCard'
 import { useDatasheet } from '../datasheet'
 import { isSun, noun, profileForTarget, profileOf, PROFILES } from '../profile'
 import { locate, SiteChoices } from './SiteHelp'
+import { SyncPanel } from './SyncPanel'
 import { clockSummary, placeText, sendReason, spanWords, timeText } from '../mountclock'
 
 // Speeds the ZWO AM3/AM5 supports, as multiples of the sidereal rate.
@@ -495,6 +496,7 @@ export function AimTab({ status, next, openMore, focus, onClockOpen }: { status:
       <Offset status={status} />
       <Pad status={status} locked={parked} />
       <GoToSun status={status} disabled={parked || !!status.goto} openMore={openMore} />
+      <SyncPanel status={status} disabled={parked || !!status.goto} />
       <MountClock status={status} openMore={openMore} focus={focus} onOpen={onClockOpen} />
       <Disclosure tour="flip" title="Meridian flip">
         <MeridianFlip status={status} />

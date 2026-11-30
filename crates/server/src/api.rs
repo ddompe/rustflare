@@ -56,6 +56,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/mount/connect", post(mount_connect))
         .route("/api/mount/disconnect", post(|s| run(s, Command::DisconnectMount)))
         .route("/api/mount/tracking", post(mount_tracking))
+        .route("/api/mount/sync", post(mount_sync))
         .route("/api/mount/slew", post(mount_slew))
         .route("/api/mount/stop", post(|s| run(s, Command::MountStop)))
         .route("/api/mount/home", post(|s, b| mount_motion(s, b, Command::MountHome)))
@@ -198,6 +199,14 @@ struct RehearsalBody { action: String, mode: Option<String>, totality_s: Option<
 /// Rehearses an eclipse on the simulated camera (`{"action":"start","mode":"total","totality_s":240,"speed":10}`, or `{"action":"stop"}`).
 async fn eclipse_rehearsal(s: State<AppState>, Json(b): Json<RehearsalBody>) -> Res {
     run(s, Command::EclipseRehearsal { action: b.action, mode: b.mode, totality_s: b.totality_s, depth_pct: b.depth_pct, speed: b.speed }).await
+}
+
+#[derive(Deserialize)]
+struct SyncBody { target: String, #[serde(default)] allow_unsynced_clock: bool }
+/// Tells the mount that where it points now is where `target` is (the Sun, the Moon or a planet): the object must be centred in the picture. A sync
+/// moves nothing; later Go to's land closer. Refused while the mount moves, after it tracked across the meridian, or with the object off the axis.
+async fn mount_sync(s: State<AppState>, Json(b): Json<SyncBody>) -> Res {
+    run(s, Command::MountSync { target: b.target, allow_unsynced_clock: b.allow_unsynced_clock }).await
 }
 
 #[derive(Deserialize)]

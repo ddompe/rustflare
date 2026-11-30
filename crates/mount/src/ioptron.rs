@@ -280,6 +280,18 @@ impl<P: Port> Mount for Ioptron<P> {
         Ok(())
     }
 
+    /// `:SRA<9 digits>#`, `:Sd<sign 8 digits>#`, then `:CM#` (calibrate mount: "the most recently defined right ascension and declination become the commanded
+    /// right ascension and declination"). The document says it is ignored while slewing, assumes the mount is on the proper side of the pier for the object, and
+    /// should not be used after the mount has tracked across the meridian: the engine checks those before it is called.
+    fn sync_equatorial(&mut self, ra_hours: f64, dec_deg: f64) -> Result<()> {
+        let ra = ((ra_hours.rem_euclid(24.0) / 24.0) * FULL_CIRCLE).round() as u64 % FULL_CIRCLE as u64;
+        self.set(&format!(":SRA{ra:09}#"))?;
+        self.set(&format!(":Sd{}#", signed8(dec_deg.clamp(-90.0, 90.0))))?;
+        self.set(":CM#")
+    }
+
+    fn can_sync(&self) -> bool { true }
+
     fn go_home(&mut self) -> Result<()> {
         self.set(":MH#")?;
         self.tracking = false;
@@ -576,6 +588,18 @@ mod tests {
         let mut m = mount("1100");
         let e = m.goto_equatorial(1.0, 1.0).unwrap_err();
         assert!(e.to_string().contains("altitude limit"), "{e}");
+    }
+
+    #[test]
+    fn sync_sets_the_target_and_calibrates_without_moving_anything() {
+        let mut m = mount("111");
+        m.port.written.clear();
+        m.sync_equatorial(12.0, -5.5).unwrap();
+        assert_eq!(m.port.written, ":SRA064800000#:Sd-01980000#:CM#");
+        assert!(m.can_sync());
+        // the mount says no: an error, not a silent success
+        let mut m = mount("110");
+        assert!(m.sync_equatorial(1.0, 1.0).is_err());
     }
 
     #[test]
