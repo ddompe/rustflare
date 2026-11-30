@@ -15,6 +15,7 @@ test.describe('Power off the Pi when the recording finishes by itself', () => {
     await stopCapture(page)
     await page.request.put('/api/power-off-when-done', { data: { enabled: false } })
     await page.request.post('/api/notices/ack', { data: {} }) // the notices would stay on the status bar for the tests after this one
+    await page.request.put('/api/ui', { data: { key: 'ui.tab', value: 'camera' } }) // the app remembers the tab: the next test starts where an ordinary one does
   })
 
   test('armed, the recording finishes by itself: a countdown, then the power-off (a dry run here)', async ({ page }) => {
