@@ -133,6 +133,7 @@ export function TrackTab({ status, anchorPick, setAnchorPick, next, toCamera }: 
             {calFailed && <div className="err" role="alert">{CALIBRATION_FAILED}</div>}
             {calibrating && <div className="hint-text" role="status">The mount is moving each axis for a few seconds. Stop calibration ends it and stops the mount at once.</div>}
             {calWhy && <div className="gate-why hint-text" id="why-cal">{calWhy}</div>}
+            {g?.calibration_from && <div className="hint-text" role="note">This calibration is from {g.calibration_from}, restored from an earlier session. Calibrate again if the camera was turned, or after a meridian flip.</div>}
             <div className="hint-text">{calibrated ? `Calibrated. Mount directions: RA+ moves the image ${angle(g!.calibration!.primary_dir)}, Dec+ ${angle(g!.calibration!.secondary_dir)}.` : 'Teaches RustFlare which way each mount axis moves the image. Takes a few seconds per axis.'}</div>
           </Step>
           <Step tour="hold" done={guiding && holdLevel === 'locked'} warn={guiding && holdLevel === 'settling'} bad={guiding && holdLevel === 'off'} title="Hold position" state={guiding ? <><ToneIcon tone={holdLevel === 'locked' ? 'ok' : holdLevel === 'settling' ? 'warn' : 'bad'} size={12} /> {HOLD_WORD[holdLevel]} · <b className="bignum">{g?.error_px?.toFixed(1) ?? '–'}</b> px</> : 'not holding'}>

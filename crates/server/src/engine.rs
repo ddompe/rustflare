@@ -638,6 +638,8 @@ pub struct Engine {
     last_capture: Option<ResumeSpec>,
     resume_after_flip: Option<ResumeSpec>,
     resume_at: Option<Instant>,
+    /// When the guiding calibration in use was saved, if it is one restored from an earlier session (not made now): shown on the Track tab (issue #135).
+    cal_restored_from: Option<String>,
     /// A recording paused by the user: what is left of it, and when it was paused.
     paused: Option<ResumeSpec>,
     trace_dir: Option<std::path::PathBuf>,
@@ -852,6 +854,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_capture: None,
         resume_after_flip: None,
         resume_at: None,
+        cal_restored_from: None,
         paused: None,
         trace_dir: None,
         last_prune: None,
@@ -1576,6 +1579,7 @@ impl Engine {
         }
         self.status.guiding.held = self.guide_hold.is_some();
         self.status.guiding.dead_reckoning = self.dead.is_some();
+        self.status.guiding.calibration_from = if self.calibration.is_some() { self.cal_restored_from.clone() } else { None };
         self.status.session_log = SessionLogStatus { lost_frames: self.save_lost, lost_saved: self.lost_saved, enabled: self.slog.enabled(), lines: self.slog.lines, frames: self.slog.frames, bytes: self.slog.bytes, file: self.slog.file_name() };
         self.status.capture.eta_s = self.capture_eta();
         self.status.capture.home_when_done = matches!(&self.job, Job::Capture(j) if j.home_when_done);
@@ -2973,6 +2977,7 @@ impl Engine {
         self.calibration = Some(cal);
         let when = chrono::DateTime::from_timestamp(at, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
         self.event("calibration_restored", json!({ "at": at }));
+        self.cal_restored_from = Some(when.clone());
         self.notice("info", format!("The guiding calibration from {when} is in use again (same camera, telescope and mount). Calibrate again if the camera was turned since."));
     }
 
@@ -4682,6 +4687,7 @@ impl Engine {
                 CalAction::Done(cal) => {
                     self.event("calibration_done", json!(cal));
                     self.calibration = Some(cal);
+                    self.cal_restored_from = None;
                     self.cal_generation += 1;
                     if let Some(ctx) = self.cal_context() {
                         let now = chrono::Utc::now().timestamp();
