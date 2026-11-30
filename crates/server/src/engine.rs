@@ -16,7 +16,7 @@ use rustflare_tracking::*;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::{oneshot, watch};
 
@@ -180,6 +180,10 @@ pub enum Command {
     /// Test hook, simulator only: what the simulated mount holds as its site and clock.
     /// Test hook, simulated camera only: the camera drops as if unplugged.
     SimCameraDrop,
+    /// Test hook, simulated camera only: what the power readings say (a battery, an under-voltage), instead of the machine's own.
+    SimPower { battery_percent: Option<f64>, charging: bool, on_ac: bool, undervoltage: bool, input_v: Option<f64>, can_sleep: bool, has_lid: bool, clear: bool },
+    /// Sets the power choices: the awake mode, the low-battery stop and the under-voltage stop.
+    SetPowerSettings { patch: serde_json::Value },
     SimMountClock { time_offset_s: i64, latitude_deg: Option<f64>, longitude_east_deg: Option<f64> },
     /// Meridian flip assist. `record_only`: just remember the pointing and Sun position. `restore`: the flip was done by
     /// hand, GoTo the recorded pointing and re-centre. Otherwise: record, GoTo (the mount turns over if it decides to), re-centre.
@@ -431,6 +435,16 @@ struct AutoFocus {
     message: String,
     /// Focus bursts averaged at each point (more of them for a finer pass: seeing averages out).
     bursts: usize,
+}
+
+/// The low-battery stop that has run: when, and when the computer is to be powered off (when that is switched on).
+struct LowBatteryStop {
+    at: Instant,
+    poweroff_at: Option<Instant>,
+}
+
+fn load_power_settings(storage: &Storage) -> crate::power::PowerSettings {
+    crate::config::read(storage.config_file()).get("power").and_then(|v| serde_json::from_value::<crate::power::PowerSettings>(v.clone()).ok()).filter(|s| s.validate().is_ok()).unwrap_or_default()
 }
 
 /// What a restart of the service would put back, as the config keeps it: the tracking mode and radius, whether guiding was on (and whether it held the
@@ -688,6 +702,23 @@ pub struct Engine {
     resume_after_drop: Option<ResumeAfterDrop>,
     /// When the resume record (what a restart would put back) was last written.
     last_resume_save: Instant,
+    /// Power: the sampler's snapshot, the settings, the awake lock and the state of the rules that read the battery and the supply (power.rs).
+    power_src: Arc<Mutex<crate::power::Snapshot>>,
+    power_override: Option<crate::power::Snapshot>,
+    power_settings: crate::power::PowerSettings,
+    awake: Option<crate::power::AwakeLock>,
+    awake_retry: Instant,
+    low_batt: crate::power::LowBatteryRule,
+    batt_warn: crate::power::BatteryWarnings,
+    uv_prev: bool,
+    uv_since: Option<Instant>,
+    uv_stopped: bool,
+    uv_events: u32,
+    lowest_v: Option<f64>,
+    low_stop: Option<LowBatteryStop>,
+    last_power_step: Instant,
+    awake_error: Option<String>,
+    power_sig: String,
     /// A recording paused by the user: what is left of it, and when it was paused.
     paused: Option<ResumeSpec>,
     trace_dir: Option<std::path::PathBuf>,
@@ -905,6 +936,22 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         cal_restored_from: None,
         resume_after_drop: load_resume(&storage),
         last_resume_save: Instant::now(),
+        power_src: if cfg!(test) { Arc::new(Mutex::new(crate::power::Snapshot::default())) } else { crate::power::spawn() },
+        power_override: None,
+        power_settings: load_power_settings(&storage),
+        awake: None,
+        awake_retry: Instant::now(),
+        low_batt: Default::default(),
+        batt_warn: Default::default(),
+        uv_prev: false,
+        uv_since: None,
+        uv_stopped: false,
+        uv_events: 0,
+        lowest_v: None,
+        low_stop: None,
+        last_power_step: Instant::now() - Duration::from_secs(10),
+        awake_error: None,
+        power_sig: String::new(),
         paused: None,
         trace_dir: None,
         last_prune: None,
@@ -1054,6 +1101,7 @@ impl Engine {
             self.step_resume();
             self.step_resume_after_drop();
             self.persist_resume();
+            self.step_power(false);
             self.sync_mount_trace();
             self.flush_controls();
             if self.draining.is_some() && self.last_publish.elapsed() >= Duration::from_millis(200) {
@@ -2521,6 +2569,39 @@ impl Engine {
                 self.publish();
                 Ok(json!({}))
             }
+            Command::SimPower { battery_percent, charging, on_ac, undervoltage, input_v, can_sleep, has_lid, clear } => {
+                if self.status.camera.as_ref().map(|c| c.driver.as_str()) != Some("simulator") {
+                    return Err("this hook is for the simulated camera only".into());
+                }
+                self.power_override = if clear { None } else {
+                    Some(crate::power::Snapshot {
+                        is_pi: false,
+                        pi: (undervoltage || input_v.is_some()).then(|| crate::power::PiPower { input_v, undervoltage_now: undervoltage, ..Default::default() }),
+                        battery: battery_percent.map(|p| crate::power::Battery { percent: p, charging, on_ac, minutes_left: None }),
+                        can_sleep,
+                        has_lid,
+                    })
+                };
+                self.step_power(true);
+                self.publish();
+                Ok(json!({}))
+            }
+            Command::SetPowerSettings { patch } => {
+                // the fields sent are merged into the settings in force; anything else is refused
+                let mut cur = serde_json::to_value(&self.power_settings).unwrap_or_default();
+                let Some(p) = patch.as_object() else { return Err("send a JSON object".into()) };
+                for (k, v) in p {
+                    if cur.get(k).is_none() { return Err(format!("{k} is not a power setting (keep_awake, low_battery_stop, low_battery_percent, low_battery_poweroff, undervoltage_stop_s)")); }
+                    cur[k] = v.clone();
+                }
+                let settings: crate::power::PowerSettings = serde_json::from_value(cur).map_err(|e| format!("a power setting has the wrong type: {e}"))?;
+                settings.validate()?;
+                self.power_settings = settings.clone();
+                let _ = crate::config::set(self.storage.config_file(), "power", serde_json::to_value(&settings).unwrap_or_default());
+                self.step_power(true);
+                self.publish();
+                Ok(json!({}))
+            }
             Command::SimCameraDrop => {
                 if self.status.camera.as_ref().map(|c| c.driver.as_str()) != Some("simulator") {
                     return Err("this hook is for the simulated camera only".into());
@@ -3983,6 +4064,119 @@ impl Engine {
 
     /// Writes what a restart of the service (an update, a crash) would need to put tracking and guiding back (`resume` in the config), every 20 seconds
     /// while a real camera tracks a target: never for the simulator, so a test or a demo is not resumed. Anything the user does to stop clears it.
+    /// Every two seconds: the power readings become the status, and three rules run. A Raspberry Pi's under-voltage is said once per episode and counted;
+    /// a falling battery is warned about (15 and 10 percent) and, at the chosen level while it discharges, the recording is stopped and flushed (and the
+    /// computer powered off, if that is switched on); and the computer is kept awake when the settings and the machine call for it.
+    fn step_power(&mut self, force: bool) {
+        if !force && self.last_power_step.elapsed() < Duration::from_secs(2) { return; }
+        self.last_power_step = Instant::now();
+        let now = Instant::now();
+        let snap = self.power_override.clone().unwrap_or_else(|| self.power_src.lock().map(|g| g.clone()).unwrap_or_default());
+        let recording = !matches!(self.job, Job::Idle);
+
+        // the supply
+        let uv = snap.pi.as_ref().is_some_and(|p| p.undervoltage_now);
+        if uv && !self.uv_prev {
+            self.uv_events += 1;
+            self.uv_since = Some(now);
+            self.uv_stopped = false;
+            self.event("undervoltage_start", json!({ "input_v": snap.pi.as_ref().and_then(|p| p.input_v), "recording": recording }));
+            self.notice("warning", "The power supply is too weak right now (under-voltage). Use the official power supply and a good cable; a camera and a drive on the same supply make it worse, and a powered USB hub helps. A recording made now can be damaged.".to_string());
+        } else if !uv && self.uv_prev {
+            self.event("undervoltage_end", json!({ "seconds": self.uv_since.map(|t| t.elapsed().as_secs()) }));
+            self.uv_since = None;
+        }
+        self.uv_prev = uv;
+        if let Some(v) = snap.pi.as_ref().and_then(|p| p.input_v) { self.lowest_v = Some(self.lowest_v.map_or(v, |l| l.min(v))); }
+        let uv_stop_s = self.power_settings.undervoltage_stop_s;
+        if uv && uv_stop_s > 0.0 && !self.uv_stopped && recording && self.uv_since.is_some_and(|t| t.elapsed().as_secs_f64() >= uv_stop_s) {
+            self.uv_stopped = true;
+            self.event("undervoltage_stop", json!({ "after_s": uv_stop_s }));
+            self.abort_job("under-voltage");
+            self.notice("error", format!("The power supply stayed too weak for {uv_stop_s:.0} seconds: the recording was stopped and flushed, as you asked, to protect it."));
+        }
+
+        // the battery
+        if let Some(level) = self.batt_warn.next(snap.battery.as_ref()) {
+            let pct = snap.battery.as_ref().map_or(0.0, |b| b.percent);
+            self.event("battery_low", json!({ "percent": pct, "warning": level }));
+            self.notice(if level <= 10 { "error" } else { "warning" }, format!("The battery is at {pct:.0}% and not charging. Plug in the computer, or the recording will be stopped and saved when it is nearly empty{}.", if self.power_settings.low_battery_stop { format!(" ({:.0}%)", self.power_settings.low_battery_percent) } else { " (that is switched off in More, Power)".to_string() }));
+        }
+        let level = self.power_settings.low_battery_percent;
+        if self.low_stop.is_none() && self.low_batt.stop_now(self.power_settings.low_battery_stop, level, snap.battery.as_ref()) {
+            let pct = snap.battery.as_ref().map_or(0.0, |b| b.percent);
+            let poweroff = self.power_settings.low_battery_poweroff;
+            self.event("low_battery_stop", json!({ "percent": pct, "recording": recording, "power_off": poweroff }));
+            if recording { self.abort_job("battery"); }
+            self.notice("error", format!("The battery is at {pct:.0}%: {}{}", if recording { "the recording was stopped and flushed to the drive to protect it." } else { "nothing was recording." }, if poweroff { " The computer powers off in 20 seconds." } else { "" }));
+            self.low_stop = Some(LowBatteryStop { at: now, poweroff_at: poweroff.then(|| now + Duration::from_secs(20)) });
+        }
+        let charged = snap.battery.as_ref().is_some_and(|b| b.charging || b.on_ac || b.percent > level + 5.0);
+        if charged && self.low_stop.is_some() {
+            // power is back: a power-off that was scheduled is cancelled, and a second fall can stop again
+            if self.low_stop.as_ref().is_some_and(|l| l.poweroff_at.is_some()) {
+                self.event("power_off_cancelled", json!({ "why": "power is back" }));
+                self.notice("info", "Power is back: the computer will not be powered off.".to_string());
+            }
+            self.low_stop = None;
+        }
+        if let Some(at) = self.low_stop.as_ref().and_then(|l| l.poweroff_at) {
+            let flushed = self.status.capture.buffer_queued == 0 && matches!(self.job, Job::Idle);
+            if now >= at && (flushed || self.low_stop.as_ref().is_some_and(|l| l.at.elapsed() > Duration::from_secs(60))) {
+                if let Some(l) = self.low_stop.as_mut() { l.poweroff_at = None; }
+                self.low_battery_poweroff();
+            }
+        }
+
+        // the computer is kept awake
+        let busy = recording || self.tracker.is_some() || matches!(self.guide, GuideState::Guiding(_) | GuideState::Calibrating(_));
+        let want = crate::power::want_awake(&self.power_settings.keep_awake, busy, snap.can_sleep, snap.has_lid);
+        if want && self.awake.is_none() && now >= self.awake_retry {
+            let taken = if self.power_override.is_some() { Ok(crate::power::AwakeLock::fake()) } else { crate::power::AwakeLock::take("RustFlare is recording, tracking or guiding") };
+            match taken {
+                Ok(l) => { self.awake = Some(l); self.awake_error = None; self.event("awake_on", json!({ "mode": self.power_settings.keep_awake })); }
+                Err(e) => { self.awake_error = Some(e); self.awake_retry = now + Duration::from_secs(30); }
+            }
+        } else if !want && self.awake.is_some() {
+            self.awake = None;
+            self.event("awake_off", json!({}));
+        }
+        if !want { self.awake_error = None; }
+
+        // the status, published only when something in it changed
+        let ps = PowerStatus {
+            is_pi: snap.is_pi, pi: snap.pi.clone(), battery: snap.battery.clone(), can_sleep: snap.can_sleep, has_lid: snap.has_lid,
+            settings: self.power_settings.clone(), awake_held: self.awake.is_some(), awake_error: self.awake_error.clone(),
+            undervoltage_events: self.uv_events, lowest_input_v: self.lowest_v,
+            low_battery_action: self.low_stop.as_ref().map(|l| if l.poweroff_at.is_some() { "poweroff" } else { "stopped" }),
+        };
+        let sig = serde_json::to_string(&ps).unwrap_or_default();
+        if sig != self.power_sig {
+            self.power_sig = sig;
+            self.status.power = ps;
+            self.publish();
+        }
+    }
+
+    /// Powers the computer off after the low-battery stop has flushed what was recording (same permission and dry run as the power-off of a finished recording).
+    fn low_battery_poweroff(&mut self) {
+        self.event("power_off", json!({ "why": "battery" }));
+        #[cfg(test)]
+        { POWER_OFF_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst); }
+        #[cfg(not(test))]
+        if power_off_dry_run() {
+            self.notice("warning", "Dry run: the computer would be powered off now (the battery is nearly empty).".to_string());
+        } else if !power_off_available() {
+            self.notice("error", "The battery is nearly empty and the computer cannot power itself off here (no permission: reinstall the package).".to_string());
+        } else {
+            match std::process::Command::new("systemctl").arg("poweroff").output() {
+                Ok(o) if o.status.success() => {}
+                Ok(o) => self.notice("error", format!("The computer could not be powered off: {}", String::from_utf8_lossy(&o.stderr).trim())),
+                Err(e) => self.notice("error", format!("The computer could not be powered off: {e}")),
+            }
+        }
+    }
+
     fn persist_resume(&mut self) {
         if self.last_resume_save.elapsed() < Duration::from_secs(20) { return; }
         self.last_resume_save = Instant::now();
@@ -5125,6 +5319,14 @@ impl Engine {
             "mount_tracking": self.mount_tracking,
             "focuser": self.focuser.as_ref().map(|f| json!({ "name": f.dev.name(), "position": f.state.position, "temperature_c": f.state.temperature_c })),
             "tracking": self.status.tracking,
+            // the supply when this was written: a recording damaged by a weak supply can be explained by it (the event log has the times)
+            "power": json!({
+                "undervoltage_now": self.status.power.pi.as_ref().map(|p| p.undervoltage_now),
+                "undervoltage_episodes_since_start": self.status.power.undervoltage_events,
+                "lowest_input_v_since_start": self.status.power.lowest_input_v,
+                "battery_percent": self.status.power.battery.as_ref().map(|b| b.percent),
+                "on_battery": self.status.power.battery.as_ref().map(|b| !b.on_ac && !b.charging),
+            }),
             "details": extra,
         })
     }
@@ -6685,5 +6887,179 @@ mod resume_record_tests {
         assert!(resume_from_json(&resume_to_json("whatever", None, None, 1_000_000), 1_000_010, Instant::now()).is_none());
         assert!(resume_from_json(&serde_json::Value::Null, 1_000_010, Instant::now()).is_none());
         assert!(resume_from_json(&json!({ "mode": "limb" }), 1_000_010, Instant::now()).is_none(), "no time: not trusted");
+    }
+}
+
+#[cfg(test)]
+mod power_tests {
+    use super::*;
+
+    fn engine(name: &str) -> (Handle, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rustflare-power-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
+        let (h, _jh) = spawn(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()));
+        (h, dir)
+    }
+
+    async fn until<F: Fn(&Status) -> bool>(h: &Handle, secs: f64, what: &str, f: F) {
+        let t0 = Instant::now();
+        while t0.elapsed().as_secs_f64() < secs {
+            if f(&h.status.borrow()) { return; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{what}: not within {secs} s");
+    }
+
+    /// The simulated camera open and a recording that runs for a long time (it is stopped by the test or by the rule).
+    async fn recording(h: &Handle) {
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        let t0 = Instant::now();
+        loop {
+            match h.call(Command::CaptureBursts { name: Some("power".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: None, home_when_done: false }).await {
+                Ok(_) => return,
+                Err(e) if e.contains("no frame received yet") && t0.elapsed().as_secs() < 15 => tokio::time::sleep(Duration::from_millis(200)).await,
+                Err(e) => panic!("starting the recording: {e}"),
+            }
+        }
+    }
+
+    async fn battery(h: &Handle, percent: f64, charging: bool, on_ac: bool) {
+        h.call(Command::SimPower { battery_percent: Some(percent), charging, on_ac, undervoltage: false, input_v: None, can_sleep: true, has_lid: true, clear: false }).await.unwrap();
+    }
+
+    fn notices(h: &Handle) -> String { h.status.borrow().notices.iter().map(|n| n.text.clone()).collect::<Vec<_>>().join(" | ") }
+
+    #[tokio::test]
+    async fn a_nearly_empty_battery_stops_and_flushes_a_recording_but_only_while_it_discharges() {
+        let (h, dir) = engine("battery");
+        recording(&h).await;
+        until(&h, 20.0, "the recording runs", |s| s.capture.state != "idle").await;
+        // on the mains, at 3 percent, however many readings: nothing happens
+        for _ in 0..5 { battery(&h, 3.0, true, true).await; }
+        // a computer that reports 3 percent but is plugged in and not "charging" (a full-power adapter): still the mains
+        for _ in 0..5 { battery(&h, 3.0, false, true).await; }
+        assert_ne!(h.status.borrow().capture.state, "idle", "the mains protects the recording");
+        // discharging above the level: nothing
+        for _ in 0..5 { battery(&h, 40.0, false, false).await; }
+        assert_ne!(h.status.borrow().capture.state, "idle");
+        let warnings = notices(&h);
+        assert!(!warnings.contains("flushed"), "{warnings}");
+        // discharging at 4 percent: two readings are not enough, the third stops it
+        battery(&h, 4.0, false, false).await;
+        battery(&h, 4.0, false, false).await;
+        assert_ne!(h.status.borrow().capture.state, "idle", "two readings are not enough");
+        battery(&h, 4.0, false, false).await;
+        until(&h, 20.0, "the recording is stopped", |s| s.capture.state == "idle").await;
+        assert!(notices(&h).contains("stopped and flushed"), "{}", notices(&h));
+        assert_eq!(h.status.borrow().power.low_battery_action, Some("stopped"));
+        // plugged in again: the state clears, and a new fall can stop a new recording
+        battery(&h, 4.0, true, true).await;
+        assert_eq!(h.status.borrow().power.low_battery_action, None);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_low_battery_stop_can_be_switched_off_and_a_scheduled_power_off_is_cancelled_when_power_returns() {
+        let (h, dir) = engine("battery-off");
+        recording(&h).await;
+        until(&h, 20.0, "the recording runs", |s| s.capture.state != "idle").await;
+        h.call(Command::SetPowerSettings { patch: json!({ "low_battery_stop": false }) }).await.unwrap();
+        for _ in 0..6 { battery(&h, 2.0, false, false).await; }
+        assert_ne!(h.status.borrow().capture.state, "idle", "switched off: the recording goes on");
+        // switched on with a power-off: the stop, then the power-off is scheduled (20 s), and power coming back cancels it
+        h.call(Command::SetPowerSettings { patch: json!({ "low_battery_stop": true, "low_battery_poweroff": true }) }).await.unwrap();
+        for _ in 0..3 { battery(&h, 2.0, false, false).await; }
+        until(&h, 20.0, "stopped", |s| s.capture.state == "idle").await;
+        assert_eq!(h.status.borrow().power.low_battery_action, Some("poweroff"));
+        assert!(notices(&h).contains("powers off in 20 seconds"));
+        let before = POWER_OFF_CALLS.load(std::sync::atomic::Ordering::SeqCst);
+        battery(&h, 2.0, true, true).await;
+        assert_eq!(h.status.borrow().power.low_battery_action, None);
+        assert!(notices(&h).contains("will not be powered off"), "{}", notices(&h));
+        assert_eq!(POWER_OFF_CALLS.load(std::sync::atomic::Ordering::SeqCst), before, "nothing was powered off");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_battery_is_warned_about_at_15_and_10_percent_once_each() {
+        let (h, dir) = engine("battery-warn");
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        battery(&h, 30.0, false, false).await;
+        assert!(!notices(&h).contains("The battery is at"));
+        battery(&h, 15.0, false, false).await;
+        battery(&h, 14.0, false, false).await;
+        let n = h.status.borrow().notices.iter().filter(|n| n.text.contains("The battery is at 15%")).count();
+        assert_eq!(n, 1, "once: {}", notices(&h));
+        battery(&h, 10.0, false, false).await;
+        assert!(notices(&h).contains("The battery is at 10%"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn an_under_voltage_is_said_once_per_episode_counted_and_can_stop_a_recording_when_asked() {
+        let (h, dir) = engine("undervoltage");
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        let uv = |on: bool, v: Option<f64>| Command::SimPower { battery_percent: None, charging: false, on_ac: false, undervoltage: on, input_v: v, can_sleep: false, has_lid: false, clear: false };
+        h.call(uv(true, Some(4.5))).await.unwrap();
+        h.call(uv(true, Some(4.4))).await.unwrap();
+        let p = h.status.borrow().power.clone();
+        assert_eq!(p.undervoltage_events, 1, "one episode");
+        assert_eq!(p.lowest_input_v, Some(4.4));
+        assert!(p.pi.as_ref().is_some_and(|x| x.undervoltage_now));
+        assert_eq!(h.status.borrow().notices.iter().filter(|n| n.text.contains("too weak")).count(), 1, "said once");
+        h.call(uv(false, Some(5.1))).await.unwrap();
+        h.call(uv(true, Some(4.6))).await.unwrap();
+        assert_eq!(h.status.borrow().power.undervoltage_events, 2, "a new episode");
+        h.call(uv(false, None)).await.unwrap();
+        // the stop is off by default: a recording is not touched by an under-voltage
+        recording(&h).await;
+        until(&h, 20.0, "the recording runs", |s| s.capture.state != "idle").await;
+        h.call(uv(true, None)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        h.call(uv(true, None)).await.unwrap();
+        assert_ne!(h.status.borrow().capture.state, "idle", "by default only a warning");
+        // asked for: after a second of continuous under-voltage the recording is stopped and flushed
+        h.call(Command::SetPowerSettings { patch: json!({ "undervoltage_stop_s": 1.0 }) }).await.unwrap();
+        h.call(uv(false, None)).await.unwrap();
+        h.call(uv(true, None)).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(1300)).await;
+        h.call(uv(true, None)).await.unwrap();
+        until(&h, 20.0, "stopped by the under-voltage", |s| s.capture.state == "idle").await;
+        assert!(notices(&h).contains("as you asked"), "{}", notices(&h));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn the_computer_is_kept_awake_where_it_can_sleep_and_by_the_chosen_mode() {
+        let (h, dir) = engine("awake");
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        let hw = |can_sleep: bool, lid: bool| Command::SimPower { battery_percent: None, charging: false, on_ac: false, undervoltage: false, input_v: None, can_sleep, has_lid: lid, clear: false };
+        // the default mode: only while something is busy
+        h.call(hw(true, true)).await.unwrap();
+        assert!(!h.status.borrow().power.awake_held, "idle: not held");
+        recording(&h).await;
+        until(&h, 20.0, "the recording runs", |s| s.capture.state != "idle").await;
+        h.call(hw(true, true)).await.unwrap();
+        assert!(h.status.borrow().power.awake_held, "recording on a machine that can sleep: held");
+        // a Raspberry Pi: nothing could sleep, nothing is held, whatever the mode
+        h.call(Command::SetPowerSettings { patch: json!({ "keep_awake": "always" }) }).await.unwrap();
+        h.call(hw(false, false)).await.unwrap();
+        assert!(!h.status.borrow().power.awake_held, "nothing to prevent");
+        h.call(Command::CaptureStop).await.unwrap();
+        // always: held even idle; never: released
+        h.call(hw(true, false)).await.unwrap();
+        assert!(h.status.borrow().power.awake_held, "always, on a machine without a lid that can sleep");
+        h.call(Command::SetPowerSettings { patch: json!({ "keep_awake": "never" }) }).await.unwrap();
+        assert!(!h.status.borrow().power.awake_held);
+        // refusals
+        assert!(h.call(Command::SetPowerSettings { patch: json!({ "keep_awake": "sometimes" }) }).await.is_err());
+        assert!(h.call(Command::SetPowerSettings { patch: json!({ "nonsense": 1 }) }).await.unwrap_err().contains("not a power setting"));
+        assert!(h.call(Command::SetPowerSettings { patch: json!({ "low_battery_percent": 0 }) }).await.is_err());
+        // the hook is for the simulated camera only
+        h.call(Command::CloseCamera).await.unwrap();
+        assert!(h.call(hw(true, true)).await.unwrap_err().contains("simulated camera"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

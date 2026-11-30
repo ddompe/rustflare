@@ -2,6 +2,7 @@
 
 mod api;
 mod openapi;
+mod power;
 mod sampling;
 #[cfg(test)]
 mod bench;

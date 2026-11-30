@@ -17,6 +17,14 @@ Type your latitude and longitude in degrees, east positive (a site west of Green
 
 Choose the optical setup (below), or make one with the telescope's native focal length and, if you use one, the Barlow or reducer factor. RustFlare shows the effective focal length, the image scale and how large the Sun should be in pixels, and tells you when the measured Sun disagrees.
 
+### Power and computer
+
+Shown only where the machine has something to show: a **Raspberry Pi** (its supply), a **computer with a battery**, or one that **can sleep**. A Pi without anything of those, a server or a virtual machine has no such section.
+
+- **A Raspberry Pi's supply.** The input voltage (a Pi 5 reports it; the official supply gives about 5.1 to 5.25 V) and whether the Pi is **under-voltage now** or has been since it booted. An under-voltage is said once per episode (a notice and a chip on the picture, *Under-voltage 4.50 V*), counted, and written to the event log and to every recording's note, so a damaged recording can be explained. The usual causes are a weak supply or cable, and a camera and a drive drawing from the same supply (a powered USB hub helps). By default it only warns; you can ask for a recording to be **stopped and saved after 10 or 60 seconds** of continuous under-voltage, though that does not make a weak supply safer.
+- **A battery** (a laptop, some UPS boards). The percentage, whether it is charging, and the time left. It is warned about at 15% and 10% while discharging. **Stop and save a recording when the battery is nearly empty** (on by default where there is a battery): at 5, 10 or 15% **while it is discharging** (never on the mains, and not on a single noisy reading: three in a row), the recording is stopped and flushed to the drive so the file is not lost. *Then power the computer off* (off by default) does so 20 seconds later and is cancelled if the power comes back. A camera's own voltage is not shown: no camera driver reports one.
+- **Keep the computer awake** (only on a machine that can sleep or has a lid): *While recording or tracking* (the default: held only while a recording, tracking or guiding is busy, so it costs nothing the rest of the time), *Always while running*, or *Never*. It stops the computer sleeping, or closing the lid putting it to sleep, in the middle of a recording. It does not stop the power button, a battery that runs flat, or a desktop that darkens its own screen. A chip, *Kept awake*, shows while it is held. A Pi cannot sleep, so it does not show the choice.
+
 ### Sampling report
 
 Under **Optical setup**, the **Sampling report** says whether your camera and telescope are **under-sampled, about right or over-sampled** for what you are imaging and the seeing you have tonight, and what would change it. It is written to be encouraging, not strict: the *about right* band is wide, over-sampling is described as a cost and not a fault, and nothing in it changes anything for you.

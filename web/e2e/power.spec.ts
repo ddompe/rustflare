@@ -1,0 +1,78 @@
+import { expect, Page, test } from '@playwright/test'
+import { resetSimulators, stopCapture } from './reset'
+
+// Power and computer (issue #206): shown only where the machine has something to show, with a chip on the picture for a weak supply or a low battery.
+// The readings are the simulator's hook (`/api/debug/sim-power`), so the tests do not depend on the machine they run on.
+const post = (page: Page, path: string, body: unknown = {}) => page.request.post(`/api${path}`, { data: body })
+const put = (page: Page, path: string, body: unknown) => page.request.put(`/api${path}`, { data: body })
+const sim = (page: Page, body: Record<string, unknown>) => post(page, '/debug/sim-power', body)
+const summaryOf = (page: Page, title: string) => page.locator('details.disc > summary', { has: page.locator('.disc-title', { hasText: new RegExp(`^${title}$`) }) })
+
+test.beforeEach(async ({ page }) => {
+  await resetSimulators(page)
+  await post(page, '/camera/open', { driver: 'simulator', id: 'sim0' })
+  await put(page, '/ui', { key: 'ui.tab', value: 'camera' })
+  await put(page, '/power', { keep_awake: 'recording', low_battery_stop: true, low_battery_percent: 5, low_battery_poweroff: false, undervoltage_stop_s: 0 })
+})
+test.afterEach(async ({ page }) => {
+  await sim(page, { clear: true })
+  await put(page, '/power', { keep_awake: 'recording', low_battery_stop: true, low_battery_percent: 5, low_battery_poweroff: false, undervoltage_stop_s: 0 })
+  await put(page, '/ui', { key: 'ui.tab', value: 'camera' })
+  await stopCapture(page)
+})
+
+async function openPower(page: Page) {
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^More/ }).click()
+  const sum = summaryOf(page, 'Power and computer')
+  if (!(await sum.evaluate((e) => (e.parentElement as HTMLDetailsElement).open))) await sum.click()
+}
+
+test('a machine with no battery, no sleep and no Pi supply has no Power section', async ({ page }) => {
+  await sim(page, { can_sleep: false, has_lid: false })
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^More/ }).click()
+  await expect(page.locator('details.disc > summary .disc-title', { hasText: /^RAM buffer$/ })).toBeVisible()
+  await expect(summaryOf(page, 'Power and computer')).toHaveCount(0)
+})
+
+test('a laptop on its battery: the battery and the choices, a chip when it is low, and the stop level is a setting', async ({ page }) => {
+  await sim(page, { battery_percent: 42, can_sleep: true, has_lid: true })
+  await openPower(page)
+  const region = page.getByRole('group', { name: 'Battery' })
+  await expect(region).toContainText('Battery 42%')
+  await expect(region).toContainText('discharging')
+  await expect(summaryOf(page, 'Power and computer')).toContainText('battery 42%')
+  // the stop is on by default; choosing another level is saved
+  await page.getByRole('radio', { name: '10%' }).click()
+  await expect(page.getByRole('radio', { name: '10%' })).toBeChecked()
+  await expect.poll(async () => ((await (await page.request.get('/api/status')).json()).power.settings.low_battery_percent)).toBe(10)
+  // the keep-awake choice is there on a machine that can sleep, and says what it cannot do
+  const awake = page.getByRole('group', { name: 'Keep the computer awake' })
+  await expect(awake).toContainText('closing the lid')
+  await awake.getByRole('radio', { name: 'Always while running' }).click()
+  await expect(awake.getByRole('radio', { name: 'Always while running' })).toBeChecked()
+  await expect.poll(async () => ((await (await page.request.get('/api/status')).json()).power.settings.keep_awake)).toBe('always')
+  await expect(awake).toContainText('being kept awake now')
+  // at 12 percent and falling the picture says so
+  await sim(page, { battery_percent: 12, can_sleep: true, has_lid: true })
+  await page.getByRole('tab', { name: /^Camera/ }).click()
+  await expect(page.getByText('Battery 12%')).toBeVisible()
+})
+
+test('a mini PC with no lid does not mention one, and a Pi shows its supply and an under-voltage chip', async ({ page }) => {
+  await sim(page, { can_sleep: true, has_lid: false })
+  await openPower(page)
+  await expect(page.getByRole('group', { name: 'Keep the computer awake' })).not.toContainText('closing the lid')
+  await sim(page, { undervoltage: true, input_v: 4.5, can_sleep: false, has_lid: false })
+  await page.goto('/')
+  await expect(page.getByText('Under-voltage 4.50 V')).toBeVisible()
+  await page.getByRole('tab', { name: /^More/ }).click()
+  const sum = summaryOf(page, 'Power and computer')
+  await expect(sum).toContainText('under-voltage')
+  if (!(await sum.evaluate((e) => (e.parentElement as HTMLDetailsElement).open))) await sum.click()
+  const supply = page.getByRole('group', { name: 'Power supply' })
+  await expect(supply).toContainText('Under-voltage right now')
+  await expect(supply).toContainText('4.50 V')
+  await expect(page.getByRole('group', { name: 'Keep the computer awake' })).toHaveCount(0)
+})
