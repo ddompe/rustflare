@@ -13,6 +13,10 @@ sudo apt install ./rustflare_*_arm64.deb      # installs or upgrades
 
 There is no update command on the Pi: it only changes when you install a package.
 
+## Tracking and guiding after an update or a restart
+
+If the service restarts while a real camera is tracking (an update, a crash, a reboot of the Pi), the tracker and then guiding start again by themselves once the camera and the mount are back and the target is found, within 15 minutes of the restart; a notice says so. The Sun is held where it was (the middle of the frame, or the place you held). Pressing **Stop tracking** or **Stop guiding** first means nothing is resumed. A recording is never resumed: start it yourself. (Not for the simulated camera.)
+
 ## With the signed apt repository
 
 With the repository, the Pi installs and upgrades RustFlare with plain `apt`, and every package is checked against the project's signature. Set it up once on each Pi:
