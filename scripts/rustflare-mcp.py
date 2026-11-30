@@ -13,10 +13,14 @@ its operation id, so a route added to the recorder appears here after the next s
 tag** and the server only offers what it is allowed to:
 
     read, debug        offered by default (they never change anything; `debug` may write a debug snapshot into the logs)
-    control            --allow control      (changes a setting, starts or stops a recording, tracking, a connection)
-    moves              --allow moves        (moves the mount or the focuser, or switches the cooler)
+    settings           --allow settings     (a configuration that can be changed back, nothing interrupted: the site, an optical setup, a profile, a buffer size)
+    session            --allow session      (starts, stops or interrupts something: a recording, tracking, a connection, the camera or the drive, the live exposure)
+    moves              --allow moves        (moves the mount or the focuser, changes where the mount believes it points (a sync), or switches the cooler)
     destructive        --allow destructive  (deletes files, arms a power-off of the Pi)
     test               --allow test         (simulator hooks)
+
+`--allow control` is shorthand for `settings,session` (the name before the two were split). `--allow settings` is the safe thing to hand an agent that should
+tune a session without being able to stop one.
 
 A tool that is not offered cannot be called either. The tools carry MCP annotations (`readOnlyHint`, `destructiveHint`) so a client can ask a person before
 a call. With any tag beyond read and debug allowed, and an address that is not this computer, a password is required (or the server refuses to start).
@@ -29,7 +33,9 @@ import argparse, base64, json, os, ssl, sys, urllib.error, urllib.parse, urllib.
 
 PROTOCOL = "2024-11-05"
 ALWAYS = ("read", "debug")
-SAFETY = ("read", "debug", "control", "moves", "destructive", "test")
+SAFETY = ("read", "debug", "settings", "session", "moves", "destructive", "test")
+# `control` is what settings and session were called together
+ALIASES = {"control": ("settings", "session")}
 MAX_TEXT = 100_000
 # not JSON: a tool cannot return them
 NOT_TOOLS = {"/api/ws", "/stream.mjpg", "/snapshot.jpg", "/files/{path}", "/api/files/archive", "/api/stack/thumb/{path}", "/api/docs"}
@@ -88,6 +94,14 @@ class Pi:
             return e.code, e.read().decode("utf-8", "replace")
 
 
+def expand(tags):
+    """The tags with an alias (`control`) replaced by what it stands for."""
+    out = []
+    for t in tags:
+        out.extend(ALIASES.get(t, (t,)))
+    return out
+
+
 def is_local(url):
     host = urllib.parse.urlparse(url).hostname or ""
     return host in ("localhost", "127.0.0.1", "::1")
@@ -96,7 +110,7 @@ def is_local(url):
 class Server:
     def __init__(self, pi, allow=()):
         self.pi = pi
-        self.allow = set(ALWAYS) | set(allow)
+        self.allow = set(ALWAYS) | set(expand(allow))
         self._tools = None
         self._spec = None
 
@@ -180,7 +194,7 @@ class Server:
                     "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                     "serverInfo": {"name": "rustflare", "version": "1"},
                     "instructions": "Monitor and debug a RustFlare recorder. Start with the resource rustflare://status. Tools are tagged: [read] and [debug] never change anything; "
-                                    "[control], [moves] and [destructive] are offered only when the person who started this server allowed them: ask them before you call one."}
+                                    "[settings], [session], [moves] and [destructive] are offered only when the person who started this server allowed them: ask them before you call one."}
         if method == "ping":
             return {}
         if method == "tools/list":
@@ -210,15 +224,16 @@ def main():
     p.add_argument("--ca", help="the RustFlare local CA certificate (rustflare-ca.crt) to trust")
     p.add_argument("--insecure", action="store_true", help="do not check the Pi's certificate (a LAN, when no CA file is at hand)")
     p.add_argument("--password-file", help="a file holding the Pi's password (or set RUSTFLARE_PASSWORD)")
-    p.add_argument("--allow", default="", help="more safety tags to offer, comma separated: " + ", ".join(SAFETY[2:]))
+    p.add_argument("--allow", default="", help="more safety tags to offer, comma separated: " + ", ".join(SAFETY[2:]) + " (control = settings and session)")
     a = p.parse_args()
     allow = [t.strip() for t in a.allow.split(",") if t.strip()]
-    bad = [t for t in allow if t not in SAFETY]
+    bad = [t for t in allow if t not in SAFETY and t not in ALIASES]
+    allow = expand(allow)
     if bad:
-        sys.exit(f"unknown safety tag {bad}: choose from {', '.join(SAFETY)}")
+        sys.exit(f"unknown safety tag {bad}: choose from {', '.join(SAFETY)} (or control)")
     password = open(a.password_file).read().strip() if a.password_file else os.environ.get("RUSTFLARE_PASSWORD")
     if set(allow) - set(ALWAYS) and not password and not is_local(a.url):
-        sys.exit("refusing to offer control, moves or destructive tools to a Pi that is not on this computer without a password: set one on the Pi "
+        sys.exit("refusing to offer settings, session, moves or destructive tools to a Pi that is not on this computer without a password: set one on the Pi "
                  "(RUSTFLARE_PASSWORD in /etc/default/rustflare) and give it here with --password-file or RUSTFLARE_PASSWORD")
     server = Server(Pi(a.url, password, a.ca, a.insecure), allow)
     for line in sys.stdin:

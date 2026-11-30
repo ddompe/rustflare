@@ -5,7 +5,7 @@ A RustFlare Pi describes its own API in a machine-readable way, and a small MCP 
 ## What the Pi publishes
 
 - `GET /api/openapi.json`: an OpenAPI 3.1 description of every route, the full `Status` object (generated from the Rust types, with their doc comments), and **a safety tag on every operation**. A copy is in the repository: [openapi.json](openapi.json). A browsable page is at `/api/docs`. The routes are listed in the [HTTP API](api.md) page too.
-- The safety tags: **read** (never changes anything), **debug** (read-only diagnostics; a debug snapshot only writes a file into the logs), **control** (changes a setting, starts or stops a recording, tracking or a connection), **moves** (moves the mount or the focuser, or switches the camera's cooler), **destructive** (deletes files, arms a power-off of the Pi) and **test** (simulator hooks).
+- The safety tags: **read** (never changes anything), **debug** (read-only diagnostics; a debug snapshot only writes a file into the logs), **settings** (changes a configuration that can be changed back and interrupts nothing: the site, an optical setup, a profile, a buffer size), **session** (starts, stops or interrupts something: a recording, tracking, a connection, the camera or the drive, the live exposure), **moves** (moves the mount or the focuser, changes where the mount believes it points (a sync), or switches the camera's cooler), **destructive** (deletes files, arms a power-off of the Pi) and **test** (simulator hooks).
 
 ## The MCP server
 
@@ -22,9 +22,10 @@ claude mcp add rustflare -- python3 /path/to/rustflare/scripts/rustflare-mcp.py 
 **By default it offers only `read` and `debug` tools:** the agent can look at everything and change nothing. To offer more, say so on purpose:
 
 ```sh
-... --allow control            # settings, recordings, tracking, connections
-... --allow control,moves      # and the mount, the focuser and the cooler
-... --allow destructive        # and deleting files, arming a power-off
+... --allow settings           # configuration only: tune a session, cannot stop one
+... --allow settings,session   # and recordings, tracking, connections (--allow control means these two)
+... --allow moves              # the mount, the focuser, a sync, the cooler
+... --allow destructive        # deleting files, arming a power-off
 ```
 
 A tool that is not offered cannot be called. Every tool says its tag in its description and carries MCP's `readOnlyHint` and `destructiveHint`, so a client can ask you before it runs a `moves` or `destructive` one. **With anything beyond read and debug allowed, and a Pi that is not on the same computer, a password is required** (the server refuses to start otherwise): set `RUSTFLARE_PASSWORD` in `/etc/default/rustflare` on the Pi, and give it to the server with `--password-file` or the `RUSTFLARE_PASSWORD` environment variable (not on the command line, where other users can read it). This is a LAN service: do not expose it to the internet.
