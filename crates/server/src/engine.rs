@@ -472,6 +472,8 @@ const REH_LEAD_S: f64 = 20.0;
 const REH_TAIL_S: f64 = 40.0;
 /// A partial eclipse rehearsed lasts this long from first to last contact (an hour or two for a real one).
 const REH_PARTIAL_S: f64 = 1800.0;
+/// The Moon's radius over the Sun's in an annular rehearsal (the real ones range from about 0.93 to 0.99).
+const REH_ANNULAR_RATIO: f64 = 0.95;
 
 /// The hour angle (hours, -12 to 12) of a position with right ascension `ra_hours` when the local sidereal time is `lst_hours`.
 pub(crate) fn hour_angle_wrapped(lst_hours: f64, ra_hours: f64) -> f64 {
@@ -1873,12 +1875,13 @@ impl Engine {
                         if !self.status.camera.as_ref().is_some_and(|c| c.driver == "simulator") {
                             return Err("a rehearsal drives the simulated camera: open the Simulated solar camera (Camera tab) first".into());
                         }
-                        let mode: &'static str = match mode.as_deref() { None | Some("total") => "total", Some("partial") => "partial", _ => return Err("the mode is total or partial".into()) };
+                        let mode: &'static str = match mode.as_deref() { None | Some("total") => "total", Some("partial") => "partial", Some("annular") => "annular", _ => return Err("the mode is total, annular or partial".into()) };
                         let speed = speed.unwrap_or(10.0).clamp(1.0, 60.0);
-                        let ratio = rustflare_camera::simulator::MOON_RADIUS_RATIO;
-                        // the share of the first to last contact the Moon spends covering the whole Sun, in the simulator's geometry
-                        let span = (ratio - 1.0) / (ratio + 1.0);
-                        let (scenario_s, miss, totality_s, depth_pct) = if mode == "total" {
+                        // the Moon is the larger of the two in a total eclipse, the smaller in an annular one (a ring is left)
+                        let ratio = if mode == "annular" { REH_ANNULAR_RATIO } else { rustflare_camera::simulator::MOON_RADIUS_RATIO };
+                        // the share of the first to last contact the Moon spends covering the whole Sun (or, annular, wholly inside it), in the simulator's geometry
+                        let span = (ratio - 1.0).abs() / (ratio + 1.0);
+                        let (scenario_s, miss, totality_s, depth_pct) = if mode != "partial" {
                             let t = totality_s.unwrap_or(240.0).clamp(30.0, 420.0);
                             (t / span, 0.0, Some(t), None)
                         } else {
@@ -1893,7 +1896,9 @@ impl Engine {
                         };
                         let cam = self.camera.as_mut().ok_or("no camera open")?;
                         cam.set_control("sim_eclipse_miss", miss).map_err(s)?;
+                        cam.set_control("sim_moon_ratio", ratio).map_err(s)?;
                         cam.set_control("sim_eclipse", 0.0).map_err(s)?;
+                        self.remember_sim_control("sim_moon_ratio", ratio);
                         self.event("rehearsal_start", json!({ "mode": mode, "speed": speed, "totality_s": totality_s, "depth_pct": depth_pct, "scenario_s": scenario_s }));
                         self.rehearsal = Some(Rehearsal { started: Instant::now(), mode, speed, totality_s, depth_pct, scenario_s, last_progress: 0.0, last_status: Instant::now() - Duration::from_secs(5) });
                         self.step_rehearsal();
@@ -3695,10 +3700,11 @@ impl Engine {
             self.end_rehearsal("finished");
             return;
         }
-        let ratio = rustflare_camera::simulator::MOON_RADIUS_RATIO;
-        let half = 0.5 * (ratio - 1.0) / (ratio + 1.0);
+        let ratio = self.sim_moon_ratio();
+        let half = 0.5 * (ratio - 1.0).abs() / (ratio + 1.0);
         let phase = if t < REH_LEAD_S { "lead" } else if progress >= 1.0 { "tail" }
             else if r.mode == "total" && (progress - 0.5).abs() < half { "totality" }
+            else if r.mode == "annular" && (progress - 0.5).abs() < half { "annular" }
             else if progress < 0.5 { "partial" } else { "partial_out" };
         let (mode, speed, totality_s, depth_pct) = (r.mode, r.speed, r.totality_s, r.depth_pct);
         let changed = (progress - r.last_progress).abs() >= 0.0004;
@@ -3721,6 +3727,8 @@ impl Engine {
             if let Some(cam) = self.camera.as_mut() {
                 let _ = cam.set_control("sim_eclipse", 0.0);
                 let _ = cam.set_control("sim_eclipse_miss", 0.0);
+                let _ = cam.set_control("sim_moon_ratio", rustflare_camera::simulator::MOON_RADIUS_RATIO);
+                self.remember_sim_control("sim_moon_ratio", rustflare_camera::simulator::MOON_RADIUS_RATIO);
             }
             self.status.rehearsal = None;
             self.event("rehearsal_end", json!({ "why": why }));
@@ -3911,6 +3919,16 @@ impl Engine {
                 let _ = m.guide(RadPerSec(0.0), RadPerSec(0.0));
             }
         }
+    }
+
+    /// The Moon's radius over the Sun's in the simulated camera's scene (what it draws): 1.1 unless a test or a rehearsal made it an annular one.
+    fn sim_moon_ratio(&self) -> f64 {
+        self.status.camera.as_ref().and_then(|c| c.controls.iter().find(|d| d.id == "sim_moon_ratio")).map_or(rustflare_camera::simulator::MOON_RADIUS_RATIO, |d| d.value)
+    }
+
+    /// A control set on the simulated camera by the engine itself (a rehearsal): the status copy of its value follows, as it does for `SetControl`.
+    fn remember_sim_control(&mut self, id: &str, value: f64) {
+        if let Some(c) = self.status.camera.as_mut().and_then(|c| c.controls.iter_mut().find(|c| c.id == id)) { c.value = value; }
     }
 
     fn camera_failed(&mut self, e: Error) {
@@ -4234,7 +4252,7 @@ impl Engine {
             None
         } else {
             let ratio = if self.status.camera.as_ref().is_some_and(|c| c.driver == "simulator") {
-                rustflare_camera::simulator::MOON_TO_SUN_RADIUS
+                self.sim_moon_ratio()
             } else {
                 let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
                 let day = chrono::Utc::now().format("%j").to_string().parse::<u32>().unwrap_or(1);
@@ -4288,12 +4306,14 @@ impl Engine {
         let measured = seen.map(|(o, s)| rustflare_tracking::eclipse::overlap_fraction((o.x - s.pos.x).hypot(o.y - s.pos.y), s.radius, o.r));
         let state = match (seen, fc) {
             (Some(_), _) if since.is_some_and(|t| t > 5.0) => "carried",
+            // the Moon wholly inside the Sun's outline: a ring is left (an annular eclipse; the Moon is the smaller of the two)
+            (Some((o, s)), _) if o.r < s.radius && (o.x - s.pos.x).hypot(o.y - s.pos.y) + o.r <= s.radius => "annular",
             (Some(_), _) => "partial",
             (None, Some(f)) if f.possible => "possible",
             _ => "none",
         };
         let warning = match (state, fc) {
-            ("partial" | "carried", Some(f)) if !f.possible => Some(format!("The picture shows the Moon across the Sun, but the ephemeris says no eclipse is possible now (the Moon is {:.1} degrees from the Sun). Is the Pi's clock and the site right? The Moon is drawn anyway.", f.separation_deg)),
+            ("partial" | "annular" | "carried", Some(f)) if !f.possible => Some(format!("The picture shows the Moon across the Sun, but the ephemeris says no eclipse is possible now (the Moon is {:.1} degrees from the Sun). Is the Pi's clock and the site right? The Moon is drawn anyway.", f.separation_deg)),
             _ => None,
         };
         self.status.eclipse = if state == "none" { None } else {
@@ -4304,7 +4324,7 @@ impl Engine {
         if logged != self.eclipse_logged {
             let from = self.eclipse_logged.0;
             self.eclipse_logged = logged;
-            if state != "none" { self.keyframe_due = Some(match (from, state) { ("none" | "possible", "partial") => "first contact seen", (_, "carried") => "the Moon is carried on", ("carried", _) => "the Moon is measured again", _ => "the state changed" }); }
+            if state != "none" { self.keyframe_due = Some(match (from, state) { ("none" | "possible", "partial") => "first contact seen", (_, "annular") => "the ring: the Moon is inside the Sun", (_, "carried") => "the Moon is carried on", ("carried", _) => "the Moon is measured again", _ => "the state changed" }); }
             self.event("eclipse_state", json!({ "from": from, "to": state, "separation_deg": fc.map(|f| f.separation_deg), "expected_obscuration": fc.map(|f| f.obscuration), "measured_obscuration": measured, "carried_s": since, "warning": warning, "site_known": self.site.is_some() }));
         }
     }

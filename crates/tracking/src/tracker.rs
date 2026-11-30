@@ -300,6 +300,12 @@ fn locate_sun_inner(frame: &Frame, expected_radius: Option<f64>, occulted_below:
             if let Some((pos, rms)) = fit_occulted(frame, thr, er) {
                 return Some(SunLocation { pos, radius: er, partial: true, radius_from_optics: Some(true), fit_rms: Some(rms) });
             }
+            // A thin ring (an annular eclipse: the Moon wholly inside the Sun, 1 to 10 percent of the radius left) has no bite on its limb for the votes
+            // to tell apart from the disc's, and its lit area is far smaller than the disc's: but its outer limb is whole, so the box around the lit
+            // pixels is the disc's own, which the optics' radius confirms.
+            if let Some(pos) = ring_box_centre(frame, thr, er) {
+                return Some(SunLocation { pos, radius: er, partial: true, radius_from_optics: Some(true), fit_rms: None });
+            }
         }
         return Some(SunLocation { pos: c, radius: r, partial: false, radius_from_optics: None, fit_rms: None });
     }
@@ -841,6 +847,27 @@ pub fn locate_moon(frame: &Frame, expected_radius: Option<f64>) -> Option<SunLoc
 
 /// The centre of a disc of known radius `r` that is partly hidden inside the frame, from the part of its edge that is still there.
 ///
+/// The centre of the disc whose whole outer limb is lit, from the box around the lit pixels: `None` unless the box is square and as wide as the
+/// disc of radius `r` is (within 4 percent), which a crescent, or a disc with a bite out of its limb, never is on both axes.
+fn ring_box_centre(frame: &Frame, sky_cut: u8, r: f64) -> Option<Vec2> {
+    let view = view_gain(frame)?;
+    let st = DISC_STEP;
+    let (mut x0, mut x1, mut y0, mut y1) = (u32::MAX, 0u32, u32::MAX, 0u32);
+    let mut y = 0;
+    while y < frame.height {
+        let mut x = 0;
+        while x < frame.width {
+            if pxs(frame, x, y, view) >= sky_cut { x0 = x0.min(x); x1 = x1.max(x); y0 = y0.min(y); y1 = y1.max(y); }
+            x += st;
+        }
+        y += st;
+    }
+    if x1 <= x0 || y1 <= y0 { return None; }
+    let (rx, ry) = ((x1 - x0) as f64 / 2.0, (y1 - y0) as f64 / 2.0);
+    let tol = 0.04 * r + st as f64;
+    ((rx - r).abs() <= tol && (ry - r).abs() <= tol).then(|| Vec2::new((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0))
+}
+
 /// Every sharp edge point says which side is lit (the gradient of the brightness); if it lies on the disc's own limb, the lit side is
 /// inside and the centre is `r` further along it. The points of the disc's limb all name the same centre; the points of the bite (the
 /// edge of whatever covers it) have the lit side outside the coverer and name centres all over the place. The centre is where most of the
