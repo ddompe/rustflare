@@ -254,6 +254,21 @@ pub struct EclipseSettings {
     pub keyframes: u32,
 }
 
+/// A rehearsal: the simulated Moon crosses the simulated Sun at the pace of a real eclipse (or faster), through the real tracker, guider and Moon model.
+#[derive(Clone, Serialize, PartialEq)]
+pub struct RehearsalStatus {
+    /// `total` or `partial`.
+    pub mode: &'static str,
+    /// `lead` (before first contact), `partial`, `totality`, `partial_out`, `tail` (the Moon has gone and the end is being seen).
+    pub phase: &'static str,
+    pub progress: f64,
+    pub wall_elapsed_s: f64,
+    pub wall_total_s: f64,
+    pub speed: f64,
+    pub totality_s: Option<f64>,
+    pub depth_pct: Option<f64>,
+}
+
 /// What the software believes about an eclipse of the Sun, and on what grounds: the ephemeris (when the site is known) and the picture.
 #[derive(Clone, Serialize, PartialEq)]
 pub struct EclipseStatus {
@@ -530,6 +545,8 @@ pub struct Status {
     pub session_log: SessionLogStatus,
     /// Eclipse mode and the eclipse trace (a session log with key frames, started by itself for the post-mortem).
     pub eclipse_settings: EclipseSettings,
+    /// A rehearsal of an eclipse on the simulated camera, while one runs.
+    pub rehearsal: Option<RehearsalStatus>,
     pub guide_params: GuideParamsStatus,
     pub flats: FlatsStatus,
     pub site: Option<SiteStatus>,
@@ -572,6 +589,7 @@ impl Default for Status {
     fn default() -> Self {
         Status {
             version: build_version(),
+            rehearsal: None,
             eclipse_settings: EclipseSettings { mode: "auto", trace: true, trace_running: false, keyframes: 0 },
             session_log: SessionLogStatus { lost_frames: true, lost_saved: 0, enabled: false, lines: 0, frames: 0, bytes: 0, file: None },
             roi: None,

@@ -14,6 +14,8 @@ An eclipse of the Sun is unique and unforgiving: a total eclipse lasts minutes a
 4. **The state is visible and logged.** A chip on the picture says what is believed and why; `status.eclipse`; an `eclipse_state` event on every change.
 5. **A debug trace is collected by itself**, on by default: a session log with a picture every 5 s and full key frames with a note, started when an eclipse becomes possible and stopped five minutes after it ends. The owner is told, and asked to keep it after the eclipse and send it if anything looked wrong. A session log the owner started is never stopped by it.
 
+6. **A rehearsal mode on the simulated camera** (added 2026-11-30): the simulated Moon crosses the simulated Sun at one constant pace from first to last contact, as the real one does, through the real tracker, guider, Moon model, chip, checklist and trace, at 1 to 60 times the speed. A constant pace is the honest choice: moving the Moon fast through the partial phases and slowly through totality would teach the model a speed that is wrong in totality, which is the very thing the rehearsal is for. The price is that the whole of a realistic eclipse is long (4 minutes of totality sits in about 84 minutes), which the speed pays back.
+
 ## Consequences
 
 The trace costs disk on the capture drive (a few hundred MB for a long eclipse: 24 full frames at most, small pictures every 5 s, 200 MB cap of the session log). Key frames are written from the engine thread (a few tens of milliseconds each, at most every 90 s). The ephemeris needs the site and the clock; without a site the chip says so and the picture alone decides.

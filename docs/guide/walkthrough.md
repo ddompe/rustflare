@@ -108,4 +108,5 @@ How the app handles an eclipse of the Sun, and the trace to keep for afterwards.
 
 1. **Eclipse mode.** In Auto the app fits the Moon across the Sun and draws it once three fits agree, and a chip on the picture says what it believes and why. Off never does; Force draws from the first fit (a filter, a partial Moon, a test). See eclipse mode.
 2. **Keep the trace.** When an eclipse becomes possible the app starts an eclipse trace by itself: what it saw and believed, once a second, with pictures. Keep it after the eclipse and send it if anything looked wrong. It needs the site and the clock to be right.
+3. **Rehearse.** Practise before the day: with the simulated solar camera open, a rehearsal plays a Moon across the simulated Sun through the real tracker and Moon model, at the pace of a real eclipse or faster. Try a shallow partial one: it is the hardest to see.
 

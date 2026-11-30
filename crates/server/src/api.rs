@@ -42,6 +42,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/focuser/save-position", post(|s| run(s, Command::FocuserSavePosition)))
         .route("/api/eclipse", put(eclipse_put))
         .route("/api/eclipse/next", get(eclipse_next))
+        .route("/api/eclipse/rehearsal", post(eclipse_rehearsal))
         .route("/api/focuser/autofocus", post(autofocus_start))
         .route("/api/focuser/autofocus/stop", post(|s| run(s, Command::AutofocusStop)))
         .route("/api/focuser/settings", put(focuser_settings))
@@ -190,6 +191,13 @@ struct EclipseBody { mode: Option<String>, trace: Option<bool> }
 /// Eclipse mode (`auto`, `off`, `force`) and whether a debug trace is collected by itself when an eclipse is possible.
 async fn eclipse_put(s: State<AppState>, Json(b): Json<EclipseBody>) -> Res {
     run(s, Command::SetEclipse { mode: b.mode, trace: b.trace }).await
+}
+
+#[derive(Deserialize)]
+struct RehearsalBody { action: String, mode: Option<String>, totality_s: Option<f64>, depth_pct: Option<f64>, speed: Option<f64> }
+/// Rehearses an eclipse on the simulated camera (`{"action":"start","mode":"total","totality_s":240,"speed":10}`, or `{"action":"stop"}`).
+async fn eclipse_rehearsal(s: State<AppState>, Json(b): Json<RehearsalBody>) -> Res {
+    run(s, Command::EclipseRehearsal { action: b.action, mode: b.mode, totality_s: b.totality_s, depth_pct: b.depth_pct, speed: b.speed }).await
 }
 
 #[derive(Deserialize)]

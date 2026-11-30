@@ -62,6 +62,7 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: 0 } })
     await page.request.put('/api/optics', { data: { focal_length_mm: null, focal_multiplier: 1, pixel_size_um: null, binning: 1 } })
     await stopCapture(page)
+    await page.request.post('/api/eclipse/rehearsal', { data: { action: 'stop' } }) // an error when none runs: fine
     await page.request.put('/api/eclipse', { data: { mode: 'auto', trace: true } })
     await page.request.put('/api/session-log', { data: { enabled: false } })
     await page.request.put('/api/ui', { data: { key: 'eclipse.checklist', value: {} } }) // the ticks are kept on the Pi: none left for the next test
@@ -194,4 +195,27 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     await page.getByRole('button', { name: /Clear my ticks/ }).click()
     await expect(page.getByRole('list', { name: 'Eclipse checklist' }).getByRole('checkbox', { name: /Exposure and gain are decided/ })).not.toBeChecked()
   })
+
+  test('More, Eclipse: a rehearsal plays an eclipse on the simulated camera and can be stopped', async ({ page }) => {
+    test.setTimeout(150_000)
+    expect((await page.request.put('/api/optics', { data: { focal_length_mm: 242, focal_multiplier: 1, pixel_size_um: null, binning: 1 } })).ok()).toBe(true)
+    await page.goto('/')
+    await expect.poll(async () => (await status(page)).sun?.radius ?? 0, { timeout: 15_000 }).toBeGreaterThan(250)
+    await page.getByRole('tab', { name: /^More/ }).click()
+    const sect = page.locator("[data-tour='more-eclipse']")
+    if (!(await sect.evaluate((el) => (el as HTMLDetailsElement).open))) await sect.locator('summary').click()
+    await expect(page.getByRole('heading', { name: 'Rehearse an eclipse' })).toBeVisible()
+    await page.getByRole('radio', { name: '1 min', exact: true }).click()
+    await page.getByRole('radio', { name: '60×', exact: true }).click()
+    await expect(page.getByText(/It takes about \d+ min at this speed/)).toBeVisible()
+    await page.getByRole('button', { name: 'Start the rehearsal' }).click()
+    await expect(page.getByText(/\d+:\d\d left/)).toBeVisible()
+    // the chip says what is believed, as it would on the day (the Moon starts 20 s in and is drawn once three fits agree)
+    await expect(page.getByRole('button', { name: /Eclipse \d+% covered/ })).toBeVisible({ timeout: 60_000 })
+    await page.getByRole('button', { name: 'Stop the rehearsal' }).click()
+    await expect(page.getByRole('button', { name: 'Start the rehearsal' })).toBeVisible()
+    // stopped: the Moon is gone from the simulated sky, and the eclipse is over
+    await expect.poll(async () => (await status(page)).occluder, { timeout: 30_000 }).toBeNull()
+  })
 })
+
