@@ -110,6 +110,11 @@ pub trait Mount: Send {
     fn set_site_time(&mut self, _st: &SiteTime) -> Result<()> { Err(crate::Error::Unsupported("set site/time".into())) }
     /// Starts a GoTo slew to equatorial coordinates of date (RA in hours, Dec in degrees). Moves the mount.
     fn goto_equatorial(&mut self, _ra_hours: f64, _dec_deg: f64) -> Result<()> { Err(crate::Error::Unsupported("goto".into())) }
+    /// Tells the mount that where it points now is these equatorial coordinates of date (RA hours, Dec degrees): its pointing model is corrected there, so that later
+    /// GoTos land closer. A sync moves nothing. The caller has the object centred on the optical axis, and the mount on the right side of the pier for it.
+    fn sync_equatorial(&mut self, _ra_hours: f64, _dec_deg: f64) -> Result<()> { Err(crate::Error::Unsupported("sync".into())) }
+    /// Whether `sync_equatorial` exists on this mount's driver.
+    fn can_sync(&self) -> bool { false }
     /// The transport and its health; `None` for drivers without a physical link (the simulator).
     fn link(&self) -> Option<LinkInfo> { None }
     /// Asks the mount for its current state (read-only).

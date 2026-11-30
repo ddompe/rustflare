@@ -5,6 +5,14 @@ use rustflare_core::{Axis, Mount, MountSiteTime, MountState, ParkState, RadPerSe
 /// (The engine owns the mount behind a trait object, so the hook is a process-wide value; only the simulator reads it.)
 static PENDING_CLOCK: std::sync::Mutex<Option<SimClock>> = std::sync::Mutex::new(None);
 
+/// Test hook: where the simulated mount believes it points (a wrong pointing model on purpose), applied the next time it is read.
+static PENDING_POINTING: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+
+/// Makes the simulated mount report that it points at (`ra_hours`, `dec_deg`) from now on, so a sync has something to correct.
+pub fn set_sim_pointing(ra_hours: f64, dec_deg: f64) {
+    *PENDING_POINTING.lock().unwrap_or_else(|e| e.into_inner()) = Some((ra_hours, dec_deg));
+}
+
 /// A simulated mount's own site and clock: `time_offset_s` is the mount's clock minus the real one.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct SimClock {
@@ -67,7 +75,18 @@ impl Mount for SimMount {
         Ok(Some(MountSiteTime { latitude_deg: self.clock.latitude_deg, longitude_east_deg: self.clock.longitude_east_deg, unix_secs: Some(now_unix() + self.clock.time_offset_s), utc_offset_minutes: Some(0) }))
     }
 
-    fn equatorial(&mut self) -> Result<Option<(f64, f64)>> { Ok(Some(self.pointing)) }
+    fn equatorial(&mut self) -> Result<Option<(f64, f64)>> {
+        if let Some(p) = PENDING_POINTING.lock().unwrap_or_else(|e| e.into_inner()).take() { self.pointing = p; }
+        Ok(Some(self.pointing))
+    }
+
+    /// A sync moves nothing: where the mount says it points becomes the given position.
+    fn sync_equatorial(&mut self, ra: f64, dec: f64) -> Result<()> {
+        self.pointing = (ra, dec);
+        Ok(())
+    }
+
+    fn can_sync(&self) -> bool { true }
 
     fn goto_equatorial(&mut self, ra: f64, dec: f64) -> Result<()> {
         self.pointing = (ra, dec);

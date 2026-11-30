@@ -136,6 +136,9 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 **Stretch**
 :   Brightening the picture on screen so faint parts show. It changes the display only, never the recording.
 
+**Sync**
+:   Telling the mount that where it points now is where a known object is, with the object centred in the picture. The mount's pointing model is corrected, so later Go to's land closer. It moves nothing.
+
 **Tracking**
 :   The mount turning at the target's own speed so it stays in the frame instead of drifting out.
 

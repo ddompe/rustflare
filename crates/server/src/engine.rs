@@ -142,6 +142,8 @@ pub enum Command {
     SetEclipse { mode: Option<String>, trace: Option<bool> },
     /// The next eclipse of the Sun at the site within `days` that is above the horizon at its middle, with its contact times (good to about a minute).
     EclipseNext { days: f64 },
+    /// Tell the mount that where it points now is where `target` (`sun`, `moon`, `mars`, `jupiter`, `saturn`) is: the object must be centred in the picture.
+    MountSync { target: String, allow_unsynced_clock: bool },
     /// Arm or disarm powering the Pi off when a recording finishes by itself (never when it is stopped, and never with the cooler on).
     SetPowerOff { enabled: bool },
     /// Arm or disarm switching the camera's cooler off (with its gentle warm-up) when a recording finishes by itself.
@@ -454,6 +456,17 @@ const REH_TAIL_S: f64 = 40.0;
 /// A partial eclipse rehearsed lasts this long from first to last contact (an hour or two for a real one).
 const REH_PARTIAL_S: f64 = 1800.0;
 
+/// The hour angle (hours, -12 to 12) of a position with right ascension `ra_hours` when the local sidereal time is `lst_hours`.
+pub(crate) fn hour_angle_wrapped(lst_hours: f64, ra_hours: f64) -> f64 {
+    let h = (lst_hours - ra_hours).rem_euclid(24.0);
+    if h > 12.0 { h - 24.0 } else { h }
+}
+
+/// The mount has tracked across the meridian between two hour angles (hours): the signs differ, unless both are within a minute or so of it.
+pub(crate) fn crossed_meridian(then: f64, now: f64) -> bool {
+    then * now < 0.0 && (then.abs() > 0.02 || now.abs() > 0.02)
+}
+
 /// Powering the Pi off when a recording finishes by itself: the mount goes home, the stacking finishes, a countdown the owner can cancel, then
 /// `systemctl poweroff` (allowed by the package's polkit rule, for that action only). Never after a stopped or failed recording, never with the camera's
 /// cooler on (the cooler is the owner's), and not left armed for ever.
@@ -521,6 +534,8 @@ pub struct Engine {
     /// The eclipse state last logged and whether its warning was, so that a change is an event and a steady state is not.
     eclipse_logged: (&'static str, bool),
     rehearsal: Option<Rehearsal>,
+    /// The mount's hour angle (hours) when we last positioned it (a Go to or a sync): a sync is refused once the mount has tracked across the meridian since.
+    sync_ha_ref: Option<f64>,
     power_off: Option<PowerOff>,
     /// Switching the cooler off when a recording finishes by itself is armed (since when), and its notice is due when the cooler is off.
     cooler_off_armed: Option<Instant>,
@@ -761,6 +776,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         trace_failed: false,
         eclipse_logged: ("none", false),
         rehearsal: None,
+        sync_ha_ref: None,
         power_off: None,
         cooler_off_armed: None,
         cooler_off_notify: false,
@@ -1660,7 +1676,7 @@ impl Engine {
         self.status.seq += 1;
         self.last_publish = Instant::now();
         let ms = self.mount_state;
-        self.status.mount = self.mount.as_ref().map(|m| MountStatus { auto_sync_site_time: self.auto_sync_pref, info: m.info(), tracking: self.mount_tracking, slewing: ms.slewing, at_home: ms.at_home, park: ms.park, alt_az: ms.alt_az, link: m.link().map(|l| l.kind), link_up: m.link().map_or(true, |l| l.up), rate: self.mount_rate, slew_speeds: m.slew_speeds(), can_search_home: m.can_search_home(), site_time: self.mount_site_time.map(|(mst, pi_unix, read_at)| crate::sitetime::compare(mst, self.site.map(|s| (s.latitude, s.longitude)), pi_unix, local_offset_minutes(), read_at)), pointing: self.mount_pointing.map(|((ra, dec), at)| {
+        self.status.mount = self.mount.as_ref().map(|m| MountStatus { auto_sync_site_time: self.auto_sync_pref, info: m.info(), tracking: self.mount_tracking, slewing: ms.slewing, at_home: ms.at_home, park: ms.park, alt_az: ms.alt_az, link: m.link().map(|l| l.kind), link_up: m.link().map_or(true, |l| l.up), rate: self.mount_rate, slew_speeds: m.slew_speeds(), can_search_home: m.can_search_home(), can_sync: m.can_sync(), site_time: self.mount_site_time.map(|(mst, pi_unix, read_at)| crate::sitetime::compare(mst, self.site.map(|s| (s.latitude, s.longitude)), pi_unix, local_offset_minutes(), read_at)), pointing: self.mount_pointing.map(|((ra, dec), at)| {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
             let sky = self.site.map(|s| {
                 let (alt, az) = rustflare_tracking::solar::alt_az(ra, dec, now, s.latitude, s.longitude);
@@ -2446,8 +2462,69 @@ impl Engine {
                     let _ = crate::config::set(self.storage.config_file(), "planet_target", json!(b.id()));
                 }
                 self.goto = Some(GotoState { started: Instant::now(), moved: false, last_check: Instant::now(), target: id, rate });
+                self.sync_ha_ref = Some(hour_angle_wrapped(rustflare_tracking::solar::local_sidereal_hours(now, site.longitude), ra)); // the side the mount takes for this target
                 self.event("goto", json!({ "target": id, "ra_hours": ra, "dec_deg": dec, "altitude_deg": alt }));
                 Ok(json!({ "target": id, "ra_hours": ra, "dec_deg": dec, "altitude_deg": alt }))
+            }
+            Command::MountSync { target, allow_unsynced_clock } => {
+                self.require_not_parked()?;
+                let can = self.mount.as_ref().ok_or("no mount connected")?.can_sync();
+                if !can { return Err("this mount's driver cannot sync yet".into()); }
+                if self.goto.is_some() || self.flip.is_some() || self.mount_state.slewing == Some(true) || Instant::now() < self.manual_slew_until {
+                    return Err("the mount is moving: sync when it has stopped (the mount ignores a sync while it slews)".into());
+                }
+                let body = if target == "sun" { None } else { Some(rustflare_tracking::bodies::Body::from_id(&target).ok_or(format!("unknown target {target}"))?) };
+                let name = match body { None => "the Sun", Some(rustflare_tracking::bodies::Body::Moon) => "the Moon", Some(b) => b.name() };
+                let site = self.site.ok_or("set your site first: More > Site (latitude and longitude)")?;
+                self.refresh_ntp(true);
+                if self.ntp_sync == Some(false) && !allow_unsynced_clock {
+                    return Err(format!("the Pi's clock is not synchronised to a time server, so the position of {name} may be off: check the clock, or sync anyway"));
+                }
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                let (ra, dec) = match body {
+                    None => rustflare_tracking::solar::sun_equatorial(now),
+                    Some(b) => rustflare_tracking::bodies::equatorial(b, now, site.latitude, site.longitude),
+                };
+                let (alt, _) = rustflare_tracking::solar::alt_az(ra, dec, now, site.latitude, site.longitude);
+                if alt < 0.0 { return Err(format!("{name} is below the horizon (altitude {alt:.0} degrees): there is nothing to centre")); }
+                // the object has to be in the picture, and on the optical axis (the middle of the sensor: a region of interest is not the axis)
+                let loc = self.status.sun.ok_or("no object is found in the picture: open the camera, choose the profile and centre the object first")?;
+                let cam = self.status.camera.as_ref().ok_or("no camera open")?;
+                let (sw, sh, ox, oy, k) = match &self.status.roi {
+                    Some(r) => (r.sensor_width as f64, r.sensor_height as f64, r.x as f64, r.y as f64, r.width as f64 / (cam.width.max(1) as f64)),
+                    None => (cam.width as f64, cam.height as f64, 0.0, 0.0, 1.0),
+                };
+                let (px, py) = (ox + loc.pos.x * k, oy + loc.pos.y * k);
+                let off_px = ((px - sw / 2.0).powi(2) + (py - sh / 2.0).powi(2)).sqrt();
+                let off_arcmin = self.status.optics.scale_arcsec_per_px.map(|a| off_px * a / 60.0);
+                if off_px > 0.08 * sw.min(sh) {
+                    return Err(format!("{name} is {:.0} px{} from the middle of the sensor (the optical axis): centre it first with the pad or Hold position, then sync", off_px, off_arcmin.map_or(String::new(), |a| format!(" ({a:.1}')"))));
+                }
+                // the meridian rule of the mount's own protocol: not after it has tracked across the meridian since it was positioned
+                let lst = rustflare_tracking::solar::local_sidereal_hours(now, site.longitude);
+                let ha_now = hour_angle_wrapped(lst, ra);
+                if let Some(r) = self.sync_ha_ref {
+                    if crossed_meridian(r, ha_now) {
+                        return Err(format!("the mount has tracked across the meridian since it was positioned (hour angle {r:+.2} h then, {ha_now:+.2} h now): its pier side may not fit {name}. Do a Go to again first (it chooses the side), then sync"));
+                    }
+                }
+                let unknown_side = self.sync_ha_ref.is_none();
+                // how far the mount's own idea of where it points is from the object, before and after
+                let m = self.mount.as_mut().ok_or("no mount connected")?;
+                let before = m.equatorial().ok().flatten().map(|(r, d)| rustflare_tracking::solar::angular_separation_deg(r, d, ra, dec) * 60.0);
+                if before.is_some_and(|b| b > 600.0) {
+                    return Err(format!("the mount thinks it points {:.1} degrees from {name}: that is not a small correction (the wrong object centred, or the mount has lost its place). Do a Go to instead, or search home", before.unwrap() / 60.0));
+                }
+                let st = SiteTime { latitude_deg: site.latitude, longitude_east_deg: site.longitude, unix_secs: now as i64, utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60 };
+                m.set_site_time(&st).map_err(s)?;
+                m.sync_equatorial(ra, dec).map_err(s)?;
+                self.sync_ha_ref = Some(ha_now);
+                std::thread::sleep(Duration::from_millis(400));
+                let after = self.mount.as_mut().and_then(|m| m.equatorial().ok().flatten()).map(|(r, d)| rustflare_tracking::solar::angular_separation_deg(r, d, ra, dec) * 60.0);
+                self.event("mount_sync", json!({ "target": target, "before_arcmin": before, "after_arcmin": after, "centre_offset_px": off_px, "ra_hours": ra, "dec_deg": dec, "side_known": !unknown_side }));
+                self.notice("info", format!("The mount is synced to {name}{}.", before.map_or(String::new(), |b| format!(" (its model was {b:.1}' off)"))));
+                self.publish();
+                Ok(json!({ "target": target, "before_arcmin": before, "after_arcmin": after, "centre_offset_px": off_px, "side_known": !unknown_side }))
             }
             Command::StartTracking { mode, x, y, radius } => {
                 self.require_not_flats()?;
@@ -3731,6 +3808,7 @@ impl Engine {
     }
 
     fn disconnect_mount(&mut self) {
+        self.sync_ha_ref = None;
         self.pending_mount = None;
         self.stop_guiding_quietly();
         self.mount = None;

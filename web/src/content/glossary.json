@@ -233,5 +233,10 @@
   "id": "eclipse-mode",
   "term": "Eclipse mode",
   "short": "Auto fits the Moon across the Sun and draws it once three fits agree; Off never does; Force draws from the first fit, for a filter, a partial Moon or a test."
+ },
+ {
+  "id": "sync",
+  "term": "Sync",
+  "short": "Telling the mount that where it points now is where a known object is, with the object centred in the picture. The mount's pointing model is corrected, so later Go to's land closer. It moves nothing."
  }
 ]

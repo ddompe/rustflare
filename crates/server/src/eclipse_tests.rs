@@ -458,3 +458,56 @@ async fn eclipse_rehearsal() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// Tell the mount that where it points now is where the Sun is: refused without a mount or a site, refused when the mount has the wrong idea of the
+/// Sun's place by degrees (the wrong object), and when it is a few arcminutes off the mount's model is corrected and says by how much.
+#[tokio::test]
+async fn a_sync_corrects_the_mounts_idea_of_where_the_sun_is() {
+    let (h, _sky, dir) = start().await;
+    let e = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap_err();
+    assert!(e.contains("no mount connected"), "{e}");
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    assert!(h.status.borrow().mount.as_ref().unwrap().can_sync);
+    let e = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap_err();
+    assert!(e.contains("site"), "{e}");
+    // a site where it is about eleven in the morning by the Sun now, whatever the time: the Sun is up and an hour before the meridian
+    let utc_h = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() % 86400.0 / 3600.0;
+    let lon = (((11.0 - utc_h) * 15.0 + 180.0).rem_euclid(360.0)) - 180.0;
+    h.call(Command::SetSite { latitude: 20.0, longitude: lon }).await.unwrap();
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "sun_ha".into() }).await.unwrap();
+    h.call(Command::SetOptics { focal_length_mm: Some(242.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+    h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+    wait_for(&h, 15.0, "the Sun is found", |s| s.sun.is_some()).await;
+    // a Go to puts the mount on the Sun (and notes which side of the meridian); wait for it to stop moving
+    h.call(Command::MountGoto { target: "sun".into(), allow_unsynced_clock: true, allow_below_horizon: false }).await.unwrap();
+    wait_for(&h, 20.0, "the Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true))).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let (ra, dec) = rustflare_tracking::solar::sun_equatorial(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64());
+
+    // the mount thinks it points degrees away: that is not a sync, it says so and changes nothing
+    rustflare_mount::simulator::set_sim_pointing(ra + 2.0, dec);
+    let e = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap_err();
+    assert!(e.contains("not a small correction"), "{e}");
+
+    // a few arcminutes off (0.01 hour of right ascension is 9 arcminutes): corrected, and it says how far off it was
+    rustflare_mount::simulator::set_sim_pointing(ra + 0.01, dec);
+    let r = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap();
+    let before = r["before_arcmin"].as_f64().unwrap();
+    assert!((before - 9.0 * dec.to_radians().cos()).abs() < 1.5, "the model was {before} arcminutes off");
+    assert!(r["after_arcmin"].as_f64().unwrap() < 1.0, "synced: {r}");
+    assert!(h.status.borrow().notices.iter().any(|n| n.text.contains("The mount is synced to the Sun")));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn the_meridian_rule_refuses_a_sync_after_the_mount_has_tracked_across() {
+    // an hour east then, an hour west now: across; the same side: fine; both at the meridian: fine
+    assert!(super::engine::crossed_meridian(-1.0, 1.0));
+    assert!(super::engine::crossed_meridian(0.5, -0.1));
+    assert!(!super::engine::crossed_meridian(-1.0, -0.2));
+    assert!(!super::engine::crossed_meridian(0.01, -0.01));
+    // the hour angle wraps to -12 .. 12
+    assert!((super::engine::hour_angle_wrapped(1.0, 23.0) - 2.0).abs() < 1e-9);
+    assert!((super::engine::hour_angle_wrapped(23.0, 1.0) + 2.0).abs() < 1e-9);
+}
+
