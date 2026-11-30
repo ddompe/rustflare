@@ -115,6 +115,10 @@ In the UI: open the *simulated camera*, connect the *simulator* mount, enable so
 
 Start at [docs/index.md](docs/index.md) (`mkdocs serve` renders it): a user guide, a reference and developer material. Design decisions are in [docs/adr](docs/adr/README.md).
 
+## Support the project
+
+RustFlare is built and tested in the open on one person's telescope. If it is useful to you, you can support the work on [GitHub Sponsors](https://github.com/sponsors/ddompe); issues, field reports from your own equipment (the hardware checklist says what is still untried) and pull requests help just as much.
+
 ## Security
 
 By default there is **no password** and the server can slew a mount: use a trusted network, or set a password and enable HTTPS ([docs/guide/phone-setup.md](docs/guide/phone-setup.md)). It is built for a telescope on a LAN, not for exposure to the internet.
