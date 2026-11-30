@@ -1,5 +1,6 @@
 import { api, Status } from '../api'
 import { ErrorLine, Segmented, Switch, useAction } from './ui'
+import { EclipseChecklist } from './EclipseChecklist'
 
 type Mode = 'auto' | 'off' | 'force'
 
@@ -17,6 +18,8 @@ export function EclipseSettings({ status }: { status: Status | null }) {
   const set = (body: { mode?: Mode; trace?: boolean }) => run(() => api('PUT', '/eclipse', body))
   return (
     <div>
+      <EclipseChecklist status={status} />
+      <h3>Settings</h3>
       <p className="hint-text">
         {now ? `An eclipse is ${now.state === 'possible' ? 'possible now' : now.state === 'carried' ? 'on: the Moon is being carried on' : 'on: the Moon is measured across the Sun'}.` : 'No eclipse is going on.'}{' '}
         The ephemeris needs the site (More, Site) and the clock to be right.

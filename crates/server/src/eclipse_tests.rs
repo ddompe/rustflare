@@ -395,3 +395,21 @@ async fn eclipse_mode_off_shows_nothing_and_auto_starts_the_trace_with_key_frame
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The next eclipse at the site: refused without a site, and with one an answer in the same shape whatever the date is.
+#[tokio::test]
+async fn the_next_eclipse_needs_a_site_and_answers_in_one_shape() {
+    let (h, _sky, dir) = start().await;
+    let e = h.call(Command::EclipseNext { days: 800.0 }).await.unwrap_err();
+    assert!(e.contains("site is not set"), "{e}");
+    h.call(Command::SetSite { latitude: 25.5, longitude: 33.16 }).await.unwrap();
+    let r = h.call(Command::EclipseNext { days: 3000.0 }).await.unwrap();
+    assert!(r["now"].as_f64().unwrap() > 1.7e9);
+    // eight years at a place on the path of the 2027 total eclipse always holds an eclipse that is above the horizon
+    assert_eq!(r["found"], true, "{r}");
+    assert!(["partial", "total", "annular"].contains(&r["kind"].as_str().unwrap()));
+    let (c1, max, c4) = (r["c1"].as_f64().unwrap(), r["max"].as_f64().unwrap(), r["c4"].as_f64().unwrap());
+    assert!(c1 < max && max < c4 && c4 - c1 < 4.0 * 3600.0, "{r}");
+    assert!(r["obscuration"].as_f64().unwrap() > 0.0 && r["accuracy_s"].as_f64().unwrap() >= 30.0);
+    let _ = std::fs::remove_dir_all(dir);
+}
+

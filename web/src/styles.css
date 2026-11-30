@@ -1156,3 +1156,13 @@ progress.buf { height: .5rem; }
 .af-result p { margin: .2rem 0; }
 .af-curve { width: 100%; height: auto; color: var(--muted); display: block; margin-top: .3rem; }
 .af-failed b { color: var(--warn, #c0392b); }
+
+/* the eclipse checklist and the next eclipse (More, Eclipse) */
+.eclipse-check h3 { margin: .8rem 0 .3rem; font-size: 1rem; }
+.checklist { list-style: none; margin: 0 0 .6rem; padding: 0; }
+.checklist li { display: flex; gap: .6rem; padding: .45rem 0; border-top: 1px solid var(--line-soft, var(--line)); align-items: flex-start; }
+.checklist .ck-mark { flex: none; width: 1.4rem; text-align: center; font-weight: 800; }
+.checklist .ck-ok .ck-mark { color: var(--ok); }
+.checklist .ck-todo .ck-mark { color: var(--warn); }
+.checklist label { display: flex; gap: .6rem; align-items: flex-start; min-height: 44px; }
+.checklist input[type=checkbox] { flex: none; width: 1.3rem; height: 1.3rem; margin-top: .1rem; }
