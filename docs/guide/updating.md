@@ -4,14 +4,14 @@ An update restarts the service, so do not update in the middle of an observation
 
 ## With a downloaded package
 
-Each release has the Raspberry Pi package and a checksum file on the [releases page](https://github.com/ddompe/rustflare/releases). Download both, check, install:
+Each release has a package for the Raspberry Pi (arm64) and one for an x86-64 Linux computer (amd64), and a checksum file, on the [releases page](https://github.com/ddompe/rustflare/releases). Download both, check, install:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS      # the .deb must say OK
-sudo apt install ./rustflare_*_arm64.deb      # installs or upgrades
+sudo apt install ./rustflare_*_$(dpkg --print-architecture).deb      # installs or upgrades (the arm64 or the amd64 one)
 ```
 
-There is no update command on the Pi: it only changes when you install a package.
+There is no update command on the computer: it only changes when you install a package (or run `apt upgrade` with the repository below).
 
 ## Tracking and guiding after an update or a restart
 
@@ -23,7 +23,7 @@ With the repository, the Pi installs and upgrades RustFlare with plain `apt`, an
 
 ```sh
 curl -fsSL https://ddompe.github.io/rustflare/rustflare.gpg | sudo tee /usr/share/keyrings/rustflare.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=arm64] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
+echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=$(dpkg --print-architecture)] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
 sudo apt update && sudo apt install rustflare
 ```
 
@@ -39,4 +39,4 @@ The installed version is shown at the right of the status bar at the bottom of e
 
 ## Release packages and local builds
 
-A release is made by pushing a tag `vX.Y.Z`; the release workflow builds the arm64 package and publishes it with `SHA256SUMS`. During development a package built from a checkout with `scripts/pi-deploy.sh user@host` (it builds, installs and refuses while a recording runs) carries a version like `0.8.2+dev<date>.<commit>`, which sorts above the release it is based on, so the next release still upgrades it.
+A release is made by pushing a tag `vX.Y.Z`; the release workflow builds the arm64 and the amd64 packages and publishes them with one `SHA256SUMS`. During development a package built from a checkout with `scripts/pi-deploy.sh user@host` (it builds, installs and refuses while a recording runs) carries a version like `0.8.2+dev<date>.<commit>`, which sorts above the release it is based on, so the next release still upgrades it.

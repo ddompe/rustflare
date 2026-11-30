@@ -1,6 +1,6 @@
 # Working on RustFlare (for coding agents and new contributors)
 
-RustFlare is a Rust + React solar and planetary imaging server for a Raspberry Pi: a web UI and REST API in front of a camera, a mount (ZWO AM3 family, iOptron CEM70 series and HAE69C, OnStep controllers such as the ML Astro SAL, a beta Sky-Watcher driver, simulator), a Sun (or Moon, or planet) tracker and guider, a raw recorder and a separate stacker. Read [docs/project/architecture.md](docs/project/architecture.md) and [docs/project/development.md](docs/project/development.md) first; decisions are in [docs/adr/](docs/adr/).
+RustFlare is a Rust + React solar and planetary imaging server for a Raspberry Pi or an x86-64 Linux computer (a mini PC, a laptop, a virtual machine): a web UI and REST API in front of a camera, a mount (ZWO AM3 family, iOptron CEM70 series and HAE69C, OnStep controllers such as the ML Astro SAL, a beta Sky-Watcher driver, simulator), a Sun (or Moon, or planet) tracker and guider, a raw recorder and a separate stacker. Read [docs/project/architecture.md](docs/project/architecture.md) and [docs/project/development.md](docs/project/development.md) first; decisions are in [docs/adr/](docs/adr/).
 
 ## Build and test (all of this runs without hardware)
 
@@ -13,7 +13,7 @@ scripts/smoke.sh ./target/release/rustflare-server ./data-smoke
 scripts/sim/<scenario>.sh                         # multi-step scenarios on the simulators, see scripts/sim/README.md
 ```
 
-CI (`.github/workflows/ci.yml`) runs the unit tests, the two real-time eclipse simulations (on a pull request only when the tracking, the simulators, the engine or the guiding changed; always on main), the smoke test, the Playwright tests (four shards) and the arm64 package build side by side after building the app once: about 8 minutes. The job `CI passed` is the one name for all of them. A change is not done until those pass. A release is a pushed tag `vX.Y.Z` (`release.yml`); `scripts/pi-deploy.sh` installs a **local build** (version `X.Y.Z+dev...`, shown as `(local <commit>)` in the status bar) and is not a release.
+CI (`.github/workflows/ci.yml`) runs the unit tests, the two real-time eclipse simulations (on a pull request only when the tracking, the simulators, the engine or the guiding changed; always on main), the smoke test, the Playwright tests (four shards), the arm64 package build and the amd64 package build (which is then installed in clean Debian 12, Ubuntu 22.04 and Ubuntu 24.04 containers and smoke-tested with the installed binary) side by side after building the app once: about 8 to 10 minutes. The job `CI passed` is the one name for all of them. A change is not done until those pass. A release is a pushed tag `vX.Y.Z` (`release.yml`); `scripts/pi-deploy.sh` installs a **local build** (version `X.Y.Z+dev...`, shown as `(local <commit>)` in the status bar) and is not a release.
 
 ## Rules that are easy to break
 

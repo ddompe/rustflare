@@ -1,5 +1,8 @@
 # Setting up the Pi
 
+!!! note "Not a Pi?"
+    This page is for a Raspberry Pi. For a mini PC, a laptop or a virtual machine see [A Linux computer](linux-computer.md).
+
 RustFlare installs with one command, but a Pi that records for hours next to a stacker is worth ten minutes of setup. Everything below was done and checked on a Raspberry Pi 5 (8 GB, Raspberry Pi OS based on Debian 13) with a USB stick as the capture drive. When you are done, run:
 
 ```sh
@@ -50,7 +53,7 @@ You do not need to do anything for these; `rustflare-check` confirms them.
 
 - The **recorder** runs at nice -5 with a high CPU weight and is protected from the out-of-memory killer, so it wins any contention.
 - Log lines and the small state files are written by a separate low-priority thread: the thread that handles every camera frame never waits for the SD card.
-- The **stacker** (always on, enabled by the package) runs at nice 19 with a CPU quota of two cores, only on cores 2 and 3 (the USB and SD-card interrupts are on core 0, and the recorder keeps 0 and 1), in the idle I/O class, and stacks only recordings the recorder has finished. Details and the measurements behind them: [architecture](../project/architecture.md#priorities-and-cpu-placement-on-the-pi) and [the telemetry runs](../project/stacker-telemetry-run-2026-11-22.md).
+- The **stacker** (always on, enabled by the package) runs at nice 19 with a CPU quota of two cores, only on cores 2 and 3 (a drop-in the package writes once on a Pi, `/etc/systemd/system/rustflare-stack.service.d/10-cpu-pinning.conf`: edit or delete it to change that; the USB and SD-card interrupts are on core 0, and the recorder keeps 0 and 1), in the idle I/O class, and stacks only recordings the recorder has finished. Details and the measurements behind them: [architecture](../project/architecture.md#priorities-and-cpu-placement-on-the-pi) and [the telemetry runs](../project/stacker-telemetry-run-2026-11-22.md).
 - If you ran the installer as a normal user, the services run as that user so they can write to the drives the desktop mounts for you (`rustflare-user` shows or changes it; the stacker follows).
 
 ## 4. Services: what to keep, what to switch off

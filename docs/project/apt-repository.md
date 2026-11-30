@@ -24,15 +24,17 @@ How the maintainer publishes the signed apt repository. Using it on a Pi is desc
 
 4. **Publish**: push a release tag (`git tag v0.2.7 && git push origin v0.2.7`, matching the version in `Cargo.toml`). The *Release* workflow builds the `.deb`; the *Apt repository* workflow then rebuilds and signs the repository and deploys it to `https://ddompe.github.io/rustflare/`. You can also start *Apt repository* by hand from the Actions tab.
 
-## On each Pi
+## On each Pi or Linux computer
 
 ```
 curl -fsSL https://ddompe.github.io/rustflare/rustflare.gpg | sudo tee /usr/share/keyrings/rustflare.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=arm64] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
+echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=$(dpkg --print-architecture)] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
 sudo apt update && sudo apt install rustflare
 ```
 
-Afterwards `sudo apt update && sudo apt upgrade` updates RustFlare along with the system. As before, an update restarts the service, so do not upgrade in the middle of an observation.
+Afterwards `sudo apt update && sudo apt upgrade` updates RustFlare along with the system.
+
+**One pool and one `Packages` file per architecture** (`pool/main/arm64`, `pool/main/amd64`, `dists/stable/main/binary-arm64` and `binary-amd64`), and `Architectures: arm64 amd64` in the signed `Release`. Releases before 0.14.0 have no amd64 package, so the amd64 list starts at 0.14.0. After the first release with both, check that `https://ddompe.github.io/rustflare/dists/stable/main/binary-amd64/Packages` lists it. As before, an update restarts the service, so do not upgrade in the middle of an observation.
 
 ## Rotating the key
 

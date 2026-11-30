@@ -1,6 +1,9 @@
 # Installation guide
 
-From a blank memory card to the RustFlare screen on your phone, about twenty minutes. You do this once. Everything runs on a Raspberry Pi at the telescope; you control it from a phone, tablet or computer on the same network.
+From a blank memory card to the RustFlare screen on your phone, about twenty minutes. You do this once. Everything runs on a computer at the telescope, usually a **Raspberry Pi**; you control it from a phone, tablet or computer on the same network.
+
+!!! tip "A mini PC, a laptop or a virtual machine instead of a Pi?"
+    RustFlare runs on an **x86-64 Linux computer** too (Debian 12 or Ubuntu 22.04 or newer). Skip steps 1 and 2 and follow [A Linux computer, a mini PC, a laptop or a virtual machine](linux-computer.md), which also covers what differs (the dependencies, power and sleep, the battery); the rest of this guide applies from step 3.
 
 ## What you need
 
@@ -42,11 +45,11 @@ sudo apt update && sudo apt full-upgrade -y
 
 ## 3. Install RustFlare
 
-**From the signed apt repository (recommended: later updates are one command).** On the Pi:
+**From the signed apt repository (recommended: later updates are one command).** On the Pi or the Linux computer (the architecture, arm64 or amd64, is filled in for you):
 
 ```sh
 curl -fsSL https://ddompe.github.io/rustflare/rustflare.gpg | sudo tee /usr/share/keyrings/rustflare.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=arm64] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
+echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=$(dpkg --print-architecture)] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
 sudo apt update && sudo apt install rustflare
 ```
 
@@ -54,8 +57,10 @@ sudo apt update && sudo apt install rustflare
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing     # must print OK for the package
-sudo apt install ./rustflare_*_arm64.deb
+sudo apt install ./rustflare_*_$(dpkg --print-architecture).deb
 ```
+
+(The release has a package for each architecture: the Pi's is `arm64`, a normal PC's is `amd64`; the command above picks yours.)
 
 The package installs the recorder and the stacker as services that start by themselves at every boot, the camera and mount permissions, and the helper commands `rustflare-check`, `rustflare-tls`, `rustflare-hotspot` and `rustflare-user`. If you installed as a normal user, the services run as that user so they can write to the drives the desktop mounts for you.
 
