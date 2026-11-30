@@ -13,6 +13,7 @@ import { noun, profileOf, why } from '../profile'
 import { Why } from './Profile'
 import { OpticalSetupPicker } from './OpticalSetups'
 import { SamplingReport } from './SamplingReport'
+import { PowerSettings } from './PowerSettings'
 import { canLocate, locate } from './SiteHelp'
 
 function SiteSettings({ status }: { status: Status | null }) {
@@ -178,6 +179,7 @@ export function MoreTab({ status, display, setDisplay, resetDisplay, focus, open
   const o = status?.optics
   const sun = status?.sun
   const mismatch = !!(sun && o?.expected_radius_px && Math.abs(sun.radius / o.expected_radius_px - 1) > 0.1)
+  const pw = status?.power
   const item = (id: string, title: string, summary: string, body: ReactNode) => (
     <Disclosure key={id} tour={`more-${id}`} title={title} summary={summary} open={open === id} onToggle={(isOpen) => { setOpen((cur) => (isOpen ? id : cur === id ? null : cur)); if (isOpen) setSaved(id); else if (open === id) setSaved('') }}>{open === id ? body : null}</Disclosure>
   )
@@ -195,6 +197,7 @@ export function MoreTab({ status, display, setDisplay, resetDisplay, focus, open
       {item('stacking', 'Stacking', stackSummary(stackInfo), <Stacking info={stackInfo} reload={reloadStack} onOpenFiles={() => openFiles('stacks')} />)}
       {item('storage', 'Storage', 'where captures are saved', <StorageSettings status={status} />)}
       {item('foldernames', 'Folder names', 'camera and setup tags', <FolderTags />)}
+      {(pw?.battery || pw?.pi || pw?.can_sleep || pw?.has_lid) && item('power', 'Power and computer', pw.battery ? `battery ${Math.round(pw.battery.percent)}%${pw.battery.charging || pw.battery.on_ac ? ' · mains' : ''}` : pw.pi?.undervoltage_now ? 'under-voltage' : pw.pi?.input_v != null ? `${pw.pi.input_v.toFixed(2)} V` : pw.awake_held ? 'keeping awake' : '', <PowerSettings status={status} />)}
       {item('buffer', 'RAM buffer', status?.capture ? `${status.capture.buffer_mb} MB` : '', <BufferSettings status={status} />)}
       {item('eclipse', 'Eclipse', `${status?.eclipse_settings?.mode ?? 'auto'}${status?.eclipse ? ' · eclipse now' : ''}${status?.eclipse_settings?.trace_running ? ' · tracing' : ''}`, <EclipseSettings status={status} />)}
       {item('sessionlog', 'Session log', status?.session_log?.enabled ? 'recording' : 'off', <SessionLog status={status} />)}

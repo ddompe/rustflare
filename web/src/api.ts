@@ -40,6 +40,20 @@ export interface Status {
   /** Powering the Pi off when a recording finishes by itself: armed, waiting for the mount or the stacking, or counting down. */
   power_off?: { phase: 'armed' | 'waiting_cooler' | 'waiting_mount' | 'waiting_stacker' | 'countdown'; seconds_left: number | null; message: string } | null
   power_off_available?: boolean
+  /** What the computer runs on: the battery, a Raspberry Pi's supply, whether it can sleep, and what RustFlare does about it. */
+  power?: {
+    is_pi: boolean
+    pi: { input_v: number | null; undervoltage_now: boolean; undervoltage_since_boot: boolean; throttled_now: boolean; throttled_since_boot: boolean; freq_capped_now: boolean; soft_temp_limit_now: boolean } | null
+    battery: { percent: number; charging: boolean; on_ac: boolean; minutes_left: number | null } | null
+    can_sleep: boolean
+    has_lid: boolean
+    settings: { keep_awake: 'recording' | 'always' | 'never'; low_battery_stop: boolean; low_battery_percent: number; low_battery_poweroff: boolean; undervoltage_stop_s: number }
+    awake_held: boolean
+    awake_error: string | null
+    undervoltage_events: number
+    lowest_input_v: number | null
+    low_battery_action: 'stopped' | 'poweroff' | null
+  }
   /** Switch the camera's cooler off (the gentle warm-up first) when a recording finishes by itself. */
   cooler_off_when_done?: boolean
   eclipse_settings?: { mode: 'auto' | 'off' | 'force'; trace: boolean; trace_running: boolean; keyframes: number }

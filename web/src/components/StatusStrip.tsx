@@ -33,6 +33,11 @@ export function chipsFor(status: Status | null): ChipSpec[] {
   // the Pi is going to power off: always visible, until it is cancelled
   const po = status.power_off
   if (po) chips.push({ key: 'poweroff', tone: po.phase === 'armed' ? 'info' : 'warn', label: po.phase === 'countdown' ? `Power off in ${po.seconds_left} s` : po.phase === 'armed' ? 'Will power off after the recording' : 'Waiting to power off', tab: 'record', title: `${po.message} Switch it off in the Record tab to cancel.` })
+  // the supply and the battery: shown only when something is wrong or being done about it
+  const pw = status.power
+  if (pw?.pi?.undervoltage_now) chips.push({ key: 'undervoltage', tone: 'warn', label: pw.pi.input_v != null ? `Under-voltage ${pw.pi.input_v.toFixed(2)} V` : 'Under-voltage', tab: 'more', title: 'The power supply is too weak right now. Use the official supply and a good cable; recordings made now can be damaged.' })
+  if (pw?.battery && !pw.battery.charging && !pw.battery.on_ac && pw.battery.percent <= 15) chips.push({ key: 'battery', tone: pw.battery.percent <= 10 ? 'bad' : 'warn', label: `Battery ${Math.round(pw.battery.percent)}%`, tab: 'more', title: pw.settings.low_battery_stop ? `Not charging. A recording is stopped and saved at ${pw.settings.low_battery_percent}%.` : 'Not charging. The stop at a low battery is switched off (More, Power and computer).' })
+  if (pw?.awake_held) chips.push({ key: 'awake', tone: 'info', label: 'Kept awake', tab: 'more', title: 'The computer is being kept from sleeping while it records, tracks or guides (More, Power and computer).' })
   // what we believe about an eclipse, and on what grounds (the ephemeris and the picture), so it is never a silent assumption
   const ec = status.eclipse
   if (ec) {

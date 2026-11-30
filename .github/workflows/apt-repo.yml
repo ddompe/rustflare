@@ -43,24 +43,29 @@ jobs:
           echo "KEYID=$KEYID" >> "$GITHUB_ENV"
       - name: Collect released packages
         run: |
-          mkdir -p site/pool/main
+          # one pool per architecture, so a Packages file only lists the packages of its own; releases before 0.14.0 have no amd64 package
+          mkdir -p site/pool/main/arm64 site/pool/main/amd64
           for tag in $(gh release list --limit 100 --json tagName -q '.[].tagName'); do
-            gh release download "$tag" --pattern 'rustflare_*_arm64.deb' --dir site/pool/main || true
+            for arch in arm64 amd64; do
+              gh release download "$tag" --pattern "rustflare_*_${arch}.deb" --dir "site/pool/main/$arch" || true
+            done
           done
-          ls -la site/pool/main
+          ls -la site/pool/main/*
       - name: Build and sign the repository
         env:
           GPG_PASSPHRASE: ${{ secrets.APT_GPG_PASSPHRASE }}
         run: |
           sudo apt-get update && sudo apt-get install -y apt-utils
           cd site
-          D=dists/stable/main/binary-arm64
-          mkdir -p "$D"
-          apt-ftparchive packages pool > "$D/Packages"
-          gzip -9kf "$D/Packages"
+          for arch in arm64 amd64; do
+            D=dists/stable/main/binary-$arch
+            mkdir -p "$D"
+            apt-ftparchive packages pool/main/$arch > "$D/Packages"
+            gzip -9kf "$D/Packages"
+          done
           apt-ftparchive -o APT::FTPArchive::Release::Origin=RustFlare -o APT::FTPArchive::Release::Label=RustFlare \
             -o APT::FTPArchive::Release::Suite=stable -o APT::FTPArchive::Release::Codename=stable \
-            -o APT::FTPArchive::Release::Architectures=arm64 -o APT::FTPArchive::Release::Components=main \
+            -o APT::FTPArchive::Release::Architectures="arm64 amd64" -o APT::FTPArchive::Release::Components=main \
             release dists/stable > dists/stable/Release
           GPG="gpg --batch --yes --pinentry-mode loopback --passphrase-fd 0 -u $KEYID"
           printf '%s' "$GPG_PASSPHRASE" | $GPG --clearsign -o dists/stable/InRelease dists/stable/Release
@@ -73,8 +78,9 @@ jobs:
           <p><a href="manual/">User manual</a></p>
           <h2>apt repository</h2>
           <pre>curl -fsSL https://ddompe.github.io/rustflare/rustflare.gpg | sudo tee /usr/share/keyrings/rustflare.gpg >/dev/null
-          echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=arm64] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
+          echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=$(dpkg --print-architecture)] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
           sudo apt update &amp;&amp; sudo apt install rustflare</pre>
+          <p>For a Raspberry Pi (arm64) or an x86-64 Linux computer (amd64); the architecture is taken from your system.</p>
           HTML
       - uses: actions/upload-pages-artifact@v3
         with:

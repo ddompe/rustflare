@@ -309,6 +309,13 @@
  },
  {
   "method": "POST",
+  "path": "/api/debug/sim-power",
+  "tag": "test",
+  "summary": "Test hook (simulated camera only): what the power readings say.",
+  "description": "Test hook, simulated camera only: {battery_percent, charging, on_ac, undervoltage, input_v, can_sleep, has_lid} instead of the machine's own readings; {clear: true} goes back to them."
+ },
+ {
+  "method": "POST",
   "path": "/api/tracking/start",
   "tag": "session",
   "summary": "Tracking: start",
@@ -733,6 +740,13 @@
   "tag": "read",
   "summary": "The sampling report of the optical setup in use: under-sampled, about right or over-sampled, with suggestions.",
   "description": "The sampling report of the optical setup in use: under-sampled, about right or over-sampled for what the profile images and the seeing (?seeing=good|average|poor, default average), the image scale, the field of view and whether the target fits, and suggestions (a Barlow or reducer, binning, another camera from the catalogue) that would change the verdict. Needs the focal length and a pixel size; the telescope's own limit needs the aperture of the active optical setup."
+ },
+ {
+  "method": "PUT",
+  "path": "/api/power",
+  "tag": "settings",
+  "summary": "Sets the power choices: keep the computer awake, the low-battery stop, the under-voltage stop.",
+  "description": "Sets the power choices; the fields sent are merged into the settings in force: keep_awake (recording: while a recording, tracking or guiding is busy; always; never), low_battery_stop (bool), low_battery_percent (1 to 50, default 5), low_battery_poweroff (bool, also power the computer off after the stop), undervoltage_stop_s (0 = never; seconds of continuous under-voltage on a Raspberry Pi before a recording is stopped and flushed). What the machine reports is status.power: the battery, a Raspberry Pi's supply (input voltage, under-voltage now and since boot), whether it can sleep, whether the awake lock is held."
  },
  {
   "method": "PUT",

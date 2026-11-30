@@ -545,6 +545,27 @@ pub struct CoronagraphStatus {
     pub scale: f64,
 }
 
+/// The power section of the status. The readings are the sampler's (`power.rs`); the rest is what the engine decided.
+#[derive(Clone, Default, Serialize, schemars::JsonSchema)]
+pub struct PowerStatus {
+    pub is_pi: bool,
+    /// A Raspberry Pi's account of its supply: the input voltage (a Pi 5), under-voltage and throttling now and since boot.
+    pub pi: Option<crate::power::PiPower>,
+    pub battery: Option<crate::power::Battery>,
+    /// This machine can be suspended and/or has a lid: where there is nothing to prevent, the screen hides the keep-awake choice.
+    pub can_sleep: bool,
+    pub has_lid: bool,
+    pub settings: crate::power::PowerSettings,
+    /// The computer is being kept awake now (a logind inhibitor lock is held), and why it could not be if it was wanted.
+    pub awake_held: bool,
+    pub awake_error: Option<String>,
+    /// Under-voltage episodes since RustFlare started, and the lowest input voltage seen (a Pi 5).
+    pub undervoltage_events: u32,
+    pub lowest_input_v: Option<f64>,
+    /// `stopped` after the low-battery stop has run (a recording stopped and flushed), `poweroff` while the computer is about to power off.
+    pub low_battery_action: Option<&'static str>,
+}
+
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct Status {
     /// The software version, and for a local build the commit it was built from (`0.7.1 (local 48fb5bc)`): shown in a corner of every screen.
@@ -563,6 +584,8 @@ pub struct Status {
     pub eclipse_settings: EclipseSettings,
     /// Power the Pi off when a recording finishes by itself: armed, or waiting for the mount and the stacking, or counting down.
     pub power_off: Option<PowerOffStatus>,
+    /// What the computer runs on, and what RustFlare is doing about it (the awake lock, a low battery, a Raspberry Pi's under-voltage).
+    pub power: PowerStatus,
     /// The permission to power the Pi off is installed (the package's polkit rule): without it the switch is greyed with the reason.
     pub power_off_available: bool,
     /// Switch the camera's cooler off (the gentle warm-up first) when a recording finishes by itself, without powering the Pi off.
@@ -613,6 +636,7 @@ impl Default for Status {
             version: build_version(),
             rehearsal: None,
             power_off: None,
+            power: PowerStatus::default(),
             power_off_available: false,
             cooler_off_when_done: false,
             eclipse_settings: EclipseSettings { mode: "auto", trace: true, trace_running: false, keyframes: 0 },

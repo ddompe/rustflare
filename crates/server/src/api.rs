@@ -133,6 +133,8 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/optics", put(optics_put))
         .route("/api/optics/setups", get(setups_list))
         .route("/api/optics/sampling", get(optics_sampling))
+        .route("/api/power", put(power_put))
+        .route("/api/debug/sim-power", post(sim_power))
         .route("/api/optics/setups/:name", put(setup_put).delete(setup_delete))
         .route("/api/optics/setups/:name/apply", post(setup_apply))
         .route("/api/startup", put(startup_put))
@@ -833,6 +835,19 @@ async fn run_setup(st: State<AppState>, cmd: Command) -> Res {
         Err(e) => (if e.starts_with(crate::setups::NOT_FOUND) { StatusCode::NOT_FOUND } else { StatusCode::BAD_REQUEST }, Json(json!({ "error": e }))).into_response(),
     }
 }
+/// Sets the power choices: `keep_awake` (recording, always, never), `low_battery_stop`, `low_battery_percent`, `low_battery_poweroff`, `undervoltage_stop_s`;
+/// the fields sent are merged into the settings in force. What the machine reports (the battery, the supply, whether it can sleep) is in `status.power`.
+async fn power_put(s: State<AppState>, Json(b): Json<Value>) -> Res {
+    run(s, Command::SetPowerSettings { patch: b }).await
+}
+
+#[derive(Deserialize)]
+struct SimPowerBody { battery_percent: Option<f64>, #[serde(default)] charging: bool, #[serde(default)] on_ac: bool, #[serde(default)] undervoltage: bool, input_v: Option<f64>, #[serde(default)] can_sleep: bool, #[serde(default)] has_lid: bool, #[serde(default)] clear: bool }
+/// Test hook for the simulated camera only: what the power readings say, instead of the machine's own.
+async fn sim_power(s: State<AppState>, Json(b): Json<SimPowerBody>) -> Res {
+    run(s, Command::SimPower { battery_percent: b.battery_percent, charging: b.charging, on_ac: b.on_ac, undervoltage: b.undervoltage, input_v: b.input_v, can_sleep: b.can_sleep, has_lid: b.has_lid, clear: b.clear }).await
+}
+
 #[derive(Deserialize)]
 struct SamplingQuery { seeing: Option<String> }
 /// The sampling report of the optical setup in use: under-sampled, about right or over-sampled for the profile and the seeing (`?seeing=good|average|poor`,
