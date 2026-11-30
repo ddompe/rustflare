@@ -108,6 +108,9 @@ export function FocuserPanel({ status }: { status: Status | null }) {
               {why && !running && <p className="gate-why hint-text" id="af-why" role="note">{why}</p>}
               {!why && !af && <p className="hint-text">It moves the focuser through nine positions, scores the picture at each (the focus assist's score), and goes to the sharpest, always arriving from below. Have the Sun or planet in view, tracking, and the exposure right.</p>}
               {af && <AutofocusResult af={af} />}
+              {af?.state === 'done' && !running && (
+                <button type="button" className="wide" disabled={!!why} onClick={() => run(() => api('POST', '/focuser/autofocus', { span: 100, points: 9, bursts: 6 }))}>Finer pass: ±100 around here, more averaging</button>
+              )}
             </>
           )
         })()}

@@ -87,6 +87,7 @@ test.describe('the Focus tab', () => {
     expect((await page.request.post('/api/focuser/move', { data: { by: 50 } })).status()).toBe(400)
     await expect(page.getByText('Autofocus done')).toBeVisible({ timeout: 120_000 })
     await expect(page.getByRole('img', { name: /Sharpness score at 9 focuser positions, best at/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Finer pass/ })).toBeEnabled() // issue #152: a second pass, narrower and with more averaging
     await expect.poll(async () => Math.abs(((await status(page)).focuser?.position ?? 0) - 4300), { timeout: 10_000 }).toBeLessThanOrEqual(70)
   })
 
