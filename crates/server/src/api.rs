@@ -71,6 +71,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/mount/auto-site-time", put(|s, Json(b): Json<AutoSiteBody>| async move { run(s, Command::SetAutoSiteSync { enabled: b.enabled }).await }))
         .route("/api/mount/sync-site-time", post(|s| run(s, Command::SyncSiteTime)))
         .route("/api/debug/sim-mount-clock", post(sim_mount_clock))
+        .route("/api/debug/sim-camera-drop", post(sim_camera_drop))
         .route("/api/tracking/start", post(tracking_start))
         .route("/api/tracking/stop", post(|s| run(s, Command::StopTracking)))
         .route("/api/guiding/calibrate", post(|s| run(s, Command::Calibrate)))
@@ -230,11 +231,11 @@ async fn eclipse_next(s: State<AppState>, axum::extract::Query(q): axum::extract
 }
 
 #[derive(Deserialize)]
-struct AutofocusBody { span: Option<u32>, points: Option<u32> }
+struct AutofocusBody { span: Option<u32>, points: Option<u32>, bursts: Option<u32> }
 /// Sweeps the focuser across `span` steps either side of where it is (default 400) in `points` steps (default 9), scores each position with the
-/// focus assist and goes to the peak. The status (`focuser.autofocus`) follows it. Send `{}` for the defaults.
+/// focus assist (`bursts` of them averaged at each, default 2, up to 12: a finer pass uses more) and goes to the peak. The status (`focuser.autofocus`) follows it. Send `{}` for the defaults.
 async fn autofocus_start(s: State<AppState>, Json(b): Json<AutofocusBody>) -> Res {
-    run(s, Command::AutofocusStart { span: b.span, points: b.points }).await
+    run(s, Command::AutofocusStart { span: b.span, points: b.points, bursts: b.bursts }).await
 }
 
 #[derive(Deserialize)]
@@ -1024,6 +1025,11 @@ struct SimClockBody { #[serde(default)] time_offset_s: i64, latitude_deg: Option
 /// Test hook for the simulated mount only: what it holds as its site and clock, so a mismatch can be exercised without hardware.
 async fn sim_mount_clock(s: State<AppState>, Json(b): Json<SimClockBody>) -> Res {
     run(s, Command::SimMountClock { time_offset_s: b.time_offset_s, latitude_deg: b.latitude_deg, longitude_east_deg: b.longitude_east_deg }).await
+}
+
+/// Test hook for the simulated camera only: it drops as if unplugged (what tracking and guiding do afterwards is the point).
+async fn sim_camera_drop(s: State<AppState>) -> Res {
+    run(s, Command::SimCameraDrop).await
 }
 
 #[derive(Deserialize)]
