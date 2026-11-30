@@ -414,17 +414,24 @@ function MountClock({ status, openMore, focus, onOpen }: { status: Status; openM
 /** Slew to where the Sun, Moon or a bright planet is now, then switch tracking on at its rate. Needs a saved site and a trustworthy clock. */
 function GoToSun({ status, disabled, openMore }: { status: Status; disabled: boolean; openMore?: (focus: string) => void }) {
   const [ask, setAsk] = useState(false)
-  const [target, setTarget] = useState('sun') // not remembered: a button that moves the mount should always start at the Sun
+  // what the owner picked in the list; never remembered: a button that moves the mount does not start at an old target
+  const [picked, setPicked] = useState<string | null>(null)
   const { err, busy, run } = useAction()
   const clockBad = status.clock?.ntp_synchronized === false
   const bodies = status.sky_targets ?? []
+  const prof = profileOf(status)
+  // it starts where the profile points: the Sun for the Sun profiles (and Other), the Moon for the Moon profile, and for the planets none (a planet is
+  // chosen, the Sun is not assumed). Without a site there is no list and nothing to choose.
+  const initial = !bodies.length ? 'sun' : prof === 'moon' ? 'moon' : prof === 'planet' ? '' : 'sun'
+  const target = picked ?? initial
+  const noTarget = target === ''
   const planet = bodies.find((b) => b.id === target)
   const sky = status.sky_sun
-  const name = planet?.name ?? 'the Sun'
-  const alt = planet ? planet.altitude_deg : sky?.altitude_deg
-  const prof = profileOf(status)
+  const name = noTarget ? 'a target' : planet?.name ?? 'the Sun'
+  const alt = noTarget ? undefined : planet ? planet.altitude_deg : sky?.altitude_deg
   const wantProfile = profileForTarget(target)
-  const offerSwitch = wantProfile ? (prof !== wantProfile ? wantProfile : null) : (isSun(prof) ? null : 'sun_ha')
+  // advice to switch profile only follows something the owner chose: a default that matches the profile never nags
+  const offerSwitch = picked == null || noTarget ? null : wantProfile ? (prof !== wantProfile ? wantProfile : null) : (isSun(prof) ? null : 'sun_ha')
   const below = alt != null && alt < -1
   const st = status.mount?.site_time
   const mountClockDiffers = st?.time_ok === false && st?.place_ok === false ? 'clock and place' : st?.time_ok === false ? `clock (${st.time_diff_s != null ? spanWords(st.time_diff_s) : 'off'})` : st?.place_ok === false ? 'place' : ''
@@ -439,12 +446,14 @@ function GoToSun({ status, disabled, openMore }: { status: Status; disabled: boo
       {!ask ? (
         <>
           {bodies.length > 0 && (
-            <select className="goto-target" aria-label="Go to target" value={planet ? planet.id : 'sun'} onChange={(e) => setTarget(e.target.value)}>
+            <select className="goto-target" aria-label="Go to target" value={noTarget ? '' : planet ? planet.id : 'sun'} onChange={(e) => setPicked(e.target.value)}>
+              {noTarget && <option value="" disabled>Choose a planet…</option>}
               <option value="sun">{sky ? label({ name: 'Sun', altitude_deg: sky.altitude_deg }) : 'Sun'}</option>
               {bodies.map((b) => <option key={b.id} value={b.id}>{label(b)}</option>)}
             </select>
           )}
-          <button type="button" className="wide primary" disabled={disabled || !status.site || below} aria-describedby={!status.site ? 'why-goto-site' : below ? 'why-goto-below' : undefined} title={below ? `${planet ? planet.name : 'The Sun'} is below the horizon` : undefined} onClick={() => setAsk(true)}>Go to {planet ? planet.name : 'Sun'}</button>
+          <button type="button" className="wide primary" disabled={disabled || !status.site || below || noTarget} aria-describedby={!status.site ? 'why-goto-site' : noTarget ? 'why-goto-pick' : below ? 'why-goto-below' : undefined} title={below ? `${planet ? planet.name : 'The Sun'} is below the horizon` : undefined} onClick={() => setAsk(true)}>Go to {noTarget ? '…' : planet ? planet.name : 'Sun'}</button>
+          {noTarget && !!status.site && <div className="gate-why hint-text" id="why-goto-pick" role="note">Choose the Moon or a planet in the list: you are on the Planets profile, so the Sun is not assumed.</div>}
           {!status.site && (
             <div className="needs" role="note" id="why-goto-site">
               <b>Set your site first.</b> Go to works out where the Sun is from your position and the clock.

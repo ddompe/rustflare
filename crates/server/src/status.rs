@@ -195,6 +195,8 @@ pub struct CaptureStatus {
     pub frames_lost: Option<String>,
     /// Seconds until the running recording ends, as far as can be told (None: it runs until stopped).
     pub eta_s: Option<f64>,
+    /// The running recording was started with "send the mount home when it finishes by itself": the screen says what will happen at the end.
+    pub home_when_done: bool,
     /// Direct writes (O_DIRECT) for recordings: the setting, and whether the last recording used them.
     pub direct_io: DirectIoStatus,
 }
@@ -269,6 +271,16 @@ pub struct RehearsalStatus {
     pub speed: f64,
     pub totality_s: Option<f64>,
     pub depth_pct: Option<f64>,
+}
+
+/// The Pi powering itself off after a recording that finished by itself.
+#[derive(Clone, Serialize, PartialEq)]
+pub struct PowerOffStatus {
+    /// `armed` (waiting for a recording to finish), `waiting_mount`, `waiting_stacker`, `countdown`.
+    pub phase: &'static str,
+    /// Whole seconds left of the countdown.
+    pub seconds_left: Option<u32>,
+    pub message: String,
 }
 
 /// What the software believes about an eclipse of the Sun, and on what grounds: the ephemeris (when the site is known) and the picture.
@@ -547,6 +559,12 @@ pub struct Status {
     pub session_log: SessionLogStatus,
     /// Eclipse mode and the eclipse trace (a session log with key frames, started by itself for the post-mortem).
     pub eclipse_settings: EclipseSettings,
+    /// Power the Pi off when a recording finishes by itself: armed, or waiting for the mount and the stacking, or counting down.
+    pub power_off: Option<PowerOffStatus>,
+    /// The permission to power the Pi off is installed (the package's polkit rule): without it the switch is greyed with the reason.
+    pub power_off_available: bool,
+    /// Switch the camera's cooler off (the gentle warm-up first) when a recording finishes by itself, without powering the Pi off.
+    pub cooler_off_when_done: bool,
     /// A rehearsal of an eclipse on the simulated camera, while one runs.
     pub rehearsal: Option<RehearsalStatus>,
     pub guide_params: GuideParamsStatus,
@@ -592,6 +610,9 @@ impl Default for Status {
         Status {
             version: build_version(),
             rehearsal: None,
+            power_off: None,
+            power_off_available: false,
+            cooler_off_when_done: false,
             eclipse_settings: EclipseSettings { mode: "auto", trace: true, trace_running: false, keyframes: 0 },
             session_log: SessionLogStatus { lost_frames: true, lost_saved: 0, enabled: false, lines: 0, frames: 0, bytes: 0, file: None },
             roi: None,
@@ -623,7 +644,7 @@ impl Default for Status {
             eclipse: None,
             tracking: None,
             guiding: GuidingStatus { state: "off", calibration: None, target: None, error_px: None, held: false, dead_reckoning: false },
-            capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, direct_io: DirectIoStatus::default() },
+            capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, home_when_done: false, direct_io: DirectIoStatus::default() },
             after_burst: AfterBurstStatus::default(),
             notices: Vec::new(),
             error: None,

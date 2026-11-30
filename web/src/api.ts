@@ -37,6 +37,11 @@ export interface Status {
   /** Eclipse mode and the automatic eclipse trace. */
   /** A rehearsal of an eclipse on the simulated camera, while one runs. */
   rehearsal?: { mode: 'total' | 'partial'; phase: string; progress: number; wall_elapsed_s: number; wall_total_s: number; speed: number; totality_s: number | null; depth_pct: number | null } | null
+  /** Powering the Pi off when a recording finishes by itself: armed, waiting for the mount or the stacking, or counting down. */
+  power_off?: { phase: 'armed' | 'waiting_cooler' | 'waiting_mount' | 'waiting_stacker' | 'countdown'; seconds_left: number | null; message: string } | null
+  power_off_available?: boolean
+  /** Switch the camera's cooler off (the gentle warm-up first) when a recording finishes by itself. */
+  cooler_off_when_done?: boolean
   eclipse_settings?: { mode: 'auto' | 'off' | 'force'; trace: boolean; trace_running: boolean; keyframes: number }
   occluder?: { x: number; y: number; r: number; predicted: boolean } | null
   sky_sun?: { altitude_deg: number; azimuth_deg: number; ra_hours: number; dec_deg: number; hour_angle_h: number; minutes_to_meridian: number } | null
@@ -74,7 +79,7 @@ export interface Status {
     state: 'idle' | 'single' | 'sequence' | 'bursts' | 'flats' | 'flushing'
     phase: string; done: number; total: number | null; file: string | null; last_file: string | null
     burst: number | null; bursts_total: number | null; next_in_s: number | null
-    dropped?: number; paused?: boolean; paused_reason?: string | null; stopped_early?: string | null; frames_lost?: string | null; eta_s?: number | null; direct_io?: { wanted: boolean; active: boolean; problem: string | null }; buffer_queued: number; buffer_capacity: number; buffer_mb: number; drive_mb_s?: number | null; drive_link_mbps?: number | null; ram_available_mb: number | null; disk_mb_s: number
+    home_when_done?: boolean; dropped?: number; paused?: boolean; paused_reason?: string | null; stopped_early?: string | null; frames_lost?: string | null; eta_s?: number | null; direct_io?: { wanted: boolean; active: boolean; problem: string | null }; buffer_queued: number; buffer_capacity: number; buffer_mb: number; drive_mb_s?: number | null; drive_link_mbps?: number | null; ram_available_mb: number | null; disk_mb_s: number
   }
   after_burst?: AfterBurst
   notices?: Notice[]

@@ -18,7 +18,8 @@ export default defineConfig({
     { name: 'desktop', use: { viewport: { width: 1280, height: 800 } } },
   ],
   webServer: external ? undefined : {
-    command: 'rm -rf .e2e-data && ../target/release/rustflare-server --bind 127.0.0.1:18101 --web-dir dist --data-dir .e2e-data/data --config-file .e2e-data/cfg.json',
+    // the power-off is announced and not done, after a countdown of 4 s (the real one is 60 s)
+    command: 'rm -rf .e2e-data && RUSTFLARE_POWER_OFF_DRY_RUN=1 RUSTFLARE_POWER_OFF_COUNTDOWN_S=4 ../target/release/rustflare-server --bind 127.0.0.1:18101 --web-dir dist --data-dir .e2e-data/data --config-file .e2e-data/cfg.json',
     url: 'http://127.0.0.1:18101/api/status',
     reuseExistingServer: false,
     timeout: 20_000,
