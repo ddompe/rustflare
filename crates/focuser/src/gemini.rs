@@ -153,7 +153,7 @@ impl FocuserDriver for GeminiDriver {
 
     /// Lists the CH340/CH341 serial ports without opening them: the focuser is confirmed when it is opened.
     fn enumerate(&self) -> Result<Vec<FocuserInfo>> {
-        Ok(candidates().into_iter().map(|(path, _)| FocuserInfo { driver: "gemini".into(), id: path, name: "Gemini EAF (serial port)".into() }).collect())
+        Ok(candidates().into_iter().map(|(path, _)| FocuserInfo { driver: "gemini".into(), id: path, name: "Gemini EAF (beta, serial port)".into() }).collect())
     }
 
     fn open(&self, id: &str) -> Result<Box<dyn Focuser>> {

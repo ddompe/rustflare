@@ -66,6 +66,7 @@ export function FocuserPanel({ status }: { status: Status | null }) {
   const differs = f.setup_position != null && f.setup_position !== f.position
   return (
     <div className="focuser">
+      {f.driver === 'gemini' && <p className="hint-text" role="note">Beta: this driver for the Gemini focuser has never been tried on a real unit. Try a small move up and back first, with the draw tube free, and tell us how it went (issue #185 on GitHub).</p>}
       <div className="focuser-pos" role="group" aria-label="Focuser position">
         <output aria-live="polite"><b>{f.position}</b> of {f.max_step}{f.moving ? <span className="muted"> · moving{f.target != null ? ` to ${f.target}` : ''}…</span> : null}</output>
         <div className="focuser-bar" aria-hidden="true"><div style={{ width: `${pct}%` }} /></div>
