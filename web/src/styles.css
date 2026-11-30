@@ -1169,3 +1169,13 @@ progress.buf { height: .5rem; }
 .checklist .ck-todo .ck-mark { color: var(--warn); }
 .checklist label { display: flex; gap: .6rem; align-items: flex-start; min-height: 44px; }
 .checklist input[type=checkbox] { flex: none; width: 1.3rem; height: 1.3rem; margin-top: .1rem; }
+
+/* Files on a wide but short screen (an iPad in landscape): the toolbar rows take less height so the list gets the room (issue #158). */
+@media (min-width: 900px) and (max-height: 820px) {
+  .fm-top { padding: .4rem 1rem .3rem; }
+  .fm-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; padding-top: .25rem; }
+  .fm-chips > * { flex: none; }
+  .fm-bar { padding: .3rem 1rem; }
+  .fm-foot { padding: .35rem 1rem .5rem; }
+  .fm-tip { margin-top: .3rem; font-size: .8rem; }
+}
