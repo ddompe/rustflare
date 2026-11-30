@@ -11,6 +11,7 @@
   <a href="https://github.com/ddompe/rustflare/actions/workflows/ci.yml"><img src="https://github.com/ddompe/rustflare/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://github.com/ddompe/rustflare/releases/latest"><img src="https://img.shields.io/github/v/release/ddompe/rustflare" alt="Latest release"></a>
   <a href="https://ddompe.github.io/rustflare/manual/"><img src="https://img.shields.io/badge/docs-user%20manual-blue" alt="User manual"></a>
+  <a href="https://github.com/sponsors/ddompe"><img src="https://img.shields.io/badge/sponsor-%E2%9D%A4-ea4aaa?logo=githubsponsors&logoColor=white" alt="Sponsor"></a>
 </p>
 
 <p align="center">
