@@ -987,6 +987,35 @@ test.describe('use profiles: the words and the enabled tools follow what is imag
     await expect(page.getByRole('radio', { name: 'Disc edge' })).toBeEnabled()
   })
 
+  test('the Go to target starts where the profile points, and the advice to switch profile follows only a choice', async ({ page }) => {
+    try {
+      await put(page, '/site', { latitude: 29.5, longitude: -96 })
+      await page.goto('/')
+      await page.getByRole('tab', { name: /^Aim/ }).click()
+      const sel = page.getByLabel('Go to target')
+      // the Sun profile: the Sun, no advice
+      await expect(sel).toHaveValue('sun')
+      await expect(page.getByRole('button', { name: /^Go to Sun$/ })).toBeVisible()
+      await expect(page.getByText(/chose/)).toHaveCount(0)
+      // the Planets profile: no target is assumed, nothing nags, and a planet has to be chosen
+      await put(page, '/profile', { id: 'planet' })
+      await expect(sel).toHaveValue('')
+      await expect(page.getByRole('button', { name: /^Go to …$/ })).toBeDisabled()
+      await expect(page.getByText(/Choose the Moon or a planet in the list/)).toBeVisible()
+      await expect(page.getByText(/chose/)).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^Switch to (Sun|Moon|Planets?)/ })).toHaveCount(0) // (the theme button and the tracking rate have their own Switch to)
+      // the Moon profile: the Moon
+      await put(page, '/profile', { id: 'moon' })
+      await expect(sel).toHaveValue('moon')
+      await expect(page.getByText(/chose/)).toHaveCount(0)
+      // choosing the Sun on the Moon profile is a choice, and the advice follows it
+      await sel.selectOption('sun')
+      await expect(page.getByText(/chose the Sun/)).toBeVisible()
+    } finally {
+      await put(page, '/profile', { id: 'sun_ha' }) // whatever happens, the next test starts on the Sun profile
+    }
+  })
+
   test('Go to the Moon offers the Moon profile, and never switches by itself', async ({ page }) => {
     await put(page, '/site', { latitude: 29.5, longitude: -96 })
     await page.goto('/')
