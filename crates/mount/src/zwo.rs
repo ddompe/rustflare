@@ -180,6 +180,23 @@ impl<P: Read + Write + Send> Mount for Zwo<P> {
         Ok(())
     }
 
+    /// ZWO mount serial protocol v2.1: `:Sr`, `:Sd` set the target, `:CM#` syncs the mount's pointing to it and answers `N/A#` (done) or `e<code>#`.
+    /// The mount refuses a sync when it is moving (4), below the horizon (5) or the height limit (6), without time and place (7), after tracking past the
+    /// meridian (8), or when the target and where it points are on different sides of the meridian (9).
+    fn sync_equatorial(&mut self, ra_hours: f64, dec_deg: f64) -> Result<()> {
+        let secs = (ra_hours.rem_euclid(24.0) * 3600.0).round() as u32 % 86400;
+        send(&mut self.port, &format!(":Sr{:02}:{:02}:{:02}#", secs / 3600, secs % 3600 / 60, secs % 60), Reply::Exactly("1"))?;
+        send(&mut self.port, &format!(":Sd{}#", fmt_dms(dec_deg, 2)), Reply::Exactly("1"))?;
+        let r = send(&mut self.port, ":CM#", Reply::EndsWith(b'#'))?;
+        let r = String::from_utf8_lossy(&r).to_string();
+        match sync_error(&r) {
+            None => Ok(()),
+            Some(why) => Err(Error::Mount(format!("the mount refused the sync: {why}"))),
+        }
+    }
+
+    fn can_sync(&self) -> bool { true }
+
     fn go_home(&mut self) -> Result<()> {
         self.cmd(":hC#")?;
         self.tracking = false;
@@ -358,6 +375,28 @@ fn civil(secs: i64) -> (i64, u32, u32, u32, u32, u32) {
     (y, m, d, rem / 3600, rem % 3600 / 60, rem % 60)
 }
 
+/// What a `:CM#` reply says: `None` for `N/A#` (done), otherwise the reason from the protocol's error table (`e<code>#`).
+fn sync_error(reply: &str) -> Option<String> {
+    let r = reply.trim().trim_end_matches('#');
+    if r == "N/A" { return None; }
+    let code = r.strip_prefix('e').and_then(|c| c.parse::<u8>().ok());
+    Some(match code {
+        Some(1) => "a value was out of range".into(),
+        Some(2) => "a value was badly formed".into(),
+        Some(3) => "the mount is going to zero, slewing or doing a Go to".into(),
+        Some(4) => "the mount is moving".into(),
+        Some(5) => "the target is below the horizon".into(),
+        Some(6) => "the target is below the height limit".into(),
+        Some(7) => "the mount does not have the time and place yet".into(),
+        Some(8) => "the mount has tracked past the meridian since it was positioned: do a Go to again".into(),
+        Some(9) => "the target and where the mount points are on different sides of the meridian".into(),
+        Some(10) => "the altitude of the alt-azimuth mount is reversed".into(),
+        Some(11) => "syncing is not allowed inside the polar circle".into(),
+        Some(c) => format!("error {c}"),
+        None => format!("it answered {reply:?}"),
+    })
+}
+
 fn send<T: Read + Write>(dev: &mut T, cmd: &str, reply: Reply) -> Result<Vec<u8>> {
     let started = std::time::Instant::now();
     let r = send_raw(dev, cmd, reply);
@@ -522,6 +561,22 @@ mod tests {
         // a refused slew (anything but 0) is an error
         let mut m = mount("11e4");
         assert!(m.goto_equatorial(1.0, 1.0).is_err());
+    }
+
+    #[test]
+    fn sync_sets_the_target_then_cm_and_reads_the_error_code() {
+        let mut m = mount("11N/A#");
+        m.port.written.clear();
+        m.sync_equatorial(15.7981, -19.974).unwrap();
+        assert_eq!(m.port.written, ":Sr15:47:53#:Sd-19*58:26#:CM#");
+        assert!(m.can_sync());
+        let mut m = mount("11e8#");
+        let e = m.sync_equatorial(1.0, 1.0).unwrap_err();
+        assert!(e.to_string().contains("tracked past the meridian"), "{e}");
+        let mut m = mount("11e9#");
+        assert!(m.sync_equatorial(1.0, 1.0).unwrap_err().to_string().contains("different sides"));
+        assert_eq!(sync_error("e99#").as_deref(), Some("error 99"));
+        assert!(sync_error("N/A#").is_none());
     }
 
     #[test]

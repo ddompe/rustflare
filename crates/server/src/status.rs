@@ -143,6 +143,8 @@ pub struct GuidingStatus {
     /// "off" | "calibrating" | "guiding"
     pub state: &'static str,
     pub calibration: Option<Calibration>,
+    /// When the calibration in use was saved, when it is one restored from an earlier session (the camera may have been turned since).
+    pub calibration_from: Option<String>,
     pub target: Option<(f64, f64)>,
     pub error_px: Option<f64>,
     /// The target was lost while guiding: pulses are paused and guiding resumes by itself when the limb is found again.
@@ -643,7 +645,7 @@ impl Default for Status {
             occluder: None,
             eclipse: None,
             tracking: None,
-            guiding: GuidingStatus { state: "off", calibration: None, target: None, error_px: None, held: false, dead_reckoning: false },
+            guiding: GuidingStatus { state: "off", calibration: None, calibration_from: None, target: None, error_px: None, held: false, dead_reckoning: false },
             capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, home_when_done: false, direct_io: DirectIoStatus::default() },
             after_burst: AfterBurstStatus::default(),
             notices: Vec::new(),

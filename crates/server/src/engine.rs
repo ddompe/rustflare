@@ -178,6 +178,8 @@ pub enum Command {
     /// Switches the automatic site and time sync on connecting on or off (saved in the settings file; on by default).
     SetAutoSiteSync { enabled: bool },
     /// Test hook, simulator only: what the simulated mount holds as its site and clock.
+    /// Test hook, simulated camera only: the camera drops as if unplugged.
+    SimCameraDrop,
     SimMountClock { time_offset_s: i64, latitude_deg: Option<f64>, longitude_east_deg: Option<f64> },
     /// Meridian flip assist. `record_only`: just remember the pointing and Sun position. `restore`: the flip was done by
     /// hand, GoTo the recorded pointing and re-centre. Otherwise: record, GoTo (the mount turns over if it decides to), re-centre.
@@ -429,6 +431,16 @@ struct AutoFocus {
     bursts: usize,
 }
 
+/// The tracking and guiding a camera drop stopped, and when: they come back by themselves for ten minutes after it.
+struct ResumeAfterDrop {
+    since: Instant,
+    mode: &'static str,
+    radius: Option<f64>,
+    /// `Some(centred)` when guiding was running: held at the middle of the frame, or where the target was.
+    guide: Option<bool>,
+    last_try: Instant,
+}
+
 #[derive(Copy, Clone, PartialEq)]
 enum AfPhase { Moving, Settling(Instant), Measuring, Returning }
 
@@ -643,6 +655,10 @@ pub struct Engine {
     last_capture: Option<ResumeSpec>,
     resume_after_flip: Option<ResumeSpec>,
     resume_at: Option<Instant>,
+    /// When the guiding calibration in use was saved, if it is one restored from an earlier session (not made now): shown on the Track tab (issue #135).
+    cal_restored_from: Option<String>,
+    /// What a camera drop took (tracking, guiding), to put back when the picture and the target are back (issue #95).
+    resume_after_drop: Option<ResumeAfterDrop>,
     /// A recording paused by the user: what is left of it, and when it was paused.
     paused: Option<ResumeSpec>,
     trace_dir: Option<std::path::PathBuf>,
@@ -857,6 +873,8 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_capture: None,
         resume_after_flip: None,
         resume_at: None,
+        cal_restored_from: None,
+        resume_after_drop: None,
         paused: None,
         trace_dir: None,
         last_prune: None,
@@ -1004,6 +1022,7 @@ impl Engine {
             self.step_flip();
             self.step_auto_flip();
             self.step_resume();
+            self.step_resume_after_drop();
             self.sync_mount_trace();
             self.flush_controls();
             if self.draining.is_some() && self.last_publish.elapsed() >= Duration::from_millis(200) {
@@ -1307,6 +1326,32 @@ impl Engine {
         }
     }
 
+    /// After a camera drop: once the camera is back and sending pictures, starts the tracker again, and guiding when it was running (with the
+    /// calibration the mount still has), for up to ten minutes. Anything the user does meanwhile (starting tracking, stopping it) cancels this.
+    fn step_resume_after_drop(&mut self) {
+        let Some(r) = self.resume_after_drop.as_mut() else { return };
+        if r.since.elapsed() > Duration::from_secs(600) {
+            self.resume_after_drop = None;
+            self.notice("warning", "The camera is back too late (or the target was not found) for tracking and guiding to start again by themselves: start them from the Aim tab.".to_string());
+            return;
+        }
+        if self.camera.is_none() || self.last_frame.is_none() || r.last_try.elapsed() < Duration::from_secs(2) { return; }
+        r.last_try = Instant::now();
+        let (mode, radius, guide) = (r.mode, r.radius, r.guide);
+        if self.tracker.is_none() {
+            if self.handle(Command::StartTracking { mode: mode.to_string(), x: None, y: None, radius }).is_err() { return; }
+            self.event("tracking_resumed", json!({ "mode": mode, "after": "camera drop" }));
+        }
+        if self.lost { return; }
+        if let Some(centre) = guide {
+            if self.calibration.is_none() || !self.mount_tracking || self.handle(Command::StartGuiding { center: centre }).is_err() { return; }
+            self.event("guiding_resumed", json!({ "after": "camera drop" }));
+        }
+        self.resume_after_drop = None;
+        self.notice("info", format!("The camera is back: tracking{} started again.", if guide.is_some() { " and guiding" } else { "" }));
+        self.publish();
+    }
+
     /// Starts the paused recording again once the automatic flip is done.
     fn step_resume(&mut self) {
         let Some(at) = self.resume_at else { return };
@@ -1581,6 +1626,7 @@ impl Engine {
         }
         self.status.guiding.held = self.guide_hold.is_some();
         self.status.guiding.dead_reckoning = self.dead.is_some();
+        self.status.guiding.calibration_from = if self.calibration.is_some() { self.cal_restored_from.clone() } else { None };
         self.status.session_log = SessionLogStatus { lost_frames: self.save_lost, lost_saved: self.lost_saved, enabled: self.slog.enabled(), lines: self.slog.lines, frames: self.slog.frames, bytes: self.slog.bytes, file: self.slog.file_name() };
         self.status.capture.eta_s = self.capture_eta();
         self.status.capture.home_when_done = matches!(&self.job, Job::Capture(j) if j.home_when_done);
@@ -2441,6 +2487,13 @@ impl Engine {
                 self.publish();
                 Ok(json!({}))
             }
+            Command::SimCameraDrop => {
+                if self.status.camera.as_ref().map(|c| c.driver.as_str()) != Some("simulator") {
+                    return Err("this hook is for the simulated camera only".into());
+                }
+                self.camera_failed(Error::Camera("simulated drop".into()));
+                Ok(json!({}))
+            }
             Command::SimMountClock { time_offset_s, latitude_deg, longitude_east_deg } => {
                 if self.mount.as_ref().map(|m| m.info()).as_deref() != Some("Simulated mount") {
                     return Err("this hook is for the simulated mount only".into());
@@ -2571,6 +2624,7 @@ impl Engine {
                 Ok(json!({}))
             }
             Command::StopTracking => {
+                self.resume_after_drop = None;
                 self.stop_guiding_quietly();
                 self.tracker = None;
                 self.status.tracking = None;
@@ -2597,6 +2651,7 @@ impl Engine {
                 Ok(json!({}))
             }
             Command::StopGuiding => {
+                self.resume_after_drop = None;
                 self.stop_guiding_quietly();
                 Ok(json!({}))
             }
@@ -2978,6 +3033,7 @@ impl Engine {
         self.calibration = Some(cal);
         let when = chrono::DateTime::from_timestamp(at, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
         self.event("calibration_restored", json!({ "at": at }));
+        self.cal_restored_from = Some(when.clone());
         self.notice("info", format!("The guiding calibration from {when} is in use again (same camera, telescope and mount). Calibrate again if the camera was turned since."));
     }
 
@@ -3867,13 +3923,22 @@ impl Engine {
         ];
         let stopped: Vec<&str> = was.into_iter().flatten().collect();
         let reconnect = self.startup.enabled && self.startup.camera.is_some();
+        // tracking (not an anchor, which needs a place) and guiding come back by themselves once the picture is back and the target is found
+        let resume = self.status.tracking.as_ref().filter(|t| t.mode != "anchor").map(|t| {
+            let guide = matches!(self.guide, GuideState::Guiding(_)).then(|| match (self.status.guiding.target, self.last_frame.as_ref()) {
+                (Some((x, y)), Some(f)) => (x - f.width as f64 / 2.0).abs() < f.width as f64 * 0.08 && (y - f.height as f64 / 2.0).abs() < f.height as f64 * 0.08,
+                _ => true,
+            });
+            ResumeAfterDrop { since: Instant::now(), mode: t.mode, radius: t.radius, guide, last_try: Instant::now() }
+        });
         let text = format!(
             "The camera stopped answering ({e}).{} {}",
             if stopped.is_empty() { String::new() } else { format!(" Stopped with it: {}.", stopped.join(", ")) },
-            if reconnect { "It is being reconnected; start what you need again once the picture is back." } else { "Connect it again (Camera tab); automatic reconnecting is off." },
+            if reconnect && resume.is_some() { "It is being reconnected; tracking and guiding start again by themselves once the picture is back and the target is found." } else if reconnect { "It is being reconnected; start what you need again once the picture is back." } else { "Connect it again (Camera tab); automatic reconnecting is off." },
         );
         self.abort_job("camera error");
         self.close_camera();
+        self.resume_after_drop = resume;
         if self.startup.enabled && self.startup.camera.is_some() {
             self.auto_until = Some(Instant::now() + Duration::from_secs(60));
         }
@@ -4689,6 +4754,7 @@ impl Engine {
                 CalAction::Done(cal) => {
                     self.event("calibration_done", json!(cal));
                     self.calibration = Some(cal);
+                    self.cal_restored_from = None;
                     self.cal_generation += 1;
                     if let Some(ctx) = self.cal_context() {
                         let now = chrono::Utc::now().timestamp();
@@ -6438,3 +6504,49 @@ mod poweroff_tests {
     }
 }
 
+
+#[cfg(test)]
+mod camera_drop_tests {
+    use super::*;
+
+    async fn until(h: &Handle, secs: f64, what: &str, f: impl Fn(&Status) -> bool) {
+        let t0 = Instant::now();
+        while t0.elapsed().as_secs_f64() < secs {
+            if f(&h.status.borrow()) { return; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{what}: not within {secs} s");
+    }
+
+    /// Issue #95: a camera that drops takes tracking with it, says so, and the tracker starts again by itself once the camera is back.
+    #[tokio::test]
+    async fn tracking_comes_back_by_itself_after_a_camera_drop() {
+        let dir = std::env::temp_dir().join(format!("rustflare-drop-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
+        let (h, _jh) = spawn(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()));
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim_cooled".into() }).await.unwrap();
+        let t0 = Instant::now();
+        loop {
+            match h.call(Command::StartTracking { mode: "sun_disc".into(), x: None, y: None, radius: None }).await {
+                Ok(_) => break,
+                Err(e) if e.contains("no frame received yet") && t0.elapsed().as_secs() < 15 => tokio::time::sleep(Duration::from_millis(200)).await,
+                Err(e) => panic!("starting the tracker: {e}"),
+            }
+        }
+        until(&h, 20.0, "tracking", |s| s.tracking.is_some()).await;
+        h.call(Command::SimCameraDrop).await.unwrap();
+        assert!(h.status.borrow().tracking.is_none(), "the drop stopped the tracker");
+        assert!(h.status.borrow().camera.is_none());
+        // the camera is connected again (by the reconnect loop on a real system): tracking follows without anyone asking
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim_cooled".into() }).await.unwrap();
+        until(&h, 30.0, "tracking again", |s| s.tracking.is_some()).await;
+        // a stop by the user is final
+        h.call(Command::SimCameraDrop).await.unwrap();
+        h.call(Command::StopTracking).await.unwrap();
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim_cooled".into() }).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(h.status.borrow().tracking.is_none(), "a stopped tracker stays stopped");
+    }
+}
