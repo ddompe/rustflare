@@ -260,7 +260,7 @@ jobs:
           dpkg -s rustflare | grep -E '^(Package|Version|Architecture):'
           test -x /opt/rustflare/rustflare-server && test -x /usr/bin/rustflare-stack
           test -e /opt/rustflare/libPlayerOneCamera.so.3
-          test -e /usr/share/doc/rustflare/examples/10-cpu-pinning.conf.example
+          test -e /usr/share/rustflare/10-cpu-pinning.conf.example
           # not a Raspberry Pi: no core pinning out of the box
           test ! -e /etc/systemd/system/rustflare-stack.service.d/10-cpu-pinning.conf
           # the missing library of the Player One SDK or libusb would show here

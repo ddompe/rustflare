@@ -55,7 +55,7 @@ recommends = "libasi, bluez, avahi-daemon"
 maintainer-scripts = "../../packaging/"
 conf-files = ["/etc/default/rustflare"]
 assets = [
-  ["../../packaging/10-cpu-pinning.conf.example", "usr/share/doc/rustflare/examples/", "644"],
+  ["../../packaging/10-cpu-pinning.conf.example", "usr/share/rustflare/", "644"],
   ["target/release/rustflare-server", "opt/rustflare/", "755"],
   ["target/release/libPlayerOneCamera.so.3", "opt/rustflare/", "755"],
   ["../../web/dist/**/*", "opt/rustflare/web/", "644"],

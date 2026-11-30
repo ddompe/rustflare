@@ -42,7 +42,7 @@ if [ -n "$S" ]; then
   if [ -e "$PINF" ]; then
     [ "$A" != "$ALL" ] && ok "stacker is confined to cores $A (the drop-in $PINF)" || warn "$PINF is there but the stacker may run on every core ($A): sudo systemctl daemon-reload && sudo systemctl restart rustflare-stack"
   elif [ "$ISPI" = 1 ]; then
-    warn "stacker is not pinned to cores: the package writes $PINF on a Raspberry Pi with four cores (see /usr/share/doc/rustflare/examples/); deleted on purpose?"
+    warn "stacker is not pinned to cores: the package writes $PINF on a Raspberry Pi with four cores (see /usr/share/rustflare/); deleted on purpose?"
   else
     ok "stacker is not pinned to cores (the default on this machine: only a Raspberry Pi is pinned)"
   fi

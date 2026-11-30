@@ -55,10 +55,10 @@ RULE
     # A Raspberry Pi with four or more cores confines the stacker to cores 2 and 3 (the USB and SD-card interrupts are served by core 0 and the recorder
     # keeps 0 and 1); any other machine, whatever its architecture, has no pinning. The model is read from the device tree, not the package's architecture.
     PIN=/etc/systemd/system/rustflare-stack.service.d/10-cpu-pinning.conf
-    if [ ! -e "$PIN" ] && [ -r /usr/share/doc/rustflare/examples/10-cpu-pinning.conf.example ] \
+    if [ ! -e "$PIN" ] && [ -r /usr/share/rustflare/10-cpu-pinning.conf.example ] \
        && tr -d '\0' < /proc/device-tree/model 2>/dev/null | grep -q '^Raspberry Pi' && [ "$(nproc 2>/dev/null || echo 1)" -ge 4 ]; then
         install -d /etc/systemd/system/rustflare-stack.service.d
-        cp /usr/share/doc/rustflare/examples/10-cpu-pinning.conf.example "$PIN"
+        cp /usr/share/rustflare/10-cpu-pinning.conf.example "$PIN"
     fi
     if command -v udevadm >/dev/null 2>&1; then
         udevadm control --reload-rules 2>/dev/null || true

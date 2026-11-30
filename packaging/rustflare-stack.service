@@ -16,7 +16,7 @@ RestartSec=10
 # It must never get in the way of a recording: lowest CPU and disk priority, a CPU and memory ceiling.
 # Which cores it may use is a per-machine choice, not set here: on a Raspberry Pi the package's postinst writes a drop-in
 # (/etc/systemd/system/rustflare-stack.service.d/10-cpu-pinning.conf, once, never overwritten) that confines it to cores 2 and 3, and elsewhere
-# there is no pinning. Edit or delete that file to change it; an example is in /usr/share/doc/rustflare/examples/.
+# there is no pinning. Edit or delete that file to change it; an example is in /usr/share/rustflare/.
 OOMScoreAdjust=500
 Nice=19
 CPUWeight=10
