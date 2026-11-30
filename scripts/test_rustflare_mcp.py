@@ -98,7 +98,24 @@ class PiTests(unittest.TestCase):
         names = {t["name"] for t in self.rpc(s2, "tools/list")["result"]["tools"]}
         self.assertIn("post_api_files_delete", names)
         self.assertIn("put_api_site", names)
+        self.assertIn("post_api_capture_stop", names, "control is settings and session together")
         self.assertNotIn("post_api_mount_slew", names)
+
+    def test_settings_and_session_are_separate_and_a_sync_needs_moves(self):
+        def names(allow):
+            return {t["name"] for t in self.rpc(self.server(allow), "tools/list")["result"]["tools"]}
+        settings = names(["settings"])
+        self.assertIn("put_api_site", settings)
+        self.assertIn("put_api_optics", settings)
+        self.assertNotIn("post_api_capture_stop", settings, "a settings-only agent cannot stop a recording")
+        self.assertNotIn("put_api_camera_control", settings, "nor change the live exposure")
+        self.assertNotIn("post_api_storage_eject", settings)
+        session = names(["session"])
+        self.assertIn("post_api_capture_stop", session)
+        self.assertIn("put_api_camera_control", session)
+        self.assertNotIn("put_api_site", session)
+        self.assertNotIn("post_api_mount_sync", names(["settings", "session"]), "a sync changes where the mount believes it points")
+        self.assertIn("post_api_mount_sync", names(["moves"]))
 
     def test_a_call_goes_to_the_route_with_its_path_query_and_body(self):
         SEEN.clear()

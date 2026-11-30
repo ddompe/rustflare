@@ -37,7 +37,7 @@
  {
   "method": "POST",
   "path": "/api/camera/open",
-  "tag": "control",
+  "tag": "session",
   "summary": "Connects a camera: {driver, id}.",
   "description": "Camera: open. Body: `{\"driver\",\"id\"}`"
  },
@@ -51,14 +51,14 @@
  {
   "method": "POST",
   "path": "/api/focuser/open",
-  "tag": "control",
+  "tag": "session",
   "summary": "Connects a focuser: {driver, id}.",
   "description": "Connects a focuser: {driver, id}."
  },
  {
   "method": "POST",
   "path": "/api/focuser/close",
-  "tag": "control",
+  "tag": "session",
   "summary": "Disconnects the focuser.",
   "description": "Disconnects the focuser."
  },
@@ -72,14 +72,14 @@
  {
   "method": "POST",
   "path": "/api/focuser/halt",
-  "tag": "control",
+  "tag": "session",
   "summary": "Stops the focuser where it is.",
   "description": "Stops the focuser where it is."
  },
  {
   "method": "POST",
   "path": "/api/focuser/save-position",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Remembers the focuser's position as the in-focus position of the active optical setup.",
   "description": "Remembers the focuser's position as the in-focus position of the active optical setup."
  },
@@ -100,7 +100,7 @@
  {
   "method": "PUT",
   "path": "/api/eclipse",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Sets the eclipse mode (auto, off, force) and the debug trace.",
   "description": "Eclipse: set. Body: `{\"mode\"?: \"auto\"|\"off\"|\"force\", \"trace\"?: bool}`: eclipse mode and the automatic eclipse trace (`status.eclipse_settings`: mode, trace, trace_running, keyframes); `status.eclipse` says what is believed: `state` (`possible`, `partial`, `carried`), the ephemeris' separation and cover, the measured cover, a warning"
  },
@@ -114,7 +114,7 @@
  {
   "method": "POST",
   "path": "/api/eclipse/rehearsal",
-  "tag": "control",
+  "tag": "session",
   "summary": "Starts or stops a rehearsal of an eclipse on the simulated camera.",
   "description": "Eclipse: rehearsal. Body: `{\"action\":\"start\",\"mode\":\"total\"|\"annular\"|\"partial\",\"totality_s\"?:30..420 (for an annular one, how long the ring lasts),\"depth_pct\"?:5..95,\"speed\"?:1..60}` or `{\"action\":\"stop\"}`: rehearse an eclipse on the simulated camera (an error with any other camera); `status.rehearsal` has the `mode`, `phase` (`lead`, `partial`, `totality`, `partial_out`, `tail`), `progress`, the seconds elapsed and in all, the `speed`. The simulated camera's controls `sim_eclipse` (the Moon's place from first to last contact, 0 to 1.2) and `sim_eclipse_miss` (how far its path misses the Sun's centre, 0 to 1) are what it drives"
  },
@@ -128,28 +128,28 @@
  {
   "method": "POST",
   "path": "/api/focuser/autofocus/stop",
-  "tag": "control",
+  "tag": "session",
   "summary": "Stops an autofocus sweep where it is.",
   "description": "Stops an autofocus sweep where it is."
  },
  {
   "method": "PUT",
   "path": "/api/focuser/settings",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Sets the focuser's maximum position, backlash, direction and beep.",
   "description": "Sets the focuser's maximum position, backlash, direction and beep."
  },
  {
   "method": "POST",
   "path": "/api/camera/close",
-  "tag": "control",
+  "tag": "session",
   "summary": "Disconnects the camera (stops any recording).",
   "description": "Camera: close"
  },
  {
   "method": "PUT",
   "path": "/api/camera/control",
-  "tag": "control",
+  "tag": "session",
   "summary": "Sets a camera control (exposure, gain, ...): {id, value}.",
   "description": "Camera: control. Body: `{\"id\",\"value\"}` (ids come from `status.camera.controls`)"
  },
@@ -191,14 +191,14 @@
  {
   "method": "POST",
   "path": "/api/mount/connect",
-  "tag": "control",
+  "tag": "session",
   "summary": "Connects a mount: {driver, device}.",
   "description": "Mount: connect. Body: `{\"driver\":\"zwo\"|\"ioptron\",\"device\":\"/dev/ttyACM0\"}`, `{\"driver\":\"zwo\",\"transport\":\"ble\",\"device\":\"AA:BB:CC:DD:EE:FF\"}` (Bluetooth, ZWO only; the address comes from the scan) or `{\"driver\":\"simulator\"}`. `transport` is `usb` (default) or `ble`"
  },
  {
   "method": "POST",
   "path": "/api/mount/disconnect",
-  "tag": "control",
+  "tag": "session",
   "summary": "Disconnects the mount.",
   "description": "Mount: disconnect"
  },
@@ -212,7 +212,7 @@
  {
   "method": "POST",
   "path": "/api/mount/sync",
-  "tag": "control",
+  "tag": "moves",
   "summary": "Tells the mount that where it points is where an object is (Sun, Moon, a planet); moves nothing.",
   "description": "Mount: sync. Body: `{\"target\": \"sun\"|\"moon\"|\"mars\"|\"jupiter\"|\"saturn\", \"allow_unsynced_clock\"?: bool}`: tell the mount that where it points now is where the target is (iOptron: `:SRA`, `:Sd`, `:CM#`); the object must be found in the picture and within 8% of the sensor from its middle. Refused while the mount moves or is parked, below the horizon, when the mount's idea is over 10 degrees away, and after a meridian crossing since the last Go to. Returns `before_arcmin` (how far off the model was), `after_arcmin`, `centre_offset_px`, `side_known`; `status.mount.can_sync`"
  },
@@ -226,7 +226,7 @@
  {
   "method": "POST",
   "path": "/api/mount/stop",
-  "tag": "control",
+  "tag": "session",
   "summary": "Stops all mount motion (also cancels a Go to).",
   "description": "also cancels a GoTo"
  },
@@ -275,21 +275,21 @@
  {
   "method": "PUT",
   "path": "/api/site",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Saves the observing site (latitude, longitude).",
   "description": "Site: set. Body: `{\"latitude\",\"longitude\"}` degrees, east-positive longitude; saved in the settings file"
  },
  {
   "method": "PUT",
   "path": "/api/mount/auto-site-time",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Sets whether the site and time are sent to the mount automatically after connecting.",
   "description": "Mount: auto site time. Body: `{\"enabled\"}`: whether the Pi sends its site and time by itself once after connecting when they differ (default on; `status.mount.auto_sync_site_time`)"
  },
  {
   "method": "POST",
   "path": "/api/mount/sync-site-time",
-  "tag": "control",
+  "tag": "session",
   "summary": "Sends the Pi's saved site and clock to the mount (it moves nothing, so no confirm) and reads them back; answers {\"site_time\": ...}",
   "description": "sends the Pi's saved site and clock to the mount (it moves nothing, so no `confirm`) and reads them back; answers `{\"site_time\": ...}`. Refused (400, with the reason) without a mount, without a saved site, while the mount is parked or slewing. Logs a `mount_site_time_sync` event"
  },
@@ -310,14 +310,14 @@
  {
   "method": "POST",
   "path": "/api/tracking/start",
-  "tag": "control",
+  "tag": "session",
   "summary": "Tracking: start",
   "description": "Tracking: start. Body: `{\"mode\":\"planet\"}` (centroid of the brightest small disc: a planet), `{\"mode\":\"limb\"}` (optional `\"radius\"` px; default from Optics), `{\"mode\":\"sun_disc\"}`, `{\"mode\":\"anchor\",\"x\":640,\"y\":480}`"
  },
  {
   "method": "POST",
   "path": "/api/tracking/stop",
-  "tag": "control",
+  "tag": "session",
   "summary": "Tracking: stop",
   "description": "Tracking: stop"
  },
@@ -338,98 +338,98 @@
  {
   "method": "POST",
   "path": "/api/guiding/stop",
-  "tag": "control",
+  "tag": "session",
   "summary": "Guiding: stop",
   "description": "Guiding: stop"
  },
  {
   "method": "POST",
   "path": "/api/capture/single",
-  "tag": "control",
+  "tag": "session",
   "summary": "Capture: single",
   "description": "Capture: single. Body: `{\"name\"?,\"format\"?}`"
  },
  {
   "method": "POST",
   "path": "/api/capture/sequence",
-  "tag": "control",
+  "tag": "session",
   "summary": "Capture: sequence",
   "description": "Capture: sequence. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"format\"?}` (`format`: `ser` or `png`; at least one limit)"
  },
  {
   "method": "POST",
   "path": "/api/capture/bursts",
-  "tag": "control",
+  "tag": "session",
   "summary": "Capture: bursts",
   "description": "Capture: bursts. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"interval_s\",\"bursts\"?,\"format\"?}`: a burst every `interval_s` (start to start); `bursts` omitted = until stopped"
  },
  {
   "method": "POST",
   "path": "/api/capture/lanes",
-  "tag": "control",
+  "tag": "session",
   "summary": "Capture: lanes",
   "description": "Capture: lanes. Body: `{\"name\"?,\"kind\"?:\"hdr\"|\"prominence\",\"cycle_interval_s\"?,\"cycles\"?,\"format\"?,\"on_full\"?,\"home_when_done\"?,\"lanes\":[{\"name\",\"exposure_us\",\"gain\"?,\"frames\"?,\"seconds\"?,\"mask_disc\"?}]}`: HDR or prominence lanes, see [Capture formats](capture-formats.md#hdr-bracketing-lanes). `mask_disc` saves the disc position with every frame of that lane (the frames stay raw)"
  },
  {
   "method": "PUT",
   "path": "/api/capture/buffer",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Capture: buffer",
   "description": "Capture: buffer. Body: `{\"mb\"}`: RAM buffer size (64–8192)"
  },
  {
   "method": "PUT",
   "path": "/api/capture/after-burst",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Any of {\"mode\":\"video\"|\"video_stack\"|\"stack_only\"|\"best_frames\",\"stack_keep_percent\":1-100,\"raw_keep_percent\":1-100,\"margin\":1-5}: what happens aft...",
   "description": "any of `{\"mode\":\"video\"|\"video_stack\"|\"stack_only\"|\"best_frames\",\"stack_keep_percent\":1-100,\"raw_keep_percent\":1-100,\"margin\":1-5}`: what happens after each burst ([guide](../guide/recording-modes.md)). `stack_only` and `best_frames` are refused (400) while the stacker is not connected. Returns the settings; `status.after_burst` has them with `stacker_connected`, `stacking`, `stacked`, `last` and the measured `stack_s_per_frame`"
  },
  {
   "method": "PUT",
   "path": "/api/capture/direct-io",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Capture: direct io",
   "description": "Capture: direct io. Body: `{\"enabled\"}`: write recordings with `O_DIRECT` (refused if the drive does not allow it)"
  },
  {
   "method": "POST",
   "path": "/api/notices/ack",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Notices: ack",
   "description": "Notices: ack. Body: `{\"id\"?}`: dismiss one notice, or all. `status.notices` lists what the user must know about (`level` error or warning, `text`, `at`, `acked`): frames lost, a recording stopped early, a stack that fell back to video"
  },
  {
   "method": "POST",
   "path": "/api/capture/flats",
-  "tag": "control",
+  "tag": "session",
   "summary": "Capture: flats",
   "description": "Capture: flats. Body: `{\"name\"?,\"frames\",\"level\"?}` (`level` 0.1–0.9, default 0.5)"
  },
  {
   "method": "POST",
   "path": "/api/capture/prominence",
-  "tag": "control",
+  "tag": "session",
   "summary": "Capture: prominence",
   "description": "Capture: prominence. Body: `{\"name\"?,\"factor\"?}` (2 to 64, default 8): the prominence pair, a disc PNG, a PNG with `factor` times the exposure and a composite; needs the Sun in view"
  },
  {
   "method": "POST",
   "path": "/api/capture/stop",
-  "tag": "control",
+  "tag": "session",
   "summary": "Also forgets a paused recording",
   "description": "also forgets a paused recording"
  },
  {
   "method": "POST",
   "path": "/api/capture/pause",
-  "tag": "control",
+  "tag": "session",
   "summary": "Pauses a running sequence or lane recording, keeping what is left",
   "description": "pauses a running sequence or lane recording, keeping what is left"
  },
  {
   "method": "POST",
   "path": "/api/capture/resume",
-  "tag": "control",
+  "tag": "session",
   "summary": "Starts the paused recording again (files named …-resumed)",
   "description": "starts the paused recording again (files named `…-resumed`)"
  },
@@ -450,14 +450,14 @@
  {
   "method": "PUT",
   "path": "/api/stack/config",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Any of enabled, policy (when_idle, between_bursts, always), min_gap_s, keep_percent (1 to 100), multipoint, threads (1 to 4), float, flat, darks (p...",
   "description": "any of `enabled`, `policy` (`when_idle`, `between_bursts`, `always`), `min_gap_s`, `keep_percent` (1 to 100), `multipoint`, `threads` (1 to 4), `float`, `flat`, `darks` (paths relative to the storage folder), `include_unmarked`, `disc_mask` (black disc on prominence stacks), `disc_scale` (0.8 to 1.2); returns the settings now in force"
  },
  {
   "method": "POST",
   "path": "/api/stack/restack",
-  "tag": "control",
+  "tag": "session",
   "summary": "Stack: restack",
   "description": "Stack: restack. Body: `{\"path\":\"stacks/...\",\"confirm\":true}`: deletes the stack (or every stack in the folder) and removes it from the manifest so the stacker makes it again from its recording with the current settings. 409 while capturing or while the stacker is working; 400 if a recording is gone. Returns `{queued, deleted}`"
  },
@@ -499,42 +499,42 @@
  {
   "method": "PUT",
   "path": "/api/storage",
-  "tag": "control",
+  "tag": "session",
   "summary": "Storage: set",
   "description": "Storage: set. Body: `{\"path\"}`: choose a location (a folder on a drive); refused while capturing"
  },
  {
   "method": "PUT",
   "path": "/api/storage/reserve",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Storage: reserve",
   "description": "Storage: reserve. Body: `{\"gb\": 2 to 100}`: how much of the internal disk a recording must leave free (default 8). `GET /api/storage` marks the internal disk with `internal: true` and its `reserve_bytes`, and lists it among the candidates"
  },
  {
   "method": "POST",
   "path": "/api/storage/eject",
-  "tag": "control",
+  "tag": "session",
   "summary": "Storage: eject",
   "description": "Storage: eject. Body: `{\"mount_point\"}`: flush, unmount and power off a removable drive; refused while capturing or writing"
  },
  {
   "method": "PUT",
   "path": "/api/flats/applied",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Flats: applied",
   "description": "Flats: applied. Body: `{\"enabled\"}`: apply the master flat to the live view (needs a master flat)"
  },
  {
   "method": "PUT",
   "path": "/api/guiding/params",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Guiding: params",
   "description": "Guiding: params. Body: `{\"window_s\",\"deadband_px\",\"gain\",\"speed\",\"fast_speed\",\"fast_above_px\"}` (all required; window 2 to 60, dead band 0 to 30, gain 0.05 to 1, speeds 0.1 to 0.9, fast above 2 to 200)"
  },
  {
   "method": "PUT",
   "path": "/api/coronagraph",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Coronagraph: set",
   "description": "Coronagraph: set. Body: `{\"enabled\",\"scale\"?}`: the prominence view (display only); `scale` 0.8 to 1.2 of the Sun's radius, default 1.03"
  },
@@ -548,35 +548,35 @@
  {
   "method": "PUT",
   "path": "/api/colour",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Colour: set",
   "description": "Colour: set. Body: `{\"mode\":\"off\"|\"auto\"|\"manual\",\"r\"?,\"b\"?}`: white balance of a colour camera's live view and debayered PNG (gains 0.25 to 4)"
  },
  {
   "method": "PUT",
   "path": "/api/profile",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Profile: set",
   "description": "Profile: set. Body: `{id}`: what is imaged, one of `sun_white`, `sun_ha` (default), `moon`, `planet`, `other`. Saved in the settings file, reported as `status.profile`, used for the FITS `OBJECT`, the target of the meridian flip and its tracking rate (`flip_target`), the expected size, the default name of an unnamed recording (`Moon`, the planet's name), which measurer finds the target (disc and limb for the Sun and Moon, the brightest small disc for a planet, none for `other`), the clipping rule (the planet: `camera.peak`) and by the UI for its words and its greyed controls; the API refuses nothing because of it"
  },
  {
   "method": "PUT",
   "path": "/api/focus",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Focus: set",
   "description": "Focus: set. Body: `{\"enabled\",\"reset\"?}`: focus assist; `status.focus` carries the score and its history"
  },
  {
   "method": "POST",
   "path": "/api/catalog/refresh",
-  "tag": "control",
+  "tag": "session",
   "summary": "Catalog: refresh",
   "description": "Catalog: refresh. Body: `{\"path\"?}`: rebuilds `catalog.json` in the recording folders under a day or folder (none: every day); returns `{folders}`"
  },
  {
   "method": "POST",
   "path": "/api/catalog/export",
-  "tag": "control",
+  "tag": "session",
   "summary": "Catalog: export",
   "description": "Catalog: export. Body: `{\"path\"}`: copies the dark and flat files a folder's catalog names into the folder (`calibration/`) and points the catalog at them; returns `{copied, bytes, missing}`"
  },
@@ -590,28 +590,28 @@
  {
   "method": "PUT",
   "path": "/api/tags",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Sets the tags of a recording or folder.",
   "description": "Sets the tags of a recording or folder."
  },
  {
   "method": "PUT",
   "path": "/api/camera/roi",
-  "tag": "control",
+  "tag": "session",
   "summary": "Camera: roi",
   "description": "Camera: roi. Body: `{\"fraction\"}`: read out the centre `fraction` (0.1 to 1) of the sensor; the UI offers 1, 0.75, 0.5, 0.25. Or `{\"x\",\"y\",\"width\",\"height\"}` in sensor pixels (all four): any window. The engine rounds it to what the camera takes (size down to the steps, corner to the nearest step, then inside the sensor) and answers with the effective `{x, y, width, height}`. Refused with 400 and a reason: outside the sensor, larger than it, below the minimum size, only some of the four numbers, both forms at once, or while a capture runs. Restarts tracking. `status.roi` is `{x, y, width, height, sensor_width, sensor_height, limits}` or null where the camera cannot; `limits` is `{step_x, step_y, step_w, step_h, min_w, min_h}` (ZWO ASI 2, 2, 8, 2, minimum 64 x 64; Player One 2, 2, 4, 2, 64 x 64)"
  },
  {
   "method": "PUT",
   "path": "/api/session-log",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Session log: set",
   "description": "Session log: set. Body: `{\"enabled\",\"frame_every_s\"?}`: the opt-in session log"
  },
  {
   "method": "PUT",
   "path": "/api/debug/lost-frames",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Debug: lost frames",
   "description": "Debug: lost frames. Body: `{\"enabled\"}`: keep the frame when tracking is lost (on by default)"
  },
@@ -660,14 +660,14 @@
  {
   "method": "POST",
   "path": "/api/capture/darks",
-  "tag": "control",
+  "tag": "session",
   "summary": "Capture: darks",
   "description": "Capture: darks. Body: `{\"name\"?,\"frames\"?}` (default 30): dark frames with the cap on, at the current exposure and gain"
  },
  {
   "method": "PUT",
   "path": "/api/darks/applied",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Darks: applied",
   "description": "Darks: applied. Body: `{\"enabled\"}`: subtract the master dark in the live view"
  },
@@ -716,7 +716,7 @@
  {
   "method": "PUT",
   "path": "/api/optics",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Optics: set",
   "description": "Optics: set. Body: `{\"focal_length_mm\"?,\"pixel_size_um\"?,\"binning\"}`"
  },
@@ -730,7 +730,7 @@
  {
   "method": "PUT",
   "path": "/api/optics/setups/:name",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Saves the optical setup (focal length, pixel size, profile) under a name.",
   "description": "Saves the optical setup (focal length, pixel size, profile) under a name."
  },
@@ -744,14 +744,14 @@
  {
   "method": "POST",
   "path": "/api/optics/setups/:name/apply",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Makes a saved optical setup the active one.",
   "description": "Makes a saved optical setup the active one."
  },
  {
   "method": "PUT",
   "path": "/api/startup",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Startup: set",
   "description": "Startup: set. Body: `{\"enabled\"}`: reconnect the last camera and mount after a restart (`status.startup`)"
  },
@@ -765,7 +765,7 @@
  {
   "method": "PUT",
   "path": "/api/ui",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Saves user-interface settings.",
   "description": "Saves user-interface settings."
  },
@@ -779,7 +779,7 @@
  {
   "method": "PUT",
   "path": "/api/preview",
-  "tag": "control",
+  "tag": "settings",
   "summary": "Sets the preview settings.",
   "description": "Sets the preview settings."
  }

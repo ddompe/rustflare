@@ -8,8 +8,9 @@
 //! handlers' bodies are plain structs without a schema of their own.
 //!
 //! **Safety tags**, so a harness can allow some and ask a person about the rest: `read` (never changes anything), `debug` (read-only diagnostics, or
-//! writes a debug snapshot), `control` (changes a setting or starts or stops something that does not move equipment), `moves` (moves the mount or the
-//! focuser, or switches the cooler), `destructive` (deletes files or arms a power-off), `test` (hooks for the simulators only).
+//! writes a debug snapshot), `settings` (changes a configuration that can be changed back, and interrupts nothing), `session` (starts, stops or interrupts
+//! something: a recording, tracking, a connection, the drive), `moves` (moves the mount or the focuser, changes where the mount believes it points, or
+//! switches the cooler), `destructive` (deletes files or arms a power-off), `test` (hooks for the simulators only).
 
 use serde_json::{json, Map, Value};
 
@@ -17,11 +18,12 @@ const ROUTES: &str = include_str!("../data/api-routes.json");
 pub const DOCS_PAGE: &str = include_str!("../data/api-docs.html");
 
 /// The safety tags and what each promises.
-const TAGS: [(&str, &str); 6] = [
+const TAGS: [(&str, &str); 7] = [
     ("read", "Never changes anything."),
     ("debug", "Read-only diagnostics (or writes a debug snapshot into the logs)."),
-    ("control", "Changes a setting, or starts or stops something that does not move equipment (a recording, tracking, a connection)."),
-    ("moves", "Moves the mount or the focuser, or switches the camera's cooler: ask a person first unless they are watching."),
+    ("settings", "Changes a configuration that can be changed back, and interrupts nothing (a profile, an optical setup, the site, a buffer size)."),
+    ("session", "Starts, stops or interrupts something: a recording, tracking, a connection, the camera or the drive. A person may want to be asked."),
+    ("moves", "Moves the mount or the focuser, changes where the mount believes it points (a sync), or switches the camera's cooler: ask a person first unless they are watching."),
     ("destructive", "Deletes files or arms a power-off of the Pi: always ask a person."),
     ("test", "Hooks for the simulators only (they refuse on real equipment)."),
 ];
@@ -192,7 +194,7 @@ mod tests {
             if r.path.starts_with("/api/debug/sim-") { assert_eq!(r.tag, "test", "{}", r.path); }
         }
         let by = |m: &str, p: &str| routes().into_iter().find(|r| r.method == m && r.path == p).map(|r| r.tag);
-        for (m, p, t) in [("POST", "/api/mount/slew", "moves"), ("POST", "/api/mount/goto", "moves"), ("PUT", "/api/camera/cooler", "moves"), ("POST", "/api/files/delete", "destructive"), ("PUT", "/api/power-off-when-done", "destructive"), ("GET", "/api/status", "read"), ("GET", "/api/debug/events", "debug")] {
+        for (m, p, t) in [("POST", "/api/mount/slew", "moves"), ("POST", "/api/mount/goto", "moves"), ("POST", "/api/mount/sync", "moves"), ("PUT", "/api/camera/cooler", "moves"), ("POST", "/api/capture/stop", "session"), ("POST", "/api/storage/eject", "session"), ("PUT", "/api/camera/control", "session"), ("PUT", "/api/site", "settings"), ("PUT", "/api/optics", "settings"), ("POST", "/api/files/delete", "destructive"), ("PUT", "/api/power-off-when-done", "destructive"), ("GET", "/api/status", "read"), ("GET", "/api/debug/events", "debug")] {
             assert_eq!(by(m, p).as_deref(), Some(t), "{m} {p}");
         }
     }
