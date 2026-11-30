@@ -33,7 +33,15 @@ pub struct OccluderModel {
     pending: Option<(Instant, Vec2, f64)>,
     /// Detections in a row that found the whole Sun lit with no bite in it.
     whole: u32,
+    /// Three fits that agree have been seen: until then a Moon is only a candidate and is not drawn (one bad frame, a cloud edge or a shadow must not
+    /// start an eclipse). Cleared by `reset`.
+    confirmed: bool,
+    /// Draw from the first fit (the owner forces eclipse mode: a filter, a partial Moon, a test).
+    force: bool,
 }
+
+/// Fits that agree before a Moon is drawn.
+const CONFIRM_SAMPLES: usize = 3;
 
 impl OccluderModel {
     /// The picture turned over (a meridian flip): the Moon's place against the Sun and its speed turn with it.
@@ -46,6 +54,16 @@ impl OccluderModel {
         self.samples.clear();
         self.pending = None;
         self.whole = 0;
+        self.confirmed = false;
+    }
+
+    pub fn set_force(&mut self, force: bool) {
+        self.force = force;
+    }
+
+    /// Whether the Moon may be drawn and reported: three fits agreed, or the owner forced it.
+    fn shown(&self) -> bool {
+        self.force || self.confirmed
     }
 
     /// The detector found the whole Sun lit, with nothing across it. Once is a blink of the fit; three in a row is the end of the eclipse (or
@@ -115,6 +133,8 @@ impl OccluderModel {
                 self.pending = Some((now, off, r));
             }
         }
+        if self.samples.len() >= CONFIRM_SAMPLES { self.confirmed = true; }
+        if !self.shown() { return None; }
         let fresh = self.samples.back().is_some_and(|(t, ..)| *t == now);
         self.predict(now).map(|(offset, radius)| Occluder { offset, radius, predicted: !fresh })
     }
@@ -126,6 +146,7 @@ impl OccluderModel {
 
     /// The model at `now`, without a new measurement (for a frame the detector did not look at).
     pub fn current(&self, now: Instant) -> Option<Occluder> {
+        if !self.shown() { return None; }
         let fresh = self.samples.back().is_some_and(|(t, ..)| now.saturating_duration_since(*t) < Duration::from_millis(1500));
         self.predict(now).map(|(offset, radius)| Occluder { offset, radius, predicted: !fresh })
     }
@@ -161,9 +182,30 @@ mod tests {
     }
 
     #[test]
+    fn a_moon_is_only_drawn_after_three_fits_agree_and_at_once_when_forced() {
+        let t0 = Instant::now();
+        let mut m = OccluderModel::default();
+        // one fit, even a good one, is a candidate: not drawn
+        assert!(m.update(at(t0, 0.0), Some((Vec2::new(400.0, -3.0), 318.0))).is_none());
+        assert!(m.update(at(t0, 0.5), Some((Vec2::new(397.0, -3.0), 318.0))).is_none());
+        assert!(m.current(at(t0, 0.5)).is_none());
+        // the third that agrees confirms it
+        assert!(m.update(at(t0, 1.0), Some((Vec2::new(394.0, -3.0), 318.0))).is_some());
+        assert!(m.current(at(t0, 1.2)).is_some());
+        // a reset (the eclipse is over) starts the rule again
+        m.reset();
+        assert!(m.update(at(t0, 5.0), Some((Vec2::new(394.0, -3.0), 318.0))).is_none());
+        // forced: drawn from the first fit
+        let mut f = OccluderModel::default();
+        f.set_force(true);
+        assert!(f.update(at(t0, 0.0), Some((Vec2::new(400.0, -3.0), 318.0))).is_some());
+    }
+
+    #[test]
     fn with_too_little_to_go_on_the_last_position_is_held_and_not_thrown_forward() {
         let t0 = Instant::now();
         let mut m = OccluderModel::default();
+        m.set_force(true); // this is about carrying a Moon on, not about the start rule
         m.update(t0, Some((Vec2::new(300.0, 0.0), 300.0)));
         m.update(at(t0, 1.0), Some((Vec2::new(294.0, 0.0), 300.0)));
         // two samples over one second say nothing about a speed: held
@@ -201,6 +243,7 @@ mod tests {
     fn nothing_is_said_without_a_measurement_ever_and_not_after_twenty_minutes() {
         let t0 = Instant::now();
         let mut m = OccluderModel::default();
+        m.set_force(true);
         assert!(m.update(t0, None).is_none());
         m.update(t0, Some((Vec2::new(100.0, 0.0), 300.0)));
         assert!(m.update(at(t0, 600.0), None).is_some());

@@ -381,6 +381,7 @@ test.describe('Files is a real modal (accessibility)', () => {
 
 test.describe('tap targets and legibility (accessibility)', () => {
   test('buttons, summaries and links are 44 px; small text is 12 px', async ({ page }) => {
+    test.setTimeout(90_000) // it looks at every element of six tabs, one by one
     await page.setViewportSize({ width: 390, height: 844 })
     await put(page, '/site', { latitude: 40, longitude: -105 })
     await page.goto('/')

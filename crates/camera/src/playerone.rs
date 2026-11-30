@@ -21,14 +21,16 @@ impl CameraDriver for PlayerOneDriver {
     fn name(&self) -> &'static str { "playerone" }
 
     fn enumerate(&self) -> Result<Vec<CameraInfo>> {
-        Ok(PoaCamera::all_cameras()
+        let all = PoaCamera::all_cameras();
+        Ok(all
             .iter()
             .map(|c| {
                 let p = c.properties();
+                let same = all.iter().filter(|o| o.properties().camera_model_name == p.camera_model_name).count();
                 CameraInfo {
                     driver: "playerone".into(),
                     id: c.camera_id().to_string(),
-                    name: format!("{} ({})", p.camera_model_name, p.serial_number),
+                    name: crate::display_name(&p.camera_model_name, &p.serial_number, same),
                 }
             })
             .collect())
@@ -74,10 +76,11 @@ impl Drop for PoaCam {
 impl Camera for PoaCam {
     fn info(&self) -> CameraInfo {
         let p = self.cam.properties();
+        let same = PoaCamera::all_cameras().iter().filter(|o| o.properties().camera_model_name == p.camera_model_name).count();
         CameraInfo {
             driver: "playerone".into(),
             id: self.cam.id().to_string(),
-            name: format!("{} ({})", p.camera_model_name, p.serial_number),
+            name: crate::display_name(&p.camera_model_name, &p.serial_number, same),
         }
     }
 

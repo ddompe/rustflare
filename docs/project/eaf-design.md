@@ -49,6 +49,10 @@ reverse, beep, set zero. These are things you set once, so they should not be on
 version with only C and A changes nothing for anyone without a focuser, adds one block where focusing already happens, and B can follow once we
 have used it at the telescope.
 
+## The owner's unit
+
+USB powered (no separate 12 V supply), connected to the ASI533MC's own USB hub, so its motor draws from the same bus as the camera: relevant to the USB resets of #105 (a camera that loses power takes the focuser with it, and both come back by themselves). Other EAF revisions differ (the oldest need 12 V), so the app does not claim a power source for the unit; it shows what the unit reports: model, firmware, position range, backlash, temperature.
+
 ## Next stages
 
 1. **Manual control** (the screen above) with the focus score beside it.

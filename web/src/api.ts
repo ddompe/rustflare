@@ -34,6 +34,8 @@ export interface Status {
   /** In an eclipse: the Moon's disc against the Sun's, in picture pixels (`predicted`: carried on from earlier frames, as in totality). */
   /** What we believe about an eclipse and why: the ephemeris (when the site is set) and the picture. */
   eclipse?: { state: 'possible' | 'partial' | 'carried'; separation_deg: number | null; expected_obscuration: number | null; measured_obscuration: number | null; carried_s: number | null; warning: string | null } | null
+  /** Eclipse mode and the automatic eclipse trace. */
+  eclipse_settings?: { mode: 'auto' | 'off' | 'force'; trace: boolean; trace_running: boolean; keyframes: number }
   occluder?: { x: number; y: number; r: number; predicted: boolean } | null
   sky_sun?: { altitude_deg: number; azimuth_deg: number; ra_hours: number; dec_deg: number; hour_angle_h: number; minutes_to_meridian: number } | null
   /** What the profile images (null for Other, and for Planet until a planet was gone to). */
@@ -49,7 +51,7 @@ export interface Status {
   guide_params?: { window_s: number; deadband_px: number; gain: number; speed: number; fast_speed: number; fast_above_px: number }
   coronagraph?: { enabled: boolean; scale: number }
   /** The focuser, when one is open. */
-  focuser?: { driver: string; id: string; name: string; position: number; target: number | null; moving: boolean; hand_control: boolean; temperature_c: number | null; max_step: number; hardware_max_step: number; backlash: number; reverse: boolean; beep: boolean; setup: string | null; setup_position: number | null; autofocus: Autofocus | null } | null
+  focuser?: { driver: string; id: string; name: string; firmware: string | null; position: number; target: number | null; moving: boolean; hand_control: boolean; temperature_c: number | null; max_step: number; hardware_max_step: number; backlash: number; reverse: boolean; beep: boolean; setup: string | null; setup_position: number | null; autofocus: Autofocus | null } | null
   focus?: { enabled: boolean; live: number | null; lucky: number | null; lucky_err: number | null; best: number | null; best_err: number | null; best_age_s: number | null; history: [number, number, number][]; note: string | null }
   colour?: { mode: string; r: number; b: number; applied: [number, number, number] }
   session_log?: { lost_frames: boolean; lost_saved: number; enabled: boolean; lines: number; frames: number; bytes: number; file: string | null }

@@ -40,6 +40,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/focuser/move", post(focuser_move))
         .route("/api/focuser/halt", post(|s| run(s, Command::FocuserHalt)))
         .route("/api/focuser/save-position", post(|s| run(s, Command::FocuserSavePosition)))
+        .route("/api/eclipse", put(eclipse_put))
         .route("/api/focuser/autofocus", post(autofocus_start))
         .route("/api/focuser/autofocus/stop", post(|s| run(s, Command::AutofocusStop)))
         .route("/api/focuser/settings", put(focuser_settings))
@@ -181,6 +182,13 @@ struct FocuserMoveBody { to: Option<u32>, by: Option<i32> }
 /// Moves the focuser to a position (`to`) or by some steps (`by`, negative is inward); it returns at once and the status follows the move.
 async fn focuser_move(s: State<AppState>, Json(b): Json<FocuserMoveBody>) -> Res {
     run(s, Command::FocuserMove { to: b.to, by: b.by }).await
+}
+
+#[derive(Deserialize)]
+struct EclipseBody { mode: Option<String>, trace: Option<bool> }
+/// Eclipse mode (`auto`, `off`, `force`) and whether a debug trace is collected by itself when an eclipse is possible.
+async fn eclipse_put(s: State<AppState>, Json(b): Json<EclipseBody>) -> Res {
+    run(s, Command::SetEclipse { mode: b.mode, trace: b.trace }).await
 }
 
 #[derive(Deserialize)]

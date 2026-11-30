@@ -43,6 +43,12 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 **Disc**
 :   The visible round face of the Sun or Moon.
 
+**Eclipse mode**
+:   Auto fits the Moon across the Sun and draws it once three fits agree; Off never does; Force draws from the first fit, for a filter, a partial Moon or a test.
+
+**Eclipse trace**
+:   A session log with pictures that the app starts by itself when an eclipse is possible, so what it saw and believed can be looked at afterwards. Keep it and send it if anything looked wrong.
+
 **Exposure**
 :   How long the sensor collects light for each frame. Longer is brighter but slower. For the Sun and planets it is usually a few milliseconds.
 

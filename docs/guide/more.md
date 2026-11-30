@@ -68,6 +68,15 @@ The size of the RAM buffer that recordings pass through (default 1 GB, at most 7
 
 Guiding settings (how strongly the guider corrects) are on the [Track](track.md) tab, under *Guiding settings*.
 
+## Eclipse
+
+More, Eclipse holds how the app handles an eclipse of the Sun and the trace to keep for afterwards.
+
+- **Eclipse mode.** *Auto* fits the Moon across the Sun whenever the Sun is in view and draws it once three fits in a row agree (so one bad frame, a cloud edge or a shadow never starts an eclipse). *Off* never fits or draws it and shows no eclipse chip: the safe choice on an ordinary day. *Force* draws from the first fit and also works with the Other and Moon profiles (never the planets): for a filter, a partial Moon or a test.
+- **The chip on the picture** says what the app believes and on what grounds: *Eclipse possible (about N%)* when the ephemeris says one can be going on, *Eclipse N% covered* when the Moon is measured across the Sun, *Eclipse: Moon carried on M:SS* when it has not been measured for a while (totality) and its place is carried on at its speed. Press it for the grounds: the ephemeris' separation and cover, the measured cover, and a warning when the two disagree (the picture shows a Moon and the ephemeris says there is no eclipse: is the clock and the site right? The Moon is drawn anyway).
+- **The ephemeris needs the site** (More, Site) and the Pi's clock to be right. It is good to about a minute in time and 0.01 degree in position: a gate and a depth, not a measurement of the edge.
+- **Collect a debug trace (recommended, on by default).** When an eclipse becomes possible the app starts a session log by itself (a line a second: what the tracker, the guider, the Moon model, the ephemeris and the darkness rule saw and believed, and a small picture every 5 s) and keeps key frames at full resolution, each with a note, at first contact, when the Moon is carried on, when it is measured again and every 90 s (at most 24). It stops 5 minutes after the eclipse. A session log you started yourself is never stopped by it. **After an eclipse, keep the trace and send it if anything looked wrong**: it is the only record of what the software saw. It is in the `logs` folder of the day on the capture drive (Files, the drive, `logs`, then download the day as a zip); [debugging](../reference/debugging.md#an-eclipse-post-mortem) says what is in it.
+
 ## Session log
 
 An opt-in log of what the tracker and guider saw, plus small frames. Useful when reporting a problem. It writes into a `logs` folder on the capture drive and stops at 200 MB. Nothing identifying is logged.

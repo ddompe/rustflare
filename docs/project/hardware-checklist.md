@@ -153,5 +153,6 @@ Open: the Sun slid about 330 px along the secondary (Dec) axis three times, roug
 | Go to on the HAE69C | Go to Sun, then a meridian pass: the mount's own meridian setting decides |
 | EAF focuser | Focus tab: connect, move by 10 to 1000 steps, Go to, Stop; the beep switch; Save position for this setup and Go to it; it refuses to move during a recording; autofocus on the Sun and on a planet (nine points, peak found, arrives from below; compare with focusing by eye and with the score graph); power the camera off and on again: the EAF and the camera come back by themselves (built 2026-11-29, simulators only) |
 | Guider watchdog | provoke it on purpose only with the mount's owner watching: after a flip without recalibrating, guiding should stop within a minute with the message "the error grew after three corrections" (simulator tested only) |
-| Optical setups || Optical setups | save the real trains, apply one with its profile, flat and dark |
+| Eclipse | More, Eclipse: mode Auto/Off/Force, the chip on a real partial eclipse (possible, covered, the ephemeris numbers, the warning when the clock or site is wrong), the debug trace starts by itself and the key frames and session log are in `logs/<day>` afterwards (built 2026-11-30, simulators only; the 2027-02-06 eclipse, if visible, is the first real test) |
+| Optical setups | save the real trains, apply one with its profile, flat and dark |
 

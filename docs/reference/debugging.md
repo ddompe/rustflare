@@ -20,7 +20,19 @@ Files on the capture drive are listed by `GET /api/debug/logs` and fetched from 
 - A slow mount is not a fault: the iOptron HAE69C takes 300 to 600 ms to answer some commands, and `mount.jsonl` shows the time each one took.
 - Mount replies of a few letters are normal: guide and slew commands have no reply, `:GU#` returns the status flags, `:GAST#` returns `date#RA&Dec#flags#`.
 
-## Replaying the detector
+## An eclipse post-mortem
+
+An eclipse happens once, so the app collects a trace by itself when one becomes possible (More, Eclipse; on by default). Keep it after the eclipse.
+
+| What | Where |
+|---|---|
+| **The session log**: a line a second with the camera level, the detected Sun, the tracker, the guider, the pulses, **the eclipse state** (`eclipse`: state, the ephemeris' separation and cover, the measured cover, the warning), **the Moon model** (`occluder`: x, y, radius, predicted) and **the darkness rule** (`dark`), plus a small picture every 5 s | `logs/<day>/session_<time>.jsonl` and `_fNNNNN.png` |
+| **Key frames**: the full frame and a note (what the software knew, the whole engine state) at first contact, when the Moon is carried on, when it is measured again and every 90 s, at most 24 | `logs/<day>/eclipse/eclipse_<time>.png` and `.json` |
+| **Events**: `eclipse_state` (from, to, numbers, warning), `eclipse_trace_started`, `eclipse_trace_stopped`, `tracker_reseeded`, `sun_predicted`, `tracking_lost`, the guiding events | `events.jsonl` (the Pi's disk), `GET /api/debug/events` |
+
+*Reading it.* Plot `occluder` against `t_ms` to see the Moon model; the key frames show whether the fit followed the real Moon. If `eclipse.warning` is set the clock or the site was probably wrong (the ephemeris and the picture disagreed). A `dark: true` stretch is the darkness rule holding the model still, which is expected in totality. The flush is every 10 lines, so at most ten seconds are lost if the Pi dies.
+
+## Replaying the detector## Replaying the detector
 
 Copy the `logs` folder off the drive and run the detector on the pictures:
 

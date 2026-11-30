@@ -149,6 +149,7 @@ h3, .subhead { font-size: .8rem; text-transform: uppercase; letter-spacing: .06e
 /* disclosure */
 .disc { border-top: 1px solid var(--line); }
 .disc:last-of-type { border-bottom: 1px solid var(--line); }
+.disc .disc:last-of-type { border-bottom: 0; } /* a section inside a section (Focuser settings): one line at the end, the outer one */
 .disc summary { list-style: none; display: flex; align-items: center; gap: .75rem; min-height: 56px; cursor: pointer; padding: .25rem 0; }
 .disc summary::-webkit-details-marker { display: none; }
 .disc-title { font-weight: 700; }
@@ -1147,6 +1148,7 @@ progress.buf { height: .5rem; }
 .focuser .btnrow { margin-top: .6rem; align-items: flex-end; }
 .focuser .btnrow button { line-height: 1.2; }
 .focuser-setup .hint-text { margin: .5rem 0 0; }
+.focuser .wide { margin-top: .5rem; }
 .focuser-step { margin-top: .6rem; }
 
 .focuser-af { margin-top: .8rem; }

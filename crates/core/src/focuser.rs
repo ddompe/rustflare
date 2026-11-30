@@ -39,7 +39,10 @@ pub struct FocuserSettings {
 }
 
 pub trait Focuser: Send {
+    /// The model ("ZWO EAF"): what it is called on the screen and in the logs, without version numbers or serials.
     fn name(&self) -> String;
+    /// The firmware version, shown with the specs of the unit and not in its name.
+    fn firmware(&self) -> Option<String> { None }
     /// The most steps the hardware can count; `FocuserSettings::max_step` is a limit set below it.
     fn hardware_max_step(&self) -> u32;
     fn state(&mut self) -> Result<FocuserState>;

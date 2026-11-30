@@ -138,6 +138,8 @@ pub enum Command {
     /// Sweep the focuser across `span` steps either side of where it is in `points` steps, score each with the focus assist and go to the peak.
     AutofocusStart { span: Option<u32>, points: Option<u32> },
     AutofocusStop,
+    /// Eclipse mode (`auto`, `off`, `force`) and the automatic eclipse trace.
+    SetEclipse { mode: Option<String>, trace: Option<bool> },
     /// Settings the focuser keeps; fields left out stay as they are. `position` calls the current position that number (a new zero).
     FocuserSettings { max_step: Option<u32>, backlash: Option<u32>, reverse: Option<bool>, beep: Option<bool>, position: Option<u32> },
     OpenCamera { driver: String, id: String },
@@ -441,6 +443,18 @@ pub struct Engine {
     /// The detector's latest location of the target: when, whether it was a partial disc, its radius, and whether the occluder model has counted it yet.
     /// The detector runs on every 20th analysis and the Moon fit twice a second: they do not fall on the same frame, so the model reads this.
     last_detect: Option<(Instant, bool, f64, bool)>,
+    eclipse_mode: &'static str,
+    eclipse_trace: bool,
+    /// The trace's session log was started by the eclipse (and is stopped by it, a few minutes after the eclipse ends); a session log the owner
+    /// started is never stopped here.
+    trace_by_us: bool,
+    trace_idle_since: Option<Instant>,
+    eclipse_keyframes: u32,
+    last_keyframe: Option<Instant>,
+    /// Why a key frame is wanted at the next frame (a change of state), set by `refresh_eclipse_status`.
+    keyframe_due: Option<&'static str>,
+    /// The trace could not be started (said once, so a full drive does not raise a notice every second).
+    trace_failed: bool,
     /// The eclipse state last logged and whether its warning was, so that a change is an event and a steady state is not.
     eclipse_logged: (&'static str, bool),
     autofocus: Option<AutoFocus>,
@@ -669,6 +683,14 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         occluder: Default::default(),
         last_focuser_poll: Instant::now(),
         last_detect: None,
+        eclipse_mode: match crate::config::read(storage.config_file()).get("eclipse").and_then(|v| v.get("mode")).and_then(|v| v.as_str()) { Some("off") => "off", Some("force") => "force", _ => "auto" },
+        eclipse_trace: crate::config::read(storage.config_file()).get("eclipse").and_then(|v| v.get("trace")).and_then(|v| v.as_bool()).unwrap_or(true),
+        trace_by_us: false,
+        trace_idle_since: None,
+        eclipse_keyframes: 0,
+        last_keyframe: None,
+        keyframe_due: None,
+        trace_failed: false,
         eclipse_logged: ("none", false),
         autofocus: None,
         autofocus_result: None,
@@ -1663,6 +1685,21 @@ impl Engine {
                 self.publish();
                 Ok(json!({}))
             }
+            Command::SetEclipse { mode, trace } => {
+                if let Some(m) = mode {
+                    self.eclipse_mode = match m.as_str() { "auto" => "auto", "off" => "off", "force" => "force", _ => return Err("the eclipse mode is auto, off or force".into()) };
+                    self.occluder.reset();
+                    self.occluder.set_force(self.eclipse_mode == "force");
+                    self.status.occluder = None;
+                    self.status.eclipse = None;
+                }
+                if let Some(t) = trace { self.eclipse_trace = t; }
+                crate::config::set(self.storage.config_file(), "eclipse", json!({ "mode": self.eclipse_mode, "trace": self.eclipse_trace }))?;
+                self.event("eclipse_settings", json!({ "mode": self.eclipse_mode, "trace": self.eclipse_trace }));
+                self.refresh_eclipse_settings();
+                self.publish();
+                Ok(json!({ "mode": self.eclipse_mode, "trace": self.eclipse_trace }))
+            }
             Command::AutofocusStop => {
                 if self.autofocus.is_none() { return Err("autofocus is not running".into()); }
                 self.finish_autofocus("stopped", "Stopped; the focuser stays where it is.");
@@ -2098,6 +2135,7 @@ impl Engine {
                 } else {
                     self.slog.stop();
                 }
+                self.trace_by_us = false; // the owner's choice from here on
                 Ok(json!({}))
             }
             Command::DebugState => Ok(self.debug_state()),
@@ -3151,6 +3189,7 @@ impl Engine {
             driver: f.driver.clone(),
             id: f.id.clone(),
             name: f.dev.name(),
+            firmware: f.dev.firmware(),
             position: f.state.position,
             target: f.target,
             moving: f.state.moving,
@@ -3644,7 +3683,8 @@ impl Engine {
     /// Only for the Sun's profiles, with the whole disc in the frame (a disc cut by the frame has no bite), and only when the Moon's size is
     /// known: its apparent radius over the Sun's from the ephemeris (the simulator says its own).
     fn update_occluder(&mut self, frame: &Frame, loc: Option<&SunLocation>, now: Instant) {
-        if !matches!(self.status.profile, "sun_ha" | "sun_white") { return; }
+        if self.eclipse_mode == "off" { return; }
+        if !matches!(self.status.profile, "sun_ha" | "sun_white") && !(self.eclipse_mode == "force" && self.status.profile != "planet") { return; }
         // The Sun's place and size for this: the model's (or the optics'), never the detector's own area radius, which for a thin crescent is
         // the radius of the crescent and puts the Moon at the wrong size. Without either there is nothing to compare the frame with.
         let sun = match (self.sun_model.current(), self.radius_hint()) {
@@ -3688,7 +3728,7 @@ impl Engine {
     /// The Moon's disc in picture coordinates: the Sun model's place plus the Moon's place against the Sun.
     fn refresh_occluder_status(&mut self, now: Instant) {
         self.status.occluder = match (self.status.sun, self.occluder.current(now)) {
-            (Some(s), Some(o)) if matches!(self.status.profile, "sun_ha" | "sun_white") => Some(crate::status::OccluderStatus { x: s.pos.x + o.offset.x, y: s.pos.y + o.offset.y, r: o.radius, predicted: o.predicted }),
+            (Some(s), Some(o)) if self.eclipse_mode != "off" && (matches!(self.status.profile, "sun_ha" | "sun_white") || (self.eclipse_mode == "force" && self.status.profile != "planet")) => Some(crate::status::OccluderStatus { x: s.pos.x + o.offset.x, y: s.pos.y + o.offset.y, r: o.radius, predicted: o.predicted }),
             _ => None,
         };
     }
@@ -3697,6 +3737,11 @@ impl Engine {
     /// on (when the site is known), the picture says whether the Moon is across the Sun. The ephemeris never switches the Moon model off (a wrong
     /// clock or site must not hide a real eclipse); it adds a warning when the two disagree.
     fn refresh_eclipse_status(&mut self, now: Instant) {
+        if self.eclipse_mode == "off" {
+            self.status.eclipse = None;
+            self.eclipse_trace_tick(now, "none");
+            return;
+        }
         let sun_profile = matches!(self.status.profile, "sun_ha" | "sun_white");
         let fc = if sun_profile {
             let unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
@@ -3718,12 +3763,53 @@ impl Engine {
         self.status.eclipse = if state == "none" { None } else {
             Some(EclipseStatus { state, separation_deg: fc.map(|f| f.separation_deg), expected_obscuration: fc.map(|f| f.obscuration), measured_obscuration: measured, carried_s: if state == "carried" { since } else { None }, warning: warning.clone() })
         };
+        self.eclipse_trace_tick(now, state);
         let logged = (state, warning.is_some());
         if logged != self.eclipse_logged {
             let from = self.eclipse_logged.0;
             self.eclipse_logged = logged;
+            if state != "none" { self.keyframe_due = Some(match (from, state) { ("none" | "possible", "partial") => "first contact seen", (_, "carried") => "the Moon is carried on", ("carried", _) => "the Moon is measured again", _ => "the state changed" }); }
             self.event("eclipse_state", json!({ "from": from, "to": state, "separation_deg": fc.map(|f| f.separation_deg), "expected_obscuration": fc.map(|f| f.obscuration), "measured_obscuration": measured, "carried_s": since, "warning": warning, "site_known": self.site.is_some() }));
         }
+    }
+
+    /// Starts the eclipse trace (a session log with a picture every 5 s) when an eclipse is possible, and ends it a few minutes after the eclipse is
+    /// over. A session log the owner started is left alone. The trace is a post-mortem for a unique event, so it is on unless switched off.
+    fn eclipse_trace_tick(&mut self, now: Instant, state: &str) {
+        if state != "none" {
+            self.trace_idle_since = None;
+            if self.eclipse_trace && !self.slog.enabled() && !self.trace_failed {
+                let dir = self.storage.dir().join("logs");
+                match self.slog.start(&dir, Some(5.0)) {
+                    Ok(()) => {
+                        self.trace_by_us = true;
+                        self.event("eclipse_trace_started", json!({ "state": state, "file": self.slog.file_name() }));
+                        self.notice("info", "An eclipse is possible: collecting a debug trace for the post-mortem (a session log with a small picture every 5 s, and key frames kept at full resolution at the important moments, in the logs folder on the drive). Keep it and send it if anything looks wrong. It can be switched off in More, Eclipse.".into());
+                    }
+                    Err(e) => {
+                        self.trace_failed = true;
+                        self.notice("warning", format!("The eclipse trace could not start: {e}. Is the drive in?"));
+                    }
+                }
+            }
+        } else {
+            self.trace_failed = false;
+            if self.trace_by_us {
+                let since = *self.trace_idle_since.get_or_insert(now);
+                if now.duration_since(since) > Duration::from_secs(300) {
+                    self.slog.stop();
+                    self.trace_by_us = false;
+                    self.trace_idle_since = None;
+                    self.event("eclipse_trace_stopped", json!({ "keyframes": self.eclipse_keyframes }));
+                }
+            }
+        }
+        self.refresh_eclipse_settings();
+    }
+
+    fn refresh_eclipse_settings(&mut self) {
+        let s = EclipseSettings { mode: self.eclipse_mode, trace: self.eclipse_trace, trace_running: self.slog.enabled() && (self.trace_by_us || self.status.eclipse.is_some()), keyframes: self.eclipse_keyframes };
+        if self.status.eclipse_settings != s { self.status.eclipse_settings = s; }
     }
 
     fn feed_sun_model(&mut self, meas: Option<SunLocation>, now: Instant, dims: (u32, u32)) -> Option<crate::sunmodel::Estimate> {
@@ -4029,6 +4115,7 @@ impl Engine {
             "seconds_since_exposure_change": self.last_exposure_change.elapsed().as_secs_f64(),
             "tracking": self.status.tracking.as_ref().map(|t| json!({ "mode": t.mode, "x": t.x, "y": t.y, "radius": t.radius })),
             "sun": self.status.sun.as_ref().map(|s| json!({ "x": s.pos.x, "y": s.pos.y, "r": s.radius, "partial": s.partial })),
+            "eclipse": self.status.eclipse, "occluder": self.status.occluder,
             "coronagraph": { "enabled": self.status.coronagraph.enabled, "scale": self.status.coronagraph.scale },
             "capture": self.status.capture.state, "lane": lane,
             "guiding": match &self.guide { GuideState::Off => "off", GuideState::Calibrating(_) => "calibrating", GuideState::Guiding(_) => "guiding" },
@@ -4073,8 +4160,23 @@ impl Engine {
             "guide": { "state": match &self.guide { GuideState::Off => "off", GuideState::Calibrating(_) => "calibrating", GuideState::Guiding(_) => "guiding" }, "error_px": self.status.guiding.error_px },
             "mount": self.status.mount.as_ref().map(|m| json!({ "tracking": m.tracking, "slewing": m.slewing })),
             "capture": self.status.capture.state,
+            // for the post-mortem of an eclipse: what we believed, the Moon model, the darkness rule and the mode
+            "eclipse": self.status.eclipse, "occluder": self.status.occluder, "dark": self.dark_now, "eclipse_mode": self.eclipse_mode,
         });
         self.slog.write(now, rec, frame);
+        // a full frame at the key moments of an eclipse and every 90 s (at most 24), with a note of what the software knew
+        if self.status.eclipse.is_some() && self.eclipse_trace && self.slog.enabled() {
+            let why = self.keyframe_due.take().or_else(|| if self.last_keyframe.map_or(true, |t| t.elapsed() >= Duration::from_secs(90)) { Some("every 90 s") } else { None });
+            if let Some(why) = why {
+                if self.eclipse_keyframes < 24 {
+                    self.last_keyframe = Some(now);
+                    if self.save_frame_note(frame, "eclipse", why).is_some() {
+                        self.eclipse_keyframes += 1;
+                        self.refresh_eclipse_settings();
+                    }
+                }
+            }
+        }
         if let Some(e) = self.slog.error.take() {
             self.event("session_log_stopped", json!({ "why": e }));
             self.status.error = Some(format!("the session log stopped: {e} (was the drive removed?)"));

@@ -57,6 +57,9 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: 0 } })
     await page.request.put('/api/optics', { data: { focal_length_mm: null, focal_multiplier: 1, pixel_size_um: null, binning: 1 } })
     await stopCapture(page)
+    await page.request.put('/api/eclipse', { data: { mode: 'auto', trace: true } })
+    await page.request.put('/api/session-log', { data: { enabled: false } })
+    await page.request.post('/api/notices/ack', { data: {} }) // the trace notice would stay on the status bar for the tests after this one
   })
   const status = async (page: import('@playwright/test').Page) => (await (await page.request.get('/api/status')).json()) as { sun: { pos: { x: number; y: number }; radius: number } | null; occluder: { x: number; y: number; r: number; predicted: boolean } | null }
 
@@ -89,10 +92,11 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     for (let p = 0.19; p <= 0.58 && !covered; p += 0.01) {
       await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: p } })
       await page.waitForTimeout(450)
-      if (await page.locator('[data-eclipse="covered"]').count() > 0) {
+      // one look at the page: the covered Sun, no lit part and the Moon drawn are the same moment (the carried Moon passes the middle in a couple of seconds)
+      const snap = await page.evaluate(() => ({ covered: document.querySelectorAll('[data-eclipse="covered"]').length, lit: document.querySelectorAll('[data-lit]').length, moon: document.querySelectorAll('[data-moon]').length }))
+      if (snap.covered > 0) {
         covered = true
-        await expect(page.locator('[data-lit]')).toHaveCount(0)
-        await expect(page.locator('[data-moon]')).toHaveCount(1)
+        expect(snap).toEqual({ covered: 1, lit: 0, moon: 1 })
       }
     }
     expect(covered, 'the Sun was seen covered by the carried Moon').toBe(true)
@@ -100,7 +104,8 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     await expect(page.getByRole('button', { name: /Eclipse: Moon carried on \d+:\d\d/ })).toBeVisible({ timeout: 15_000 })
     // after the last contact the Moon is gone from the picture and from the status
     await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: 0 } })
-    await expect(page.locator('[data-lit]')).toHaveCount(0)
+    // the eclipse ends when the detector has seen the whole Sun three times (it looks every couple of seconds)
+    await expect(page.locator('[data-lit]')).toHaveCount(0, { timeout: 20_000 })
   })
 
   test('the picture shows an eclipse the ephemeris says cannot be going on: it is drawn anyway and the chip says what does not add up', async ({ page }) => {
@@ -116,5 +121,39 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     await expect.poll(async () => ((await status(page)) as any).eclipse?.warning ?? '', { timeout: 10_000 }).toContain('the ephemeris says no eclipse is possible now')
     const chip = page.getByRole('button', { name: /Eclipse \d+% covered/ })
     await expect(chip).toHaveAttribute('title', /Is the Pi's clock and the site right/)
+  })
+
+  test('More, Eclipse: the mode switches the Moon off, and an eclipse starts the debug trace by itself and says so', async ({ page }) => {
+    test.setTimeout(120_000)
+    expect((await page.request.put('/api/optics', { data: { focal_length_mm: 242, focal_multiplier: 1, pixel_size_um: null, binning: 1 } })).ok()).toBe(true)
+    await page.goto('/')
+    await expect.poll(async () => (await status(page)).sun?.radius ?? 0, { timeout: 15_000 }).toBeGreaterThan(250)
+    await page.getByRole('tab', { name: /^More/ }).click()
+    const sect = page.locator("[data-tour='more-eclipse']")
+    if (!(await sect.evaluate((el) => (el as HTMLDetailsElement).open))) await sect.locator('summary').click()
+    await expect(page.getByRole('radio', { name: 'Auto' })).toBeChecked()
+    const trace = page.getByRole('switch', { name: /Collect a debug trace for the post-mortem/ })
+    await expect(trace).toBeChecked()
+    // Off: a third of the Sun covered, and no Moon is fitted
+    await page.getByRole('radio', { name: 'Off' }).click()
+    await expect(page.getByRole('radio', { name: 'Off' })).toBeChecked()
+    await page.request.put('/api/camera/control', { data: { id: 'sim_eclipse', value: 0.17 } })
+    await page.waitForTimeout(5000)
+    expect((await status(page)).occluder).toBeNull()
+    expect(((await status(page)) as any).eclipse_settings.mode).toBe('off')
+    // Auto: the Moon appears once fits agree, the trace starts by itself and the owner is told
+    await page.getByRole('radio', { name: 'Auto' }).click()
+    await expect(page.getByRole('radio', { name: 'Auto' })).toBeChecked()
+    await expect.poll(async () => (await status(page)).occluder?.r ?? 0, { timeout: 25_000 }).toBeGreaterThan(250)
+    await expect.poll(async () => ((await status(page)) as any).eclipse_settings.trace_running, { timeout: 15_000 }).toBe(true)
+    await expect(page.getByText(/Collecting now: a session log with a picture every 5 s/)).toBeVisible()
+    expect(JSON.stringify(((await status(page)) as any).notices)).toContain('collecting a debug trace')
+    // the chip on the picture says the trace is running (More, Eclipse)
+    await expect(page.getByRole('button', { name: /Eclipse \d+% covered/ })).toHaveAttribute('title', /A debug trace is being collected for the post-mortem/)
+    // switched off by the owner: it is remembered, and nothing more is started
+    await trace.click()
+    await expect.poll(async () => ((await status(page)) as any).eclipse_settings.trace).toBe(false)
+    await page.request.put('/api/session-log', { data: { enabled: false } })
+    await page.request.put('/api/eclipse', { data: { mode: 'auto', trace: true } })
   })
 })

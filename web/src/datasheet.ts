@@ -23,7 +23,10 @@ export interface MountCatalog {
   vendor?: string; model?: string; payload_kg?: number; weight_kg?: number; modes?: string[]; guide_rates?: string | string[]
   tracking_rates?: string[]; power?: string; ports?: string[]; notes?: string; sources?: string[]; image?: string
 }
+export interface FocuserLive { model?: string; firmware?: string; driver?: string; position?: number; max_step?: number; hardware_max_step?: number; backlash?: number; reverse?: boolean; beep?: boolean; temperature_c?: number | null }
+export interface FocuserCatalog { vendor?: string; model?: string; notes?: string; sources?: string[]; image?: string }
 export interface Datasheets {
+  focuser: { live?: FocuserLive; catalog?: FocuserCatalog | null }
   camera: { live?: CameraLive; catalog?: CameraCatalog | null }
   mount: { live?: MountLive; catalog?: MountCatalog | null }
 }
@@ -31,6 +34,7 @@ export type DeviceKind = keyof Datasheets
 
 const DEMO_NOTE = 'Placeholder values for previewing the card, not manufacturer data.'
 const DEMO: { [K in DeviceKind]: Datasheets[K]['catalog'] } = {
+  focuser: { vendor: 'Example', model: 'Demo focuser', notes: DEMO_NOTE },
   camera: { vendor: 'Example', model: 'Demo camera', sensor: 'Example sensor', resolution: '1944 × 1472', pixel_um: 2.9, adc_bits: 12, max_fps_full_res: 57, full_well_e: 12000, read_noise_e: 1.2, hcg_gain: 120, hcg_note: 'High conversion gain switches on here (placeholder).', unity_gain: 60, qe_peak_pct: 80, notes: DEMO_NOTE, sources: ['(placeholder)'] },
   mount: { vendor: 'Example', model: 'Demo mount', payload_kg: 10, weight_kg: 4, modes: ['Equatorial', 'Alt-az'], tracking_rates: ['Sidereal', 'Solar', 'Lunar'], power: '12-24 V DC', ports: ['USB-C', 'ST-4'], notes: DEMO_NOTE, sources: ['(placeholder)'] },
 }
@@ -42,12 +46,18 @@ function stub<K extends DeviceKind>(kind: K, status: Status | null): Datasheets[
     const live: CameraLive = c ? { model: c.name, width: c.width, height: c.height, bits: c.bits, pixel_um: status?.optics.pixel_size_um ?? undefined } : {}
     return { live, catalog: demo ? DEMO.camera : null } as Datasheets[K]
   }
+  if (kind === 'focuser') {
+    const f = status?.focuser
+    const live: FocuserLive = f ? { model: f.name, firmware: f.firmware ?? undefined, driver: f.driver, position: f.position, max_step: f.max_step, hardware_max_step: f.hardware_max_step, backlash: f.backlash, reverse: f.reverse, beep: f.beep, temperature_c: f.temperature_c } : {}
+    return { live, catalog: null } as Datasheets[K]
+  }
   const m = status?.mount
   return { live: m ? { model: m.info, tracking: m.tracking } : {}, catalog: demo ? DEMO.mount : null } as Datasheets[K]
 }
 
 /** The single entry point: swap the body for a plain fetch result once the server provides the endpoint. */
 export async function fetchDatasheet<K extends DeviceKind>(kind: K, status: Status | null): Promise<Datasheets[K]> {
+  if (kind === 'focuser') return stub(kind, status) // what the unit says about itself; there is no manufacturer datasheet for it yet
   try {
     const r = await api<Datasheets[K]>('GET', `/datasheet/${kind}`)
     if (r && typeof r === 'object') return r

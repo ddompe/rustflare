@@ -242,6 +242,18 @@ pub struct OccluderStatus {
     pub predicted: bool,
 }
 
+/// How eclipses are handled: `auto` (the Moon is fitted when the Sun is in view and drawn once three fits agree), `off` (never), `force` (any profile
+/// but the planets, drawn from the first fit). `trace`: start a session log with key frames by itself when an eclipse is possible, for the post-mortem.
+#[derive(Clone, Serialize, PartialEq)]
+pub struct EclipseSettings {
+    pub mode: &'static str,
+    pub trace: bool,
+    /// A trace is being written now (started by the eclipse, or the session log was already on).
+    pub trace_running: bool,
+    /// Full frames kept with their notes in `logs/<date>/eclipse` since the service started.
+    pub keyframes: u32,
+}
+
 /// What the software believes about an eclipse of the Sun, and on what grounds: the ephemeris (when the site is known) and the picture.
 #[derive(Clone, Serialize, PartialEq)]
 pub struct EclipseStatus {
@@ -264,6 +276,8 @@ pub struct FocuserStatus {
     pub driver: String,
     pub id: String,
     pub name: String,
+    /// The firmware version, when the driver can read it (shown with the unit's specs).
+    pub firmware: Option<String>,
     pub position: u32,
     /// Where it was last sent (what the move in progress is heading for).
     pub target: Option<u32>,
@@ -514,6 +528,8 @@ pub struct Status {
     /// Region of interest of the open camera (None: no camera or not supported).
     pub roi: Option<RoiStatus>,
     pub session_log: SessionLogStatus,
+    /// Eclipse mode and the eclipse trace (a session log with key frames, started by itself for the post-mortem).
+    pub eclipse_settings: EclipseSettings,
     pub guide_params: GuideParamsStatus,
     pub flats: FlatsStatus,
     pub site: Option<SiteStatus>,
@@ -556,6 +572,7 @@ impl Default for Status {
     fn default() -> Self {
         Status {
             version: build_version(),
+            eclipse_settings: EclipseSettings { mode: "auto", trace: true, trace_running: false, keyframes: 0 },
             session_log: SessionLogStatus { lost_frames: true, lost_saved: 0, enabled: false, lines: 0, frames: 0, bytes: 0, file: None },
             roi: None,
             perf: PerfStatus::default(),

@@ -21,9 +21,10 @@ test.describe('the Focus tab', () => {
     await open(page)
     await expect(page.getByRole('switch', { name: 'Focus assist' })).toBeVisible()
     await expect(page.getByText('No focuser is connected.')).toBeVisible()
-    await page.getByRole('button', { name: 'Find a focuser' }).click()
-    await expect(page.getByRole('button', { name: /Connect Simulated focuser/ })).toBeVisible()
-    await page.getByRole('button', { name: /Connect Simulated focuser/ }).click()
+    // the focusers found are listed like the cameras: a list, Rescan and one button to connect
+    await page.getByRole('button', { name: 'Rescan' }).click()
+    await page.getByLabel('Focuser', { exact: true }).selectOption({ label: 'Simulated focuser [simulator]' })
+    await page.getByRole('button', { name: 'Connect focuser' }).click()
     await expect(page.getByRole('group', { name: 'Focuser position' })).toContainText('4000 of 8000')
   })
 

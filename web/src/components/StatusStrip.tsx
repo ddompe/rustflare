@@ -43,7 +43,8 @@ export function chipsFor(status: Status | null): ChipSpec[] {
       : ec.state === 'carried' ? `Eclipse: Moon carried on ${t}`
       : `Eclipse ${pct(ec.measured_obscuration)} covered`
     const what = ec.state === 'carried' ? 'The Moon has not been measured for a while (totality, or the bite is out of sight): its place is carried on at its speed.' : ec.state === 'partial' ? 'The Moon is measured across the Sun.' : 'An eclipse can be going on, but no Moon is seen across the Sun yet.'
-    chips.push({ key: 'eclipse', tone: ec.warning ? 'warn' : 'info', label, tab: 'track', title: [what, how, ec.warning ?? ''].filter(Boolean).join(' ') })
+    const trace = status.eclipse_settings?.trace_running ? 'A debug trace is being collected for the post-mortem: keep it (More, Eclipse).' : status.eclipse_settings?.trace === false ? 'The debug trace is off: switch it on in More, Eclipse, to be able to look back at what happened.' : ''
+    chips.push({ key: 'eclipse', tone: ec.warning ? 'warn' : 'info', label, tab: 'more', title: [what, how, ec.warning ?? '', trace].filter(Boolean).join(' ') })
   }
   if (g.state === 'calibrating') chips.push({ key: 'trk', tone: 'warn', label: 'Calibrating', tab: 'track', title: 'The mount is moving the picture while it calibrates' })
   return chips

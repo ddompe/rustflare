@@ -21,21 +21,37 @@ export function FocuserPanel({ status }: { status: Status | null }) {
   const [step, setStep] = useState<(typeof STEPS)[number]>('50')
   const [goto, setGoto] = useState('')
   const [range, setRange] = useState<(typeof RANGES)[number]>('400')
-  const [found, setFound] = useState<Found[] | null>(null)
+  const [list, setList] = useState<Found[]>([])
+  const [sel, setSel] = useState('')
   const [maxStep, setMaxStep] = useState('')
   const [backlash, setBacklash] = useState('')
   // the settings boxes follow the focuser until they are edited
   useEffect(() => { if (f) { setMaxStep(String(f.max_step)); setBacklash(String(f.backlash)) } }, [f?.max_step, f?.backlash]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // what was found, listed as soon as there is no focuser (like the camera): a real one is chosen first, the simulator is there to try the screen
+  const rescan = () => run(async () => {
+    const l = await api<Found[]>('GET', '/focusers')
+    setList(l)
+    setSel((cur) => (cur && l.some((d) => `${d.driver}|${d.id}` === cur) ? cur : l.length ? (([d]) => `${d.driver}|${d.id}`)([l.find((d) => d.driver !== 'simulator') ?? l[0]]) : ''))
+  })
+  const missing = !f
+  useEffect(() => { if (missing) rescan() }, [missing]) // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!f) {
     return (
       <div>
-        <p className="hint-text">No focuser is connected. A ZWO EAF on the camera's USB hub is found by itself when it is plugged in; if it is not, look for it here.</p>
-        <button type="button" className="wide" onClick={() => run(async () => setFound(await api<Found[]>('GET', '/focusers')))}>Find a focuser</button>
-        {found && found.length === 0 && <p className="hint-text" role="status">No focuser found.</p>}
-        {found?.map((d) => (
-          <button key={`${d.driver}/${d.id}`} type="button" className="wide" onClick={() => run(async () => { await api('POST', '/focuser/open', { driver: d.driver, id: d.id }); setFound(null) })}>Connect {d.name}</button>
-        ))}
+        <p className="hint-text">No focuser is connected. A ZWO EAF on the camera's USB hub is found by itself when it is plugged in; if it is not, press Rescan.</p>
+        <div className="field">
+          <label htmlFor="foc-pick">Focuser</label>
+          <select id="foc-pick" value={sel} onChange={(e) => setSel(e.target.value)}>
+            {list.length === 0 && <option value="">no focusers found</option>}
+            {list.map((d) => <option key={d.driver + d.id} value={`${d.driver}|${d.id}`}>{d.name} [{d.driver}]</option>)}
+          </select>
+        </div>
+        <div className="btnrow">
+          <button type="button" onClick={rescan}>Rescan</button>
+          <button type="button" className="primary grow" disabled={!sel} onClick={() => { const [driver, id] = sel.split('|'); run(() => api('POST', '/focuser/open', { driver, id })) }}>Connect focuser</button>
+        </div>
         <ErrorLine error={err} />
       </div>
     )
@@ -50,7 +66,6 @@ export function FocuserPanel({ status }: { status: Status | null }) {
   const differs = f.setup_position != null && f.setup_position !== f.position
   return (
     <div className="focuser">
-      <p className="focuser-line"><b>{f.name}</b>{f.temperature_c != null && <span className="muted"> · {f.temperature_c.toFixed(1)} °C</span>}</p>
       <div className="focuser-pos" role="group" aria-label="Focuser position">
         <output aria-live="polite"><b>{f.position}</b> of {f.max_step}{f.moving ? <span className="muted"> · moving{f.target != null ? ` to ${f.target}` : ''}…</span> : null}</output>
         <div className="focuser-bar" aria-hidden="true"><div style={{ width: `${pct}%` }} /></div>

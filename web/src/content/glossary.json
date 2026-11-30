@@ -223,5 +223,15 @@
   "id": "optical-setup",
   "term": "Optical setup",
   "short": "A saved description of your telescope train: focal length, Barlow or reducer, and the profile, flat and dark that go with it."
+ },
+ {
+  "id": "eclipse-trace",
+  "term": "Eclipse trace",
+  "short": "A session log with pictures that the app starts by itself when an eclipse is possible, so what it saw and believed can be looked at afterwards. Keep it and send it if anything looked wrong."
+ },
+ {
+  "id": "eclipse-mode",
+  "term": "Eclipse mode",
+  "short": "Auto fits the Moon across the Sun and draws it once three fits agree; Off never does; Force draws from the first fit, for a filter, a partial Moon or a test."
  }
 ]
