@@ -5,7 +5,8 @@ configure)
     if ! getent passwd rustflare >/dev/null; then
         adduser --system --group --home /var/lib/rustflare --no-create-home --gecos "Rustflare" rustflare
     fi
-    for g in dialout plugdev; do
+    # video: a Raspberry Pi's supply (vcgencmd) is read through /dev/vcio, which that group owns
+    for g in dialout plugdev video; do
         getent group "$g" >/dev/null && adduser --quiet rustflare "$g" || true
     done
     install -d -o rustflare -g rustflare -m 0755 /var/lib/rustflare /var/lib/rustflare/captures
