@@ -1,5 +1,6 @@
 #!/bin/sh
-# Read-only health check of a Raspberry Pi running RustFlare: is it set up the way docs/guide/pi-setup.md describes?
+# Read-only health check of a computer running RustFlare (a Raspberry Pi, or an x86-64 Linux computer): is it set up the way docs/guide/pi-setup.md
+# (and, for a laptop or a mini PC, docs/guide/linux-computer.md) describes?
 #   rustflare-check                (installed with the package; or scripts/pi-check.sh from a checkout; no changes are made)
 # Prints OK, WARN (works, but see the guide) or FAIL for each item; the exit status is 1 if anything failed.
 FAIL=0; WARN=0
@@ -19,7 +20,7 @@ systemctl is-enabled --quiet rustflare 2>/dev/null && ok "recorder starts at boo
 echo "== Memory"
 TOTAL=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
 if grep -qw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null; then ok "memory cgroup controller is on (the stacker's MemoryMax is enforced)"
-else warn "memory cgroup controller is off: MemoryMax is ignored. Run: sudo rustflare-memcg, then reboot"; fi
+else warn "memory cgroup controller is off: MemoryMax is ignored. On a Raspberry Pi run: sudo rustflare-memcg, then reboot"; fi
 BUF=$(status | python3 -c 'import sys,json; print(json.load(sys.stdin)["capture"]["buffer_mb"])' 2>/dev/null)
 if [ -n "$BUF" ]; then
   if [ "$BUF" -gt $((TOTAL * 60 / 100)) ]; then warn "RAM buffer is ${BUF} MB of ${TOTAL} MB: more than 60 % leaves little for the system, the stacker and the page cache (4096 suits an 8 GB Pi)"
@@ -35,7 +36,16 @@ if [ -n "$P" ]; then
 fi
 S=$(pgrep -x rustflare-stack | head -1)
 if [ -n "$S" ]; then
-  A=$(awk '/Cpus_allowed_list/{print $2}' /proc/$S/status); [ "$A" != "0-3" ] && ok "stacker is confined to cores $A" || warn "stacker may run on every core (the package pins it to 2-3 on a 4-core Pi)"
+  A=$(awk '/Cpus_allowed_list/{print $2}' /proc/$S/status); ALL=$(cat /sys/devices/system/cpu/online 2>/dev/null)
+  PINF=/etc/systemd/system/rustflare-stack.service.d/10-cpu-pinning.conf
+  tr -d '\0' < /proc/device-tree/model 2>/dev/null | grep -q '^Raspberry Pi' && ISPI=1 || ISPI=0
+  if [ -e "$PINF" ]; then
+    [ "$A" != "$ALL" ] && ok "stacker is confined to cores $A (the drop-in $PINF)" || warn "$PINF is there but the stacker may run on every core ($A): sudo systemctl daemon-reload && sudo systemctl restart rustflare-stack"
+  elif [ "$ISPI" = 1 ]; then
+    warn "stacker is not pinned to cores: the package writes $PINF on a Raspberry Pi with four cores (see /usr/share/rustflare/); deleted on purpose?"
+  else
+    ok "stacker is not pinned to cores (the default on this machine: only a Raspberry Pi is pinned)"
+  fi
 fi
 GOV=$(cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_governor 2>/dev/null); [ -n "$GOV" ] && ok "CPU governor: $GOV"
 

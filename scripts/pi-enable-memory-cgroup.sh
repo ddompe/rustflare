@@ -5,7 +5,11 @@
 set -eu
 F=/boot/firmware/cmdline.txt
 [ "$(id -u)" = 0 ] || { echo "run as root: sudo $0" >&2; exit 1; }
-[ -f "$F" ] || { echo "$F not found: this is not a Raspberry Pi OS boot partition" >&2; exit 1; }
+if [ ! -f "$F" ]; then
+  # not a Raspberry Pi: other systems (Debian, Ubuntu on a laptop or a mini PC) have the memory controller on already; nothing to do
+  if grep -qw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null; then echo "the memory cgroup controller is already on here: nothing to do"; exit 0; fi
+  echo "$F not found: this is not a Raspberry Pi OS boot partition, and the memory controller is off here: see your distribution's kernel command line (cgroup_enable=memory)" >&2; exit 1
+fi
 if grep -q "cgroup_memory=1" "$F"; then echo "already set in $F"; exit 0; fi
 [ "$(wc -l < "$F")" -le 1 ] || { echo "$F has more than one line; edit it by hand" >&2; exit 1; }
 cp -p "$F" "$F.bak-before-memcg"
