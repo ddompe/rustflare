@@ -23,6 +23,7 @@ nav:
       - Updating: guide/updating.md
       - Troubleshooting and FAQ: guide/troubleshooting.md
   - Reference:
+      - Monitoring and debugging with an agent (OpenAPI, MCP): reference/agents.md
       - Hardware: reference/hardware.md
       - Capture formats and storage: reference/capture-formats.md
       - File formats: reference/file-formats.md

@@ -1,0 +1,48 @@
+# Monitoring and debugging with an agent
+
+A RustFlare Pi describes its own API in a machine-readable way, and a small MCP server turns that description into tools an AI agent (Claude Code, Claude Desktop, any MCP client) can use to **watch a session and find out what went wrong**, without being able to touch the equipment unless you allow it.
+
+## What the Pi publishes
+
+- `GET /api/openapi.json`: an OpenAPI 3.1 description of every route, the full `Status` object (generated from the Rust types, with their doc comments), and **a safety tag on every operation**. A copy is in the repository: [openapi.json](openapi.json). A browsable page is at `/api/docs`. The routes are listed in the [HTTP API](api.md) page too.
+- The safety tags: **read** (never changes anything), **debug** (read-only diagnostics; a debug snapshot only writes a file into the logs), **control** (changes a setting, starts or stops a recording, tracking or a connection), **moves** (moves the mount or the focuser, or switches the camera's cooler), **destructive** (deletes files, arms a power-off of the Pi) and **test** (simulator hooks).
+
+## The MCP server
+
+`scripts/rustflare-mcp.py` (Python 3, nothing to install) speaks MCP over stdio. It reads the Pi's API description when it starts and offers **one tool per operation**, so a route added to the recorder shows up after the next start. Run it on a laptop (it needs to reach the Pi), or on the Pi itself.
+
+```sh
+# Claude Code
+claude mcp add rustflare -- python3 /path/to/rustflare/scripts/rustflare-mcp.py \
+    --url https://astropi.local:8443 --ca /path/to/rustflare-ca.crt
+```
+
+`--ca` is the certificate you trusted on the phone (`http://<pi>.local:8080/rustflare-ca.crt`, see [Phone setup](../guide/phone-setup.md)); `--insecure` skips the check on a LAN without it.
+
+**By default it offers only `read` and `debug` tools:** the agent can look at everything and change nothing. To offer more, say so on purpose:
+
+```sh
+... --allow control            # settings, recordings, tracking, connections
+... --allow control,moves      # and the mount, the focuser and the cooler
+... --allow destructive        # and deleting files, arming a power-off
+```
+
+A tool that is not offered cannot be called. Every tool says its tag in its description and carries MCP's `readOnlyHint` and `destructiveHint`, so a client can ask you before it runs a `moves` or `destructive` one. **With anything beyond read and debug allowed, and a Pi that is not on the same computer, a password is required** (the server refuses to start otherwise): set `RUSTFLARE_PASSWORD` in `/etc/default/rustflare` on the Pi, and give it to the server with `--password-file` or the `RUSTFLARE_PASSWORD` environment variable (not on the command line, where other users can read it). This is a LAN service: do not expose it to the internet.
+
+Resources the agent can read at once: `rustflare://status`, `rustflare://events`, `rustflare://mount` (every command sent to the mount and its answer), `rustflare://state`, `rustflare://openapi`. Prompts: *why did the recording stop*, *is guiding holding*, *what did the mount do*.
+
+## What to look at first
+
+When a session went wrong, the agent should read, in this order:
+
+1. **`GET /api/status`**: `error` and `notices` say what the recorder itself complains about; `capture.state` and `capture` the recording; `camera` (the temperature, the frame rate, `stats` of drops); `mount` (tracking, slewing, the link); `guiding.state`, `guiding.error_px`, `guiding.held`, `guiding.dead_reckoning` and `tracking.lost`; `eclipse` and `occluder` during an eclipse.
+2. **`GET /api/debug/events`**: the recorder's own log of what happened and when (`capture_start`, `capture_end`, `tracking_lost`, `guiding_start`, `guiding_stop`, camera errors, a mount that stopped answering, the power-off phases).
+3. **`GET /api/debug/mount`**: every mount command and its answer with times, for a mount that did something nobody asked for.
+4. **`GET /api/debug/state`** and **`GET /api/debug/logs`** (then `/files/<path>` for a day's logs): the engine's internal state and the logs on the capture drive.
+5. For the USB trouble that the 533 and its hub have shown: the kernel log on the Pi (`journalctl -k`) is not an API call; see [Debugging](debugging.md).
+
+Do not change anything while a recording runs, and do not call a `moves` tool unless a person is watching the equipment.
+
+## What this is not
+
+It does not give an agent a way around the safety of the equipment: the Pi's own refusals (no moves while a recording runs, no Go to below the horizon, a mount that is parked) apply to every caller. And it is **not tested against a Pi that has the description**: it was built and tested against a mock Pi serving the committed file, and the Pi only serves it from the release that contains it.
