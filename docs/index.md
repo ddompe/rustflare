@@ -18,7 +18,8 @@ For the person using the app at the telescope. Task by task, in plain language. 
 - [What are you imaging (profiles)](guide/profiles.md): Sun, Moon, planets
 - [After each burst](guide/recording-modes.md) and [Stacking](guide/stacking.md): video, stacks, or both
 - [Setting up the Pi](guide/pi-setup.md): the capture drive, memory, services
-- [Phone setup](guide/phone-setup.md): HTTPS, password, Home Screen app
+- [Installation guide](guide/install.md): from a blank card to the screen on your phone
+- [Phone setup](guide/phone-setup.md): trust the certificate on an iPhone or Android phone, add the Home Screen app, password
 - [Field networking](guide/hotspot.md): the Pi as a Wi-Fi hotspot
 - [Updating](guide/updating.md)
 - [Troubleshooting and FAQ](guide/troubleshooting.md)
