@@ -498,7 +498,19 @@ pub(crate) static POWER_OFF_CALLS: std::sync::atomic::AtomicU32 = std::sync::ato
 
 /// The permission to power the Pi off is there: the polkit rule the package installs.
 fn power_off_available() -> bool {
-    cfg!(test) || power_off_dry_run() || std::path::Path::new("/etc/polkit-1/rules.d/50-rustflare-poweroff.rules").exists()
+    if cfg!(test) || power_off_dry_run() {
+        return true;
+    }
+    // Asked of polkit itself, once: the rules folder is not readable by the account that runs the recorder, so the rule file cannot be looked for.
+    static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ALLOWED.get_or_init(|| {
+        std::process::Command::new("pkcheck")
+            .args(["--action-id", "org.freedesktop.login1.power-off", "--process", &std::process::id().to_string()])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    })
 }
 
 struct OpenFocuser {
