@@ -962,12 +962,13 @@
         "Wi-Fi",
         "Bluetooth"
       ],
-      "notes": "Figures from retailer and user pages, not a manufacturer sheet: payload about 13 kg without a counterweight and about 18 kg with one (the same as the ZWO AM5's); net weight 5.15 kg; 400:1 harmonic reduction; latitude adjustment 10 to 90 degrees. Sold as working with ASCOM, INDI, ASIAIR and N.I.N.A. over USB, Wi-Fi or Bluetooth: its command protocol is not documented where this was looked up, and RustFlare has no driver for it yet (a user reports a firmware update broke slewing from an ASIAIR, so the firmware matters). The tracking rates other than sidereal were not found.",
+      "notes": "Figures from retailer and user pages, not a manufacturer sheet: payload about 13 kg without a counterweight and about 18 kg with one (the same as the ZWO AM5's); net weight 5.15 kg; 400:1 harmonic reduction; latitude adjustment 10 to 90 degrees. Sold as working with ASCOM, INDI, ASIAIR and N.I.N.A. over USB, Wi-Fi or Bluetooth: its command protocol is not documented where this was looked up, and Its controller runs OnStep (OnStep 4.24 is reported; community pages: github.com/ArturJarosz/juwei-controler drives it with the LX200 commands of OnStep, :GVP# and the rest, over its USB serial port; a Juwei-17 fork of OnStep exists), so RustFlare's OnStep driver should drive it: Find my mount names it, but this was not tried on one (a user also reports a firmware update broke slewing from an ASIAIR, so the firmware matters). The tracking rates other than sidereal were not found.",
       "sources": [
         "https://astronomy.store/en/products/monture-equatoriale-harmonique-juwei-17-avec-controle-wifi-et-interface-multifonctionnelle",
         "https://app.astrobin.com/equipment/explorer/mount/16105",
         "https://ssr.app.astrobin.com/forum/topic/168702/advice-about-juwei-17",
-        "https://scopetrader.com/best-harmonic-drive-telescope-mount-value-today/amp/"
+        "https://scopetrader.com/best-harmonic-drive-telescope-mount-value-today/amp/",
+        "https://github.com/ArturJarosz/juwei-controler"
       ]
     },
     {
@@ -986,7 +987,7 @@
         "Hand controller port",
         "USB"
       ],
-      "notes": "Figures from retailer and AstroBin pages, not a manufacturer sheet: payload 8 kg without a counterweight; mount weight 3.35 kg; a harmonic reducer plus a synchronous belt, with reduction ratios of 400:1 on right ascension and 100:1 on declination (AstroBin). One review of what may be the same mount gives 17 lb without and 28 lb with a counterweight, which is below the 8 kg rating: treat the rating with care. Its command protocol and ports were not found, and RustFlare has no driver for it yet.",
+      "notes": "Figures from retailer and AstroBin pages, not a manufacturer sheet: payload 8 kg without a counterweight; mount weight 3.35 kg; a harmonic reducer plus a synchronous belt, with reduction ratios of 400:1 on right ascension and 100:1 on declination (AstroBin). One review of what may be the same mount gives 17 lb without and 28 lb with a counterweight, which is below the 8 kg rating: treat the rating with care. Its command protocol and ports were not found. It may share the Juwei-17's OnStep controller (not confirmed): if Find my mount names it as an OnStep mount, RustFlare's OnStep driver drives it.",
       "sources": [
         "https://app.astrobin.com/equipment/explorer/mount/20197",
         "https://dubaitelescope.com/?p=14402",
