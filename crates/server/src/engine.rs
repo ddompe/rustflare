@@ -501,16 +501,23 @@ fn power_off_available() -> bool {
     if cfg!(test) || power_off_dry_run() {
         return true;
     }
-    // Asked of polkit itself, once: the rules folder is not readable by the account that runs the recorder, so the rule file cannot be looked for.
-    static ALLOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ALLOWED.get_or_init(|| {
-        std::process::Command::new("pkcheck")
-            .args(["--action-id", "org.freedesktop.login1.power-off", "--process", &std::process::id().to_string()])
-            .stdin(std::process::Stdio::null())
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    })
+    // Asked of polkit itself: the rules folder is not readable by the account that runs the recorder, so the rule file cannot be looked for.
+    // A yes is kept; a no is asked again after a minute (polkit may not have loaded the package's rule yet when the server starts).
+    static ASKED: std::sync::Mutex<Option<(Instant, bool)>> = std::sync::Mutex::new(None);
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, ok)) = *asked {
+        if ok || at.elapsed() < Duration::from_secs(60) {
+            return ok;
+        }
+    }
+    let ok = std::process::Command::new("pkcheck")
+        .args(["--action-id", "org.freedesktop.login1.power-off", "--process", &std::process::id().to_string()])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false);
+    *asked = Some((Instant::now(), ok));
+    ok
 }
 
 struct OpenFocuser {
@@ -6323,6 +6330,18 @@ mod poweroff_tests {
         panic!("{what}: not within {secs} s");
     }
 
+    /// Starts the short recording, waiting for the simulated camera's first frame (a slow machine has none yet right after opening it).
+    async fn record(h: &Handle) {
+        let t0 = Instant::now();
+        loop {
+            match h.call(short_recording()).await {
+                Ok(_) => return,
+                Err(e) if e.contains("no frame received yet") && t0.elapsed().as_secs() < 15 => tokio::time::sleep(Duration::from_millis(200)).await,
+                Err(e) => panic!("starting the recording: {e}"),
+            }
+        }
+    }
+
     fn short_recording() -> Command {
         Command::CaptureBursts { name: Some("poweroff".into()), frames: Some(5), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: None, home_when_done: false }
     }
@@ -6338,7 +6357,7 @@ mod poweroff_tests {
         // armed, a recording that finishes by itself: the countdown, then the power-off, once
         h.call(Command::SetPowerOff { enabled: true }).await.unwrap();
         assert_eq!(h.status.borrow().power_off.as_ref().map(|p| p.phase), Some("armed"));
-        h.call(short_recording()).await.unwrap();
+        record(&h).await;
         until(&h, 20.0, "the countdown", |s| s.power_off.as_ref().is_some_and(|p| p.phase == "countdown")).await;
         until(&h, 10.0, "the power-off", |s| s.power_off.is_none()).await;
         assert_eq!(calls(), start + 1, "powered off once");
@@ -6356,7 +6375,7 @@ mod poweroff_tests {
 
         // cancelled in the countdown
         h.call(Command::SetPowerOff { enabled: true }).await.unwrap();
-        h.call(short_recording()).await.unwrap();
+        record(&h).await;
         until(&h, 20.0, "the countdown", |s| s.power_off.as_ref().is_some_and(|p| p.phase == "countdown")).await;
         h.call(Command::SetPowerOff { enabled: false }).await.unwrap();
         tokio::time::sleep(Duration::from_secs(4)).await;
@@ -6370,7 +6389,7 @@ mod poweroff_tests {
         h.call(off(18.0)).await.unwrap();
         until(&h, 10.0, "the cooler is on", |s| s.camera.as_ref().is_some_and(|c| c.cooler.on)).await;
         h.call(Command::SetPowerOff { enabled: true }).await.unwrap();
-        h.call(short_recording()).await.unwrap();
+        record(&h).await;
         until(&h, 20.0, "the cooler is switched off", |s| s.camera.as_ref().is_some_and(|c| !c.cooler.on) && s.notices.iter().any(|n| n.text.contains("cooler is switched off"))).await;
         until(&h, 20.0, "the power-off", |s| s.power_off.is_none()).await;
         assert_eq!(calls(), start + 2, "powered off after the cooler was switched off");
@@ -6379,7 +6398,7 @@ mod poweroff_tests {
         h.call(off(-5.0)).await.unwrap();
         until(&h, 30.0, "the sensor is cold", |s| s.camera.as_ref().and_then(|c| c.cooler.temp_c).is_some_and(|t| t < 12.0)).await;
         h.call(Command::SetPowerOff { enabled: true }).await.unwrap();
-        h.call(short_recording()).await.unwrap();
+        record(&h).await;
         until(&h, 20.0, "waiting for the warm-up", |s| s.power_off.as_ref().is_some_and(|p| p.phase == "waiting_cooler")).await;
         assert!(h.status.borrow().power_off.as_ref().unwrap().message.contains("warming the sensor"));
         assert!(cooler_on(&h), "the cooler is still on while it warms up");
@@ -6392,7 +6411,7 @@ mod poweroff_tests {
         until(&h, 10.0, "the cooler is on", |s| s.camera.as_ref().is_some_and(|c| c.cooler.on)).await;
         h.call(Command::SetCoolerOffWhenDone { enabled: true }).await.unwrap();
         assert!(h.status.borrow().cooler_off_when_done);
-        h.call(short_recording()).await.unwrap();
+        record(&h).await;
         until(&h, 20.0, "the cooler is switched off", |s| s.camera.as_ref().is_some_and(|c| !c.cooler.on)).await;
         assert!(!h.status.borrow().cooler_off_when_done, "armed for one recording");
         tokio::time::sleep(Duration::from_secs(4)).await;
