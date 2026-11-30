@@ -114,7 +114,7 @@ pub fn probe(device: &str) -> Option<String> {
 fn known_hardware(pinmap: &str, description: &str) -> Option<&'static str> {
     let text = format!("{pinmap} {description}").to_ascii_lowercase();
     // (a token of the pinmap or the description, the mount's name)
-    const KNOWN: [(&str, &str); 4] = [("sal-xb1", "ML Astro SAL"), ("ml astro", "ML Astro SAL"), ("u-way", "U-Way"), ("uway", "U-Way")];
+    const KNOWN: [(&str, &str); 3] = [("sal-xb1", "ML Astro SAL"), ("ml astro", "ML Astro SAL"), ("juwei", "Juwei")];
     KNOWN.iter().find(|(token, _)| text.contains(token)).map(|(_, name)| *name)
 }
 
@@ -535,8 +535,8 @@ mod tests {
         let m = OnStep::new(Mock { stale: VecDeque::new(), written: String::new(), replies: "On-Step#10.24c#Acme EQ-9#MaxESP3#nNpAH#".bytes().collect() }, "mock").unwrap();
         assert_eq!(m.info(), "OnStep 10.24c Acme EQ-9 (MaxESP3) on mock");
         // a description that names the mount is enough
-        assert_eq!(hardware_label("MaxESP4", "U-Way 17"), "U-Way (MaxESP4)");
-        assert_eq!(hardware_label("", "U-Way 17"), "U-Way");
+        assert_eq!(hardware_label("MaxESP4", "JUWEI-17"), "Juwei (MaxESP4)");
+        assert_eq!(hardware_label("", "Juwei 17"), "Juwei");
         // the pinmap alone, and nothing at all (an older OnStep does not answer)
         assert_eq!(hardware_label("MaxPCB3", ""), "MaxPCB3");
         assert_eq!(hardware_label("", ""), "");

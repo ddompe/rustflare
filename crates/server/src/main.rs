@@ -1,6 +1,7 @@
 //! Rustflare server: camera + mount + tracking + capture, controlled from a web page.
 
 mod api;
+mod openapi;
 #[cfg(test)]
 mod bench;
 mod calkey;

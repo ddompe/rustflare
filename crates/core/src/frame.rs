@@ -1,7 +1,7 @@
 use serde::Serialize;
 use std::time::SystemTime;
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub enum PixelFormat {
     Mono8,
     /// 16 bits per pixel, little-endian in `Frame::data`.
@@ -18,7 +18,7 @@ impl PixelFormat {
 }
 
 /// Colour filter array layout of a one-shot-colour sensor, as seen from the top-left of the frame.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub enum BayerPattern {
     Rggb,
     Bggr,

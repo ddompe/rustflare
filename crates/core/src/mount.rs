@@ -3,7 +3,7 @@
 use crate::Result;
 use serde::{Deserialize, Serialize};
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum Axis {
     /// RA / azimuth.
@@ -41,7 +41,7 @@ impl SlewSpeed {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum TrackingRate {
     Sidereal,
@@ -51,7 +51,7 @@ pub enum TrackingRate {
 
 /// Park state as reported by the mount itself. Read-only information: RustFlare does not park or unpark (on ZWO
 /// mounts that is a different thing from going home); it only knows that a parked mount refuses to move.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum ParkState {
     Unparked,
@@ -61,7 +61,7 @@ pub enum ParkState {
 
 /// What the mount itself says it is doing. Fields are `None` when the driver cannot tell. The mount can be
 /// changed from outside (its own buttons, another app), so this is read back, never assumed.
-#[derive(Copy, Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Copy, Clone, Debug, Default, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct MountState {
     pub tracking: Option<bool>,
     pub slewing: Option<bool>,
@@ -72,7 +72,7 @@ pub struct MountState {
 }
 
 /// How the mount is connected and whether that link is still alive (a Bluetooth link can drop at any time).
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, schemars::JsonSchema)]
 pub struct LinkInfo {
     /// `"usb"` or `"ble"`.
     pub kind: &'static str,

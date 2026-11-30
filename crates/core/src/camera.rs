@@ -9,14 +9,14 @@ pub const CTRL_OFFSET: &str = "offset";
 /// 0 = 8-bit, 1 = 16-bit output.
 pub const CTRL_HIGH_BIT_DEPTH: &str = "high_bit_depth";
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 pub struct CameraInfo {
     pub driver: String,
     pub id: String,
     pub name: String,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 pub struct ControlDesc {
     pub id: String,
     pub label: String,
@@ -30,7 +30,7 @@ pub struct ControlDesc {
 }
 
 /// What a cooled camera reports about its thermoelectric cooler. `None` from [`Camera::cooler`] means no cooler.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, schemars::JsonSchema)]
 pub struct CoolerStatus {
     pub on: bool,
     /// Target sensor temperature in degrees Celsius, whole degrees.
@@ -55,7 +55,7 @@ pub struct CoolerRequest {
 }
 
 /// Region of interest in sensor pixels (top-left origin).
-#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
 pub struct Roi {
     pub x: u32,
     pub y: u32,
@@ -73,7 +73,7 @@ pub fn centred_roi(sensor: (u32, u32), fraction: f64) -> Roi {
 }
 
 /// What a camera accepts for a region: the multiples its SDK wants and the smallest window it reads out.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, serde::Serialize, schemars::JsonSchema)]
 pub struct RoiLimits {
     pub step_x: u32,
     pub step_y: u32,
