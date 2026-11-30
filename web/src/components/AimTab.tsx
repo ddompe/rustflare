@@ -93,6 +93,7 @@ function MountConnect() {
           <div className="hint-text">Press the mount's pairing button, close the ZWO phone app (the mount talks to one device at a time) and keep the mount within a few metres.</div>
         </div>
       )}
+      {driver === 'skywatcher' && <div className="hint-text">Sky-Watcher mounts (beta, never tried on a real mount): connect the mount's USB port to the Pi. Switch the mount on at its home (counterweight down, the telescope at the pole) or Sync once; send the site and time before a Go to.</div>}
       {driver === 'onstep' && <div className="hint-text">OnStep mounts (the ML Astro SAL and other OnStep controllers): connect the controller's USB port to the Pi. It appears as a serial port; 9600 baud is tried first, then 115200. Written from the OnStep command reference and not yet tried on a real mount.</div>}
       {driver === 'ioptron' && <div className="hint-text">iOptron mounts (CEM70 series and relatives, HAE69): connect the mount's USB port to the Pi. It appears as a serial port; the 115200 baud setting is applied for you. A mount with no clock battery starts from a default time at every power-up: RustFlare sends its site and time after connecting (see Mount time and place below). Checked on a HAE69C; Go to and guiding are not yet checked.</div>}
       {driver !== 'simulator' && !(driver === 'zwo' && transport === 'ble') && (

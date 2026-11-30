@@ -31,7 +31,9 @@ struct Sample {
 }
 
 async fn start() -> (Handle, SimSky, std::path::PathBuf) {
-    let dir = std::env::temp_dir().join(format!("rustflare-eclipse-test-{}", std::process::id()));
+    // one folder per test: tests run side by side, and one that sets the site must not give it to the next
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let dir = std::env::temp_dir().join(format!("rustflare-eclipse-test-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
