@@ -43,7 +43,7 @@ const defaults = (on: boolean): Layout => ({
   // each in its own place: the mask slider over the (masked) disc, the focus score under the top-left widget
   // wide: over the disc, which the mask blacks out anyway. Phones: right-hand column, the focus score in the left-hand one,
   // so the two can never overlap whatever height the picture has
-  mask: { on: true, fx: on ? 0.5 : 1, fy: on ? 0.5 : 0.35, min: false },
+  mask: { on: true, fx: on ? 0.5 : 1, fy: on ? 0.5 : 0.53, min: false },
   focus: { on: true, fx: 0, fy: on ? 0.22 : 0.3, min: !on }, // phones: a one-line score, tap for the graph
   // phones: the status bar says it (and the widget shows in Hide controls mode); wide screens: low in the middle
   flip: { on, fx: 0.5, fy: on ? 0.92 : 0.1, min: false },
