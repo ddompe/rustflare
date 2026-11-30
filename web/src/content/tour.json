@@ -478,6 +478,13 @@
      "text": "When an eclipse becomes possible the app starts an [[eclipse-trace|eclipse trace]] by itself: what it saw and believed, once a second, with pictures. Keep it after the eclipse and send it if anything looked wrong. It needs the site and the clock to be right.",
      "target": "[data-tour='more-eclipse']",
      "tab": "more"
+    },
+    {
+     "id": "rehearse",
+     "title": "Rehearse",
+     "text": "Practise before the day: with the simulated solar camera open, a rehearsal plays a Moon across the simulated Sun through the real tracker and Moon model, at the pace of a real eclipse or faster. Try a shallow partial one: it is the hardest to see.",
+     "target": "[data-tour='more-eclipse']",
+     "tab": "more"
     }
    ]
   }

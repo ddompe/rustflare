@@ -413,3 +413,48 @@ async fn the_next_eclipse_needs_a_site_and_answers_in_one_shape() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// A rehearsed eclipse through the real tracker and Moon model, fast (about 70 s): refused without the simulated camera, the Moon is seen and drawn, the
+/// eclipse ends by itself and the rehearsal with it; a shallow partial one can be stopped.
+#[tokio::test]
+#[ignore = "long (about 90 s): run in CI with the eclipse simulations; cargo test eclipse_rehearsal -- --ignored --nocapture"]
+async fn eclipse_rehearsal() {
+    let (h, _sky, dir) = start().await;
+    let e = h.call(Command::EclipseRehearsal { action: "start".into(), mode: None, totality_s: None, depth_pct: None, speed: None }).await.unwrap_err();
+    assert!(e.contains("simulated camera"), "{e}");
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "sun_ha".into() }).await.unwrap();
+    h.call(Command::SetOptics { focal_length_mm: Some(242.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+    wait_for(&h, 15.0, "the Sun is found", |s| s.sun.is_some()).await;
+
+    // a total eclipse with 30 s of totality at 60 times the speed: 630 s of eclipse in about 10 s, between 20 s of lead and 40 s of tail
+    let r = h.call(Command::EclipseRehearsal { action: "start".into(), mode: Some("total".into()), totality_s: Some(30.0), depth_pct: None, speed: Some(60.0) }).await.unwrap();
+    assert!(r["wall_total_s"].as_f64().unwrap() > 60.0 && r["wall_total_s"].as_f64().unwrap() < 80.0, "{r}");
+    assert!(h.call(Command::EclipseRehearsal { action: "start".into(), mode: None, totality_s: None, depth_pct: None, speed: None }).await.unwrap_err().contains("already running"));
+    let (mut saw_moon, mut max_progress) = (false, 0.0f64);
+    let t0 = Instant::now();
+    while t0.elapsed().as_secs_f64() < 110.0 {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let s = h.status.borrow();
+        let Some(rh) = s.rehearsal.as_ref() else { break };
+        saw_moon |= s.occluder.is_some();
+        max_progress = max_progress.max(rh.progress);
+        assert!(s.sun.is_some() || rh.phase == "totality", "the Sun was lost at {:.0}% ({})", rh.progress * 100.0, rh.phase);
+    }
+    // (totality lasts half a second of the wall clock at this speed: the progress, not the phase, says it went through)
+    assert!(saw_moon && max_progress > 0.95, "the Moon was drawn ({saw_moon}) and the eclipse went through to {max_progress}");
+    assert!(h.status.borrow().rehearsal.is_none(), "the rehearsal ended by itself");
+    // the eclipse ended with it: the whole Sun was seen again (a few seconds after the Moon had gone)
+    wait_for(&h, 25.0, "the Moon is gone", |s| s.occluder.is_none() && s.eclipse.is_none()).await;
+
+    // a shallow partial eclipse (30 percent) can be stopped part way
+    h.call(Command::EclipseRehearsal { action: "start".into(), mode: Some("partial".into()), totality_s: None, depth_pct: Some(30.0), speed: Some(60.0) }).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    assert!(h.status.borrow().rehearsal.as_ref().is_some_and(|r| r.mode == "partial"));
+    h.call(Command::EclipseRehearsal { action: "stop".into(), mode: None, totality_s: None, depth_pct: None, speed: None }).await.unwrap();
+    assert!(h.status.borrow().rehearsal.is_none());
+    assert!(h.call(Command::EclipseRehearsal { action: "stop".into(), mode: None, totality_s: None, depth_pct: None, speed: None }).await.unwrap_err().contains("no rehearsal"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+

@@ -142,6 +142,9 @@ pub enum Command {
     SetEclipse { mode: Option<String>, trace: Option<bool> },
     /// The next eclipse of the Sun at the site within `days` that is above the horizon at its middle, with its contact times (good to about a minute).
     EclipseNext { days: f64 },
+    /// Rehearse an eclipse on the simulated camera: `start` (mode `total` with a totality of `totality_s`, or `partial` with a maximum cover of
+    /// `depth_pct`; `speed` times faster than real) or `stop`.
+    EclipseRehearsal { action: String, mode: Option<String>, totality_s: Option<f64>, depth_pct: Option<f64>, speed: Option<f64> },
     /// Settings the focuser keeps; fields left out stay as they are. `position` calls the current position that number (a new zero).
     FocuserSettings { max_step: Option<u32>, backlash: Option<u32>, reverse: Option<bool>, beep: Option<bool>, position: Option<u32> },
     OpenCamera { driver: String, id: String },
@@ -427,6 +430,26 @@ const AF_SETTLE: Duration = Duration::from_millis(1200);
 /// A phase that takes longer than this has failed (a focuser that does not arrive, a picture that gives no score).
 const AF_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// A rehearsed eclipse: the Moon moves at one pace from first to last contact (as the real one does), so a long totality has long partial phases around it
+/// and `speed` shortens the whole of it.
+struct Rehearsal {
+    started: Instant,
+    mode: &'static str,
+    speed: f64,
+    totality_s: Option<f64>,
+    depth_pct: Option<f64>,
+    /// First to last contact, in seconds of the eclipse (not of the wall clock).
+    scenario_s: f64,
+    last_progress: f64,
+    last_status: Instant,
+}
+
+/// Wall seconds before first contact and after the Moon has gone: the tracker settles, and the end of the eclipse is seen.
+const REH_LEAD_S: f64 = 20.0;
+const REH_TAIL_S: f64 = 40.0;
+/// A partial eclipse rehearsed lasts this long from first to last contact (an hour or two for a real one).
+const REH_PARTIAL_S: f64 = 1800.0;
+
 struct OpenFocuser {
     driver: String,
     id: String,
@@ -459,6 +482,7 @@ pub struct Engine {
     trace_failed: bool,
     /// The eclipse state last logged and whether its warning was, so that a change is an event and a steady state is not.
     eclipse_logged: (&'static str, bool),
+    rehearsal: Option<Rehearsal>,
     autofocus: Option<AutoFocus>,
     autofocus_result: Option<AutofocusStatus>,
     last_focuser_try: Instant,
@@ -694,6 +718,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         keyframe_due: None,
         trace_failed: false,
         eclipse_logged: ("none", false),
+        rehearsal: None,
         autofocus: None,
         autofocus_result: None,
         last_focuser_try: Instant::now(),
@@ -888,6 +913,7 @@ impl Engine {
             self.poll_mount();
             self.poll_focuser();
             self.step_autofocus();
+            self.step_rehearsal();
             self.step_goto();
             self.step_flip();
             self.step_auto_flip();
@@ -1701,6 +1727,47 @@ impl Engine {
                 self.refresh_eclipse_settings();
                 self.publish();
                 Ok(json!({ "mode": self.eclipse_mode, "trace": self.eclipse_trace }))
+            }
+            Command::EclipseRehearsal { action, mode, totality_s, depth_pct, speed } => {
+                match action.as_str() {
+                    "stop" => {
+                        if self.rehearsal.is_none() { return Err("no rehearsal is running".into()); }
+                        self.end_rehearsal("stopped");
+                        Ok(json!({}))
+                    }
+                    "start" => {
+                        if self.rehearsal.is_some() { return Err("a rehearsal is already running: stop it first".into()); }
+                        if !self.status.camera.as_ref().is_some_and(|c| c.driver == "simulator") {
+                            return Err("a rehearsal drives the simulated camera: open the Simulated solar camera (Camera tab) first".into());
+                        }
+                        let mode: &'static str = match mode.as_deref() { None | Some("total") => "total", Some("partial") => "partial", _ => return Err("the mode is total or partial".into()) };
+                        let speed = speed.unwrap_or(10.0).clamp(1.0, 60.0);
+                        let ratio = rustflare_camera::simulator::MOON_RADIUS_RATIO;
+                        // the share of the first to last contact the Moon spends covering the whole Sun, in the simulator's geometry
+                        let span = (ratio - 1.0) / (ratio + 1.0);
+                        let (scenario_s, miss, totality_s, depth_pct) = if mode == "total" {
+                            let t = totality_s.unwrap_or(240.0).clamp(30.0, 420.0);
+                            (t / span, 0.0, Some(t), None)
+                        } else {
+                            let d = depth_pct.unwrap_or(40.0).clamp(5.0, 95.0);
+                            // the path's distance from the centre that gives that cover (bisection: the cover falls as the miss grows)
+                            let (mut lo, mut hi) = (span, 1.0);
+                            for _ in 0..50 {
+                                let m = 0.5 * (lo + hi);
+                                if rustflare_tracking::eclipse::overlap_fraction(m * (1.0 + ratio), 1.0, ratio) * 100.0 > d { lo = m } else { hi = m }
+                            }
+                            (REH_PARTIAL_S, 0.5 * (lo + hi), None, Some(d))
+                        };
+                        let cam = self.camera.as_mut().ok_or("no camera open")?;
+                        cam.set_control("sim_eclipse_miss", miss).map_err(s)?;
+                        cam.set_control("sim_eclipse", 0.0).map_err(s)?;
+                        self.event("rehearsal_start", json!({ "mode": mode, "speed": speed, "totality_s": totality_s, "depth_pct": depth_pct, "scenario_s": scenario_s }));
+                        self.rehearsal = Some(Rehearsal { started: Instant::now(), mode, speed, totality_s, depth_pct, scenario_s, last_progress: 0.0, last_status: Instant::now() - Duration::from_secs(5) });
+                        self.step_rehearsal();
+                        Ok(json!({ "wall_total_s": REH_LEAD_S + scenario_s / speed + REH_TAIL_S }))
+                    }
+                    _ => Err("the action is start or stop".into()),
+                }
             }
             Command::EclipseNext { days } => {
                 let st = self.site.ok_or("the site is not set (More, Site): the eclipse times need to know where you are")?;
@@ -3217,6 +3284,55 @@ impl Engine {
         });
     }
 
+    /// Plays the rehearsed eclipse: sets the simulated Moon's place from the wall clock, and ends it when the Moon has gone.
+    fn step_rehearsal(&mut self) {
+        let Some(r) = self.rehearsal.as_ref() else { return };
+        if !self.status.camera.as_ref().is_some_and(|c| c.driver == "simulator") || self.camera.is_none() {
+            self.end_rehearsal("the simulated camera was closed");
+            return;
+        }
+        let t = r.started.elapsed().as_secs_f64();
+        let play = r.scenario_s / r.speed;
+        let progress = if t < REH_LEAD_S { 0.0 }
+            else if t < REH_LEAD_S + play { (t - REH_LEAD_S) * r.speed / r.scenario_s }
+            else { 1.0 + 0.2 * ((t - REH_LEAD_S - play) / 10.0).min(1.0) };
+        if t > REH_LEAD_S + play + REH_TAIL_S {
+            self.end_rehearsal("finished");
+            return;
+        }
+        let ratio = rustflare_camera::simulator::MOON_RADIUS_RATIO;
+        let half = 0.5 * (ratio - 1.0) / (ratio + 1.0);
+        let phase = if t < REH_LEAD_S { "lead" } else if progress >= 1.0 { "tail" }
+            else if r.mode == "total" && (progress - 0.5).abs() < half { "totality" }
+            else if progress < 0.5 { "partial" } else { "partial_out" };
+        let (mode, speed, totality_s, depth_pct) = (r.mode, r.speed, r.totality_s, r.depth_pct);
+        let changed = (progress - r.last_progress).abs() >= 0.0004;
+        if changed {
+            if let Some(cam) = self.camera.as_mut() { let _ = cam.set_control("sim_eclipse", progress); }
+        }
+        let want_status = self.rehearsal.as_ref().is_some_and(|r| r.last_status.elapsed() >= Duration::from_secs(1));
+        if let Some(r) = self.rehearsal.as_mut() {
+            if changed { r.last_progress = progress; }
+            if want_status { r.last_status = Instant::now(); }
+        }
+        if want_status {
+            self.status.rehearsal = Some(RehearsalStatus { mode, phase, progress: progress.min(1.2), wall_elapsed_s: t, wall_total_s: REH_LEAD_S + play + REH_TAIL_S, speed, totality_s, depth_pct });
+            self.publish();
+        }
+    }
+
+    fn end_rehearsal(&mut self, why: &str) {
+        if self.rehearsal.take().is_some() {
+            if let Some(cam) = self.camera.as_mut() {
+                let _ = cam.set_control("sim_eclipse", 0.0);
+                let _ = cam.set_control("sim_eclipse_miss", 0.0);
+            }
+            self.status.rehearsal = None;
+            self.event("rehearsal_end", json!({ "why": why }));
+            self.publish();
+        }
+    }
+
     fn autofocus_status(&self) -> Option<AutofocusStatus> {
         match &self.autofocus {
             Some(a) => Some(AutofocusStatus { state: "running".into(), message: a.message.clone(), step: a.idx.min(a.plan.len()), of: a.plan.len(), points: a.points.clone(), best: a.best, start: a.start }),
@@ -3359,6 +3475,8 @@ impl Engine {
     }
 
     fn close_camera(&mut self) {
+        self.rehearsal = None;
+        self.status.rehearsal = None;
         self.cooler_warmup = None;
         self.sun_model.reset();
         self.occluder.reset();

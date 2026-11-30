@@ -171,6 +171,10 @@ The Moon comes from Meeus' chapter 47 series (60 longitude and distance terms, 6
 * **A calibration restored after a restart on the other side of the pier** has both axes reversed; the saved context has no pier side (the mount does not report one yet, #102), and there is no watchdog that stops a guider whose error grows after its pulses. The perpendicularity check does not see a pair of axes that are both reversed.
 * **Lunar totality** (up to 1 hour 40 minutes): for the Moon profile the outline is dropped after 10 s without a measurement (it was made for a scope slewed off the limb), and dead reckoning ends after 45 minutes (the outline rule does not apply while the picture is dark). Raise the exposure and the detector sees the Moon again, as above.
 
+### Rehearsal
+
+A rehearsal (`Command::EclipseRehearsal`, More, Eclipse) is a scenario runner on the simulated camera: it sets the simulated Moon's place from the wall clock at one constant pace from first to last contact, as the real Moon moves, and the real tracker, guider, Moon model, chip, checklist and trace run on it unchanged. In the simulator's geometry (the Moon 1.1 times the Sun) totality is 4.8% of the time from first to last contact, so a long totality has long partial phases around it and the `speed` shortens the whole; the 20 s before first contact and the 40 s after the Moon has gone stay in real time. A partial rehearsal sets the path's distance from the Sun's centre (`sim_eclipse_miss`, found by bisection from the lens-area cover) to give the chosen cover at the middle: a shallow bite is the weakest case of the end-to-end tests, so it can be rehearsed on purpose. `eclipse_rehearsal` (engine test, in CI with the other eclipse simulations) plays a 30 s totality at 60 times the speed and stops a shallow partial one.
+
 ## 9. How it is tested
 
 | What | Where | Needs |

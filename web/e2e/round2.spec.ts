@@ -408,7 +408,9 @@ test.describe('tap targets and legibility (accessibility)', () => {
     expect(ver).toBeGreaterThanOrEqual(12)
     await tab(page, 'More')
     await page.getByText('Stacking').first().click()
-    for (const c of await page.locator('code').all()) if (await c.isVisible()) expect(await c.evaluate((e) => parseFloat(getComputedStyle(e).fontSize))).toBeGreaterThanOrEqual(12)
+    // in one look at the page: the sections re-render as the status arrives, and an element listed first can be gone when it is measured
+    const codeSizes = await page.locator('code').evaluateAll((els) => els.filter((e) => (e as HTMLElement).getClientRects().length > 0).map((e) => parseFloat(getComputedStyle(e).fontSize)))
+    for (const size of codeSizes) expect(size).toBeGreaterThanOrEqual(12)
   })
 
   test('the file manager tree buttons are 44 px', async ({ page }) => {

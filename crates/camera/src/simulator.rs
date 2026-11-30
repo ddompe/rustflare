@@ -16,6 +16,7 @@ const CTRL_PHASE: &str = "sim_phase";
 const CTRL_SEEING: &str = "sim_seeing";
 /// Scene 0 with the Moon crossing the Sun: 0 before the first contact, 0.5 in the middle (the disc covered), 1 after the last contact.
 const CTRL_ECLIPSE: &str = "sim_eclipse";
+const CTRL_ECLIPSE_MISS: &str = "sim_eclipse_miss";
 /// Scene 2 (the Moon) in the Earth's shadow: 0 before the umbra touches it, 0.5 in the middle (total), 1 after. The shadow has no edge to speak of:
 /// the picture darkens by a gradient, and in totality the Moon is a dim coppery disc.
 const CTRL_LUNAR_ECLIPSE: &str = "sim_lunar_eclipse";
@@ -51,7 +52,7 @@ impl CameraDriver for SimulatorDriver {
         if !["sim0", "sim_osc", "sim_cooled"].contains(&id) {
             return Err(Error::NotFound(format!("simulator camera {id}")));
         }
-        Ok(Box::new(SimCamera { colour: id != "sim0", cooler: (id == "sim_cooled").then(SimCooler::new), sky: self.sky.clone(), exposure_us: 2000.0, gain: 100.0, offset: 10.0, high_bit: true, scene: 0, roi: None, zoom: 1.0, defocus: 0.0, phase: 0.5, seeing: 0.0, eclipse: 0.0, lunar_eclipse: 0.0, rng: 0x9E3779B97F4A7C15 }))
+        Ok(Box::new(SimCamera { colour: id != "sim0", cooler: (id == "sim_cooled").then(SimCooler::new), sky: self.sky.clone(), exposure_us: 2000.0, gain: 100.0, offset: 10.0, high_bit: true, scene: 0, roi: None, zoom: 1.0, defocus: 0.0, phase: 0.5, seeing: 0.0, eclipse: 0.0, eclipse_miss: 0.0, lunar_eclipse: 0.0, rng: 0x9E3779B97F4A7C15 }))
     }
 }
 
@@ -106,6 +107,8 @@ struct SimCamera {
     /// Scene 3 (planet): random displacement of the whole picture each frame, pixels (the seeing).
     seeing: f64,
     eclipse: f64,
+    /// How far the Moon's path passes from the Sun's centre, as a fraction of the sum of their radii (0 central, about 0.9 a shallow partial eclipse).
+    eclipse_miss: f64,
     lunar_eclipse: f64,
     rng: u64,
 }
@@ -148,6 +151,7 @@ impl Camera for SimCamera {
             c(CTRL_PHASE, "Sim Moon phase (0 new, 0.5 full)", 0.0, 1.0, 0.05, self.phase, None, false),
             c(CTRL_SEEING, "Sim seeing jitter (px)", 0.0, 10.0, 0.5, self.seeing, None, false),
             c(CTRL_ECLIPSE, "Sim eclipse (0 before, 0.5 total, 1 last contact, up to 1.2 the Moon moving on)", 0.0, 1.2, 0.001, self.eclipse, None, false),
+            c(CTRL_ECLIPSE_MISS, "Sim eclipse: how far the Moon's path misses the Sun's centre (0 central, 0.9 shallow)", 0.0, 1.0, 0.01, self.eclipse_miss, None, false),
             c(CTRL_LUNAR_ECLIPSE, "Sim lunar eclipse (0 before, 0.5 total, 1 after)", 0.0, 1.0, 0.001, self.lunar_eclipse, None, false),
         ])
     }
@@ -166,6 +170,7 @@ impl Camera for SimCamera {
             CTRL_PHASE => self.phase = value.clamp(0.0, 1.0),
             CTRL_SEEING => self.seeing = value.clamp(0.0, 10.0),
             CTRL_ECLIPSE => self.eclipse = value.clamp(0.0, 1.2),
+            CTRL_ECLIPSE_MISS => self.eclipse_miss = value.clamp(0.0, 1.0),
             CTRL_LUNAR_ECLIPSE => self.lunar_eclipse = value.clamp(0.0, 1.0),
             CTRL_ZOOM => self.zoom = value.clamp(0.5, 4.0),
             CTRL_DEFOCUS => self.defocus = value.clamp(0.0, 30.0),
@@ -245,7 +250,7 @@ impl Camera for SimCamera {
                 // (bright in H-alpha) that show wherever the Moon does not cover them, and a faint corona
                 let signal = if self.scene == 0 && self.eclipse > 0.0 {
                     let (dx, dy) = (x as f64 - cx, y as f64 - cy);
-                    eclipse_signal(signal, dx, dy, radius, self.eclipse, level)
+                    eclipse_signal(signal, dx, dy, radius, self.eclipse, self.eclipse_miss, level)
                 } else { signal };
                 // colour sensor: each photosite sees one channel of a warm Sun (R 1.0, G 0.8, B 0.55)
                 let tint = match self.scene { 2 => [1.0, 0.95, 0.95, 0.9], 3 => [1.0, 0.7, 0.7, 0.4], _ => [1.0, 0.8, 0.8, 0.55] };
@@ -324,13 +329,21 @@ impl Camera for SimCamera {
 /// Where the Moon's centre is relative to the Sun's, in pixels, at `progress` (0 to 1): it crosses from the right to the left along a line a few
 /// pixels above the Sun's centre, so the disc is covered in the middle for a while.
 pub fn moon_offset(progress: f64, sun_radius: f64) -> (f64, f64) {
-    let reach = sun_radius + MOON_RADIUS * sun_radius / 300.0;
-    ((1.0 - 2.0 * progress) * reach, -3.0)
+    moon_offset_miss(progress, sun_radius, 0.0)
 }
 
+/// The same with the Moon's path passing `miss` (a fraction of the sum of the radii) from the Sun's centre: a shallow partial eclipse.
+pub fn moon_offset_miss(progress: f64, sun_radius: f64, miss: f64) -> (f64, f64) {
+    let reach = sun_radius + MOON_RADIUS * sun_radius / 300.0;
+    ((1.0 - 2.0 * progress) * reach, -3.0 + miss * reach)
+}
+
+/// The Moon's radius over the Sun's in the simulator.
+pub const MOON_RADIUS_RATIO: f64 = MOON_RADIUS / 300.0;
+
 /// The Sun's signal `sun` with the Moon over it and the prominences and corona around it.
-fn eclipse_signal(sun: f64, dx: f64, dy: f64, radius: f64, progress: f64, level: f64) -> f64 {
-    let (mx, my) = moon_offset(progress, radius);
+fn eclipse_signal(sun: f64, dx: f64, dy: f64, radius: f64, progress: f64, miss: f64, level: f64) -> f64 {
+    let (mx, my) = moon_offset_miss(progress, radius, miss);
     let moon_r = MOON_RADIUS * radius / 300.0;
     let under_moon = ((dx - mx).powi(2) + (dy - my).powi(2)).sqrt() < moon_r;
     let r = (dx * dx + dy * dy).sqrt();
