@@ -1,0 +1,10 @@
+# Which CPU cores the stacker may use (rustflare-stack.service). Copy this file to
+#   /etc/systemd/system/rustflare-stack.service.d/10-cpu-pinning.conf
+# then:  sudo systemctl daemon-reload && sudo systemctl restart rustflare-stack
+#
+# On a Raspberry Pi 5 the package installs it with the line below already set: the USB and SD-card interrupts are served by core 0 and the
+# recorder's threads should have cores 0 and 1 to themselves, so the stacker gets 2 and 3. On any other machine (a laptop, a mini PC, a virtual
+# machine, another arm64 board) there is no pinning out of the box: the stacker already runs at the lowest priority, with a CPU ceiling.
+# Delete the file (or the line) to remove the pinning; pin to other cores by listing them. A machine with fewer than four CPUs should not pin.
+[Service]
+CPUAffinity=2 3
