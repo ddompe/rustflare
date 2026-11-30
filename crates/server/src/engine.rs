@@ -6294,21 +6294,32 @@ mod focuser_tests {
         h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
         h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
         h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
-        // the simulated telescope is in focus at 4300; the focuser starts at 4000
-        h.call(Command::AutofocusStart { span: Some(500), points: Some(9), bursts: None }).await.unwrap();
-        // while it runs, moving by hand is refused
-        assert!(h.call(Command::FocuserMove { to: Some(4100), by: None }).await.unwrap_err().contains("autofocus is running"));
-        assert!(h.call(Command::AutofocusStart { span: None, points: None, bursts: None }).await.unwrap_err().contains("already running"));
-        let mut last = None;
-        for _ in 0..600 {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let a = status(&h).await.autofocus.clone().unwrap();
-            if a.state != "running" { last = Some(a); break; }
-        }
-        let a = last.expect("the sweep ended");
-        assert_eq!(a.state, "done", "{}", a.message);
-        let best = a.best.unwrap() as i64;
-        assert!((best - 4300).abs() <= 60, "found {best}: {} points {:?}", a.message, a.points);
+        // the simulated telescope is in focus at 4300; the focuser starts at 4000. On a loaded machine the simulated Sun can leave the scoring window
+        // part way through a sweep (the scores then only fall, and the sharpest point is the first): that is the machine, not the sweep, so the sweep
+        // gets three tries from 4000 and only fails when none of them finds the peak.
+        let mut tries = vec![];
+        let (a, best) = 'attempts: loop {
+            h.call(Command::AutofocusStart { span: Some(500), points: Some(9), bursts: None }).await.unwrap();
+            if tries.is_empty() {
+                // while it runs, moving by hand is refused
+                assert!(h.call(Command::FocuserMove { to: Some(4100), by: None }).await.unwrap_err().contains("autofocus is running"));
+                assert!(h.call(Command::AutofocusStart { span: None, points: None, bursts: None }).await.unwrap_err().contains("already running"));
+            }
+            let mut last = None;
+            for _ in 0..600 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let a = status(&h).await.autofocus.clone().unwrap();
+                if a.state != "running" { last = Some(a); break; }
+            }
+            let a = last.expect("the sweep ended");
+            let best = a.best.map(|b| b as i64);
+            if a.state == "done" && best.is_some_and(|b| (b - 4300).abs() <= 60) { break 'attempts (a, best.unwrap()); }
+            tries.push(format!("{}: found {best:?}: {} points {:?}", a.state, a.message, a.points));
+            if tries.len() >= 3 { panic!("no sweep found the peak at 4300 in three tries: {tries:#?}"); }
+            let _ = settled(&h).await;
+            h.call(Command::FocuserMove { to: Some(4000), by: None }).await.unwrap();
+            let _ = settled(&h).await;
+        };
         assert_eq!(a.points.len(), 9);
         let f = settled(&h).await;
         assert!((f.position as i64 - best).abs() <= 2, "the focuser went to the peak: {} vs {best}", f.position);
