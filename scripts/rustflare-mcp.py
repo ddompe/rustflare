@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""An MCP (Model Context Protocol) server for a RustFlare Pi: lets an agent monitor and debug a recorder, mount, tracker and guider.
+
+    python3 scripts/rustflare-mcp.py --url https://astropi.local:8443 --ca /path/to/rustflare-ca.crt
+
+Needs only the Python 3 standard library. It speaks MCP over stdio (newline-delimited JSON-RPC), so a client such as Claude Code or Claude Desktop
+starts it as a command. Example, for Claude Code:
+
+    claude mcp add rustflare -- python3 /path/to/scripts/rustflare-mcp.py --url https://astropi.local:8443 --ca /path/to/rustflare-ca.crt
+
+**The tools are generated from the Pi's own API description** (`GET /api/openapi.json`, docs/reference/openapi.json): one tool per operation, named by
+its operation id, so a route added to the recorder appears here after the next start with no change to this file. **Every operation carries a safety
+tag** and the server only offers what it is allowed to:
+
+    read, debug        offered by default (they never change anything; `debug` may write a debug snapshot into the logs)
+    control            --allow control      (changes a setting, starts or stops a recording, tracking, a connection)
+    moves              --allow moves        (moves the mount or the focuser, or switches the cooler)
+    destructive        --allow destructive  (deletes files, arms a power-off of the Pi)
+    test               --allow test         (simulator hooks)
+
+A tool that is not offered cannot be called either. The tools carry MCP annotations (`readOnlyHint`, `destructiveHint`) so a client can ask a person before
+a call. With any tag beyond read and debug allowed, and an address that is not this computer, a password is required (or the server refuses to start).
+
+Resources: the status, the recent events, the mount conversation, the API description. Prompts: "why did the recording stop", "is guiding holding",
+"what did the mount do". The password is read from --password-file, or the RUSTFLARE_PASSWORD environment variable (not from the command line, where
+other users can see it).
+"""
+import argparse, base64, json, os, ssl, sys, urllib.error, urllib.parse, urllib.request
+
+PROTOCOL = "2024-11-05"
+ALWAYS = ("read", "debug")
+SAFETY = ("read", "debug", "control", "moves", "destructive", "test")
+MAX_TEXT = 100_000
+# not JSON: a tool cannot return them
+NOT_TOOLS = {"/api/ws", "/stream.mjpg", "/snapshot.jpg", "/files/{path}", "/api/files/archive", "/api/stack/thumb/{path}", "/api/docs"}
+
+PROMPTS = {
+    "why-did-the-recording-stop": ("Find out why a recording stopped.",
+        "A RustFlare recording stopped or never finished. Read the status (resource rustflare://status: capture.state, error, notices, camera) and the recent events "
+        "(rustflare://events: look for capture_end, camera errors, buffer overruns, drive trouble, lost_frames, a power-off). Say what happened, when, and what to do about it. "
+        "Do not change anything: call only tools tagged read or debug."),
+    "is-guiding-holding": ("Judge whether the guider is holding the target.",
+        "Read the status (guiding.state, guiding.error_px, guiding.held, guiding.dead_reckoning, tracking.lost, mount.tracking, sun, notices) and the recent events "
+        "(tracking_lost, guiding_start, guiding_stop, dead_reckoning_start). Say whether the Sun or planet is held, how large the error is in pixels and arcseconds "
+        "(guiding.error_px times the optics' scale), and what is wrong if it is not. Do not change anything."),
+    "what-did-the-mount-do": ("Say what the mount did in the last minutes.",
+        "Read the mount's conversation (rustflare://mount: every command sent and its answer, with times) and the status (mount, slewing, tracking, park, at_home). "
+        "Say what it was asked to do, what it answered, and whether anything looks wrong (a refused command, a slow reply, a link that dropped). Do not change anything."),
+}
+
+RESOURCES = {
+    "rustflare://status": ("The whole state of the recorder", "/api/status"),
+    "rustflare://events": ("Recent events: captures, tracking, guiding, notices, errors", "/api/debug/events"),
+    "rustflare://mount": ("Every mount command and its answer", "/api/debug/mount"),
+    "rustflare://state": ("The debug state of the engine", "/api/debug/state"),
+    "rustflare://openapi": ("The API description (OpenAPI 3.1)", "/api/openapi.json"),
+}
+
+
+class Pi:
+    """The HTTP side: one Pi, optionally with a password and a certificate authority."""
+
+    def __init__(self, url, password=None, ca=None, insecure=False, timeout=30):
+        self.url = url.rstrip("/")
+        self.timeout = timeout
+        self.auth = ("Basic " + base64.b64encode(("rustflare:" + password).encode()).decode()) if password else None
+        self.ctx = None
+        if self.url.startswith("https"):
+            self.ctx = ssl.create_default_context(cafile=ca) if ca else ssl.create_default_context()
+            if insecure:
+                self.ctx.check_hostname = False
+                self.ctx.verify_mode = ssl.CERT_NONE
+
+    def request(self, method, path, query=None, body=None):
+        url = self.url + path
+        if query:
+            url += "?" + urllib.parse.urlencode({k: (json.dumps(v) if isinstance(v, (dict, list, bool)) else v) for k, v in query.items()})
+        data = None if body is None else json.dumps(body).encode()
+        req = urllib.request.Request(url, data=data, method=method)
+        if data is not None:
+            req.add_header("content-type", "application/json")
+        if self.auth:
+            req.add_header("authorization", self.auth)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout, context=self.ctx) as r:
+                return r.status, r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", "replace")
+
+
+def is_local(url):
+    host = urllib.parse.urlparse(url).hostname or ""
+    return host in ("localhost", "127.0.0.1", "::1")
+
+
+class Server:
+    def __init__(self, pi, allow=()):
+        self.pi = pi
+        self.allow = set(ALWAYS) | set(allow)
+        self._tools = None
+        self._spec = None
+
+    # ------------------------------------------------------------------ the tools, from the API description
+    def spec(self):
+        if self._spec is None:
+            status, text = self.pi.request("GET", "/api/openapi.json")
+            if status != 200:
+                raise RuntimeError(f"the Pi answered {status} for /api/openapi.json: {text[:200]}")
+            self._spec = json.loads(text)
+        return self._spec
+
+    def tools(self):
+        if self._tools is not None:
+            return self._tools
+        out = {}
+        for path, ops in self.spec()["paths"].items():
+            for method, op in ops.items():
+                tag = op.get("x-safety", (op.get("tags") or ["control"])[0])
+                if tag not in self.allow or path in NOT_TOOLS:
+                    continue
+                name = op["operationId"][:64]
+                props, required = {}, []
+                for prm in op.get("parameters", []):
+                    props[prm["name"]] = {"type": "string", "description": f"In the path ({path})."}
+                    required.append(prm["name"])
+                if method == "get":
+                    props["query"] = {"type": "object", "description": "Query parameters, when the description of the operation names any.", "additionalProperties": True}
+                else:
+                    props["body"] = {"type": "object", "description": "The JSON body: the description of the operation says which fields.", "additionalProperties": True}
+                read_only = tag in ALWAYS and not (method != "get" and tag == "debug")
+                out[name] = {
+                    "name": name,
+                    "description": f"[{tag}] {method.upper()} {path}: {op.get('summary', '')}\n{op.get('description', '')}"[:2000],
+                    "inputSchema": {"type": "object", "properties": props, "required": required},
+                    "annotations": {"title": op.get("summary", name)[:80], "readOnlyHint": read_only, "destructiveHint": tag in ("moves", "destructive"), "openWorldHint": tag in ("moves", "destructive")},
+                    "_op": (method, path, tag),
+                }
+        self._tools = out
+        return out
+
+    def call(self, name, args):
+        tool = self.tools().get(name)
+        if tool is None:
+            return {"isError": True, "content": [{"type": "text", "text": f"{name} is not an offered tool (not in the API description, or its safety tag is not allowed here: allowed {sorted(self.allow)})"}]}
+        method, path, tag = tool["_op"]
+        args = dict(args or {})
+        for prm in tool["inputSchema"]["required"]:
+            if prm not in args:
+                return {"isError": True, "content": [{"type": "text", "text": f"missing {prm}"}]}
+            value = urllib.parse.quote(str(args[prm]), safe="/" if prm == "path" else "")
+            path = path.replace("{" + prm + "}", value)
+        status, text = self.pi.request(method.upper(), path, query=args.get("query"), body=args.get("body") if method != "get" else None)
+        try:
+            text = json.dumps(json.loads(text), indent=1, ensure_ascii=False)
+        except ValueError:
+            pass
+        if len(text) > MAX_TEXT:
+            text = text[:MAX_TEXT] + f"\n... (cut: {len(text)} characters)"
+        return {"isError": status >= 400, "content": [{"type": "text", "text": text if status < 400 else f"HTTP {status}: {text}"}]}
+
+    # ------------------------------------------------------------------ JSON-RPC
+    def handle(self, msg):
+        """One JSON-RPC message in, the response out (None for a notification)."""
+        mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+        if mid is None:
+            return None  # notifications/initialized, notifications/cancelled: nothing to answer
+        try:
+            result = self.dispatch(method, params)
+        except KeyError as e:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"unknown {e}"}}
+        except Exception as e:  # the Pi unreachable, a bad document: the client is told, the server stays up
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": str(e)}}
+        if result is NotImplemented:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"method not found: {method}"}}
+        return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+    def dispatch(self, method, params):
+        if method == "initialize":
+            return {"protocolVersion": params.get("protocolVersion") or PROTOCOL,
+                    "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+                    "serverInfo": {"name": "rustflare", "version": "1"},
+                    "instructions": "Monitor and debug a RustFlare recorder. Start with the resource rustflare://status. Tools are tagged: [read] and [debug] never change anything; "
+                                    "[control], [moves] and [destructive] are offered only when the person who started this server allowed them: ask them before you call one."}
+        if method == "ping":
+            return {}
+        if method == "tools/list":
+            return {"tools": [{k: v for k, v in t.items() if k != "_op"} for t in self.tools().values()]}
+        if method == "tools/call":
+            return self.call(params["name"], params.get("arguments"))
+        if method == "resources/list":
+            return {"resources": [{"uri": u, "name": u.split("//")[1], "description": d, "mimeType": "application/json"} for u, (d, _) in RESOURCES.items()]}
+        if method == "resources/read":
+            uri = params["uri"]
+            _, path = RESOURCES[uri]
+            status, text = self.pi.request("GET", path)
+            if status != 200:
+                raise RuntimeError(f"HTTP {status}: {text[:200]}")
+            return {"contents": [{"uri": uri, "mimeType": "application/json", "text": text[:MAX_TEXT]}]}
+        if method == "prompts/list":
+            return {"prompts": [{"name": n, "description": d} for n, (d, _) in PROMPTS.items()]}
+        if method == "prompts/get":
+            d, text = PROMPTS[params["name"]]
+            return {"description": d, "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
+        return NotImplemented
+
+
+def main():
+    p = argparse.ArgumentParser(description="MCP server for a RustFlare Pi (stdio).")
+    p.add_argument("--url", required=True, help="the Pi, for example https://astropi.local:8443")
+    p.add_argument("--ca", help="the RustFlare local CA certificate (rustflare-ca.crt) to trust")
+    p.add_argument("--insecure", action="store_true", help="do not check the Pi's certificate (a LAN, when no CA file is at hand)")
+    p.add_argument("--password-file", help="a file holding the Pi's password (or set RUSTFLARE_PASSWORD)")
+    p.add_argument("--allow", default="", help="more safety tags to offer, comma separated: " + ", ".join(SAFETY[2:]))
+    a = p.parse_args()
+    allow = [t.strip() for t in a.allow.split(",") if t.strip()]
+    bad = [t for t in allow if t not in SAFETY]
+    if bad:
+        sys.exit(f"unknown safety tag {bad}: choose from {', '.join(SAFETY)}")
+    password = open(a.password_file).read().strip() if a.password_file else os.environ.get("RUSTFLARE_PASSWORD")
+    if set(allow) - set(ALWAYS) and not password and not is_local(a.url):
+        sys.exit("refusing to offer control, moves or destructive tools to a Pi that is not on this computer without a password: set one on the Pi "
+                 "(RUSTFLARE_PASSWORD in /etc/default/rustflare) and give it here with --password-file or RUSTFLARE_PASSWORD")
+    server = Server(Pi(a.url, password, a.ca, a.insecure), allow)
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            continue
+        reply = server.handle(msg)
+        if reply is not None:
+            sys.stdout.write(json.dumps(reply) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    main()
