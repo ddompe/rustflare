@@ -17,6 +17,7 @@ test.describe('Sync the mount to what is in view', () => {
   test.afterEach(async ({ page }) => {
     await page.request.put('/api/profile', { data: { id: 'sun_ha' } })
     await page.request.post('/api/notices/ack', { data: {} }) // the notices would stay on the status bar for the tests after this one
+    await page.request.put('/api/ui', { data: { key: 'ui.tab', value: 'camera' } }) // the app remembers the tab: the next test starts where an ordinary one does
   })
 
   test('the panel is there for a mount that can sync, and syncs on the Sun after a Go to', async ({ page }) => {
