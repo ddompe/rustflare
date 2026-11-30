@@ -430,6 +430,9 @@ struct AutoFocus {
 #[derive(Copy, Clone, PartialEq)]
 enum AfPhase { Moving, Settling(Instant), Measuring, Returning }
 
+/// The guider's dead band floor on the Planets profile, in arcseconds (the Sun's is 2.5): offsets below it are left alone.
+const PLANET_DEADBAND_ARCSEC: f64 = 1.5;
+
 /// Bursts averaged at each point, and the wait after a move for the picture to settle.
 const AF_BURSTS: usize = 2;
 const AF_SETTLE: Duration = Duration::from_millis(1200);
@@ -494,9 +497,6 @@ fn power_off_countdown() -> Duration {
 fn power_off_dry_run() -> bool { std::env::var_os("RUSTFLARE_POWER_OFF_DRY_RUN").is_some() }
 /// Calls of the power-off in tests (it is counted, never run).
 #[cfg(test)]
-/// The guider's dead band floor on the Planets profile, in arcseconds (the Sun's is 2.5): offsets below it are left alone.
-const PLANET_DEADBAND_ARCSEC: f64 = 1.5;
-
 pub(crate) static POWER_OFF_CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The permission to power the Pi off is there: the polkit rule the package installs.
