@@ -1179,3 +1179,8 @@ progress.buf { height: .5rem; }
   .fm-foot { padding: .35rem 1rem .5rem; }
   .fm-tip { margin-top: .3rem; font-size: .8rem; }
 }
+
+/* the sampling report in More > Optics: a headline, a few sentences, and a short list of options */
+.sampling-head { margin: .6rem 0 .2rem; }
+.sampling-sugg { margin: .2rem 0 .4rem 1rem; padding: 0; }
+.sampling-sugg li { margin: .35rem 0; font-size: .88rem; line-height: 1.4; }

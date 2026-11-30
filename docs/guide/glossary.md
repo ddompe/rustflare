@@ -124,6 +124,9 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 **Region (ROI)**
 :   Reading only part of the sensor. It gives a much higher frame rate and smaller files.
 
+**Sampling**
+:   How many pixels fall across the smallest detail the telescope and the air allow. Two to three is what the detail needs; fewer loses detail (under-sampled), many more only makes a bigger, dimmer, noisier picture (over-sampled, which stacking absorbs). The Sampling report in More, Optical setup works it out for you.
+
 **Seeing**
 :   Blurring and wobble caused by the air above the telescope. It changes second to second, which is why you record many frames and keep the best.
 

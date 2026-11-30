@@ -17,6 +17,18 @@ Type your latitude and longitude in degrees, east positive (a site west of Green
 
 Choose the optical setup (below), or make one with the telescope's native focal length and, if you use one, the Barlow or reducer factor. RustFlare shows the effective focal length, the image scale and how large the Sun should be in pixels, and tells you when the measured Sun disagrees.
 
+### Sampling report
+
+Under **Optical setup**, the **Sampling report** says whether your camera and telescope are **under-sampled, about right or over-sampled** for what you are imaging and the seeing you have tonight, and what would change it. It is written to be encouraging, not strict: the *about right* band is wide, over-sampling is described as a cost and not a fault, and nothing in it changes anything for you.
+
+- **Choose the seeing**: *good* (about 1 arcsecond), *average* (about 2) or *poor* (about 3.5). The report remembers it. Short exposures that are stacked beat the long-exposure figure, so every profile but *Other* counts the seeing at 0.6 of it.
+- **What it works out**: the image scale (arcseconds per pixel) and the focal ratio, the smallest detail you can hope for (the larger of what the telescope's own diffraction allows and what the air allows), and how many **pixels fall across that detail**: under 1.6 is *under-sampled*, 1.6 to 5 *about right*, 5 to 8 *a little over-sampled*, above 8 *well over-sampled*. Two to three is what the detail needs.
+- **The field of view and the target**: whether the Sun, the Moon or the planet fits the frame. At the focal length of a Schmidt-Cassegrain the Sun does not (the report says so, and what would help: a reducer, or a mosaic).
+- **Options that would change it** (only when they would): a Barlow or reducer of a common factor, binning in the camera, or a camera from the catalogue with another pixel size, each with the new scale, focal ratio and what it does to the verdict. Nothing is suggested when the setup is already about right.
+- **The telescope's own limit** needs the **aperture** (put it in the saved optical setup); without it the report runs on the seeing alone and says so. For planets it also shows the rule of thumb (a focal ratio of about 3 to 5 times the pixel size in micrometres) as a second opinion.
+
+It needs the focal length and a pixel size (the camera's, or one you enter). The same numbers are at `GET /api/optics/sampling?seeing=average`. The thresholds are rules of thumb: the air usually decides.
+
 ### Optical setup (your telescopes)
 
 If you use more than one telescope, or one telescope with several reducers and Barlows, save each as a **named optical setup** (for example *Lunt LS50 + Barlow* for the Sun in H-alpha, *C11 + reducer* for the Moon and planets). A setup holds the focal length, the Barlow or reducer factor, the pixel size, the binning, an optional aperture (it shows the f-ratio) and notes, **the profile it is used for**, and the master flat and dark that were in use when it was saved. Nothing is created for you: an install that never saves a setup behaves as before.

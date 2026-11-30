@@ -2,6 +2,7 @@
 
 mod api;
 mod openapi;
+mod sampling;
 #[cfg(test)]
 mod bench;
 mod calkey;
