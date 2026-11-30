@@ -3,12 +3,13 @@
 //!
 //! Source: the OnStepX command reference (`docs/COMMAND_REFERENCE.md` in the hjd1964/OnStepX repository, generated from the firmware's command handlers),
 //! written from that document and tested against a mock port. **Never tried on a real OnStep mount** (see docs/project/hardware-checklist.md): the baud
-//! rate (9600 first, then 115200), the longitude sign (the LX200 convention, west positive, which the reference does not state) and the guide rate are
-//! the things to check first.
+//! rate (9600 first, then 115200) and the guide rate are the things to check first. Read in the OnStepX source on 2026-11-30 (not run): the longitude is
+//! west positive (`LAST = gast - longitude` in `Site.cpp`), `:SG` takes the hours to add to local time to get UT (`sHH:MM`, MM 00, 30 or 45), `:Mgd<ms>#`
+//! takes the time as a 16-bit number of milliseconds, and `:CM#` answers `N/A#` or `En#` (the Go to refusal codes) where `:CS#` answers nothing.
 //!
 //! What the protocol looks like: ASCII, every command `:CC...#`. A get command answers its data and a closing `#`; most set commands answer one
 //! character, `1` accepted or `0` refused, with no terminator; `:MS#` answers one digit (`0` accepted, 1 to 9 the reason it was not); the motion and
-//! rate commands (`:Q#`, `:TQ#`, `:CS#`, `:Mgd..#`, `:hC#`) have no answer. `:GVP#` answers `On-Step#`, which is how the controller is recognised.
+//! rate commands (`:Q#`, `:TQ#`, `:Mgd..#`, `:hC#`) have no answer. `:GVP#` answers `On-Step#`, which is how the controller is recognised.
 
 use crate::ioptron::Port;
 use rustflare_core::{Axis, Error, LinkInfo, Mount, MountSiteTime, MountState, ParkState, RadPerSec, Result, SiteTime, SlewSpeed, TrackingRate, SIDEREAL_RATE};
@@ -242,15 +243,17 @@ impl<P: Port> Mount for OnStep<P> {
         }
     }
 
-    /// `:Sr` and `:Sd` set the target, `:CS#` (sync to the current target coordinates; `:CM#` would sync to a catalogue object) makes it the position
-    /// the mount reports. It has no answer: `:GE#` says whether the mount refused it.
+    /// `:Sr` and `:Sd` set the target, `:CM#` syncs the mount to it and answers `N/A#` (done) or `En#` where n is the reason a Go to would be refused
+    /// (OnStepX `Goto.command.cpp`: below the horizon limit, in standby, parked, already moving, ...; 9 when it gives no reason). The mount may
+    /// change pier side to take the sync (the controller beeps when it does).
     fn sync_equatorial(&mut self, ra_hours: f64, dec_deg: f64) -> Result<()> {
         self.set(&format!(":Sr{}#", fmt_hms(ra_hours)))?;
         self.set(&format!(":Sd{}#", fmt_dms(dec_deg.clamp(-90.0, 90.0), 2)))?;
-        self.cmd(":CS#")?;
-        match self.last_error()? {
-            None => Ok(()),
-            Some(code) => Err(Error::Mount(format!("the mount refused the sync (error {code:02}: it may be past its sync limits, or moving)"))),
+        let r = self.get(":CM#")?;
+        match r.as_str() {
+            "N/A" => Ok(()),
+            e if e.len() == 2 && e.starts_with('E') && e.as_bytes()[1].is_ascii_digit() => Err(Error::Mount(format!("the mount refused the sync: {}", goto_refusal(e.as_bytes()[1] - b'0')))),
+            other => Err(Error::Mount(format!("the mount answered the sync with {other:?}"))),
         }
     }
 
@@ -540,17 +543,20 @@ mod tests {
     }
 
     #[test]
-    fn sync_sets_the_target_syncs_to_it_and_asks_whether_the_mount_refused() {
-        let mut m = mount("11");
+    fn sync_sets_the_target_syncs_to_it_and_reads_the_answer() {
+        let mut m = mount("11N/A#");
         m.port.written.clear();
-        m.port.replies.extend(b"00#");
         m.sync_equatorial(12.0, -5.5).unwrap();
-        assert_eq!(m.port.written, ":Sr12:00:00#:Sd-05*30:00#:CS#:GE#");
+        assert_eq!(m.port.written, ":Sr12:00:00#:Sd-05*30:00#:CM#");
         assert!(m.can_sync());
-        let mut m = mount("11");
-        m.port.replies.extend(b"20#");
+        // refused: E4 is the same reason as a Go to's 4 (parked)
+        let mut m = mount("11E4#");
         let e = m.sync_equatorial(1.0, 1.0).unwrap_err();
-        assert!(e.to_string().contains("refused the sync"), "{e}");
+        assert!(e.to_string().contains("refused the sync") && e.to_string().contains("parked"), "{e}");
+        let mut m = mount("11E9#");
+        assert!(m.sync_equatorial(1.0, 1.0).unwrap_err().to_string().contains("without saying why"));
+        let mut m = mount("11what#");
+        assert!(m.sync_equatorial(1.0, 1.0).unwrap_err().to_string().contains("answered the sync"));
     }
 
     #[test]
