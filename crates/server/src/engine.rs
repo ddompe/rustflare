@@ -431,6 +431,29 @@ struct AutoFocus {
     bursts: usize,
 }
 
+/// What a restart of the service would put back, as the config keeps it: the tracking mode and radius, whether guiding was on (and whether it held the
+/// middle of the frame), and when (Unix seconds).
+fn resume_to_json(mode: &str, radius: Option<f64>, guide: Option<bool>, at: u64) -> serde_json::Value {
+    json!({ "mode": mode, "radius": radius, "guide": guide, "at": at })
+}
+
+/// The record back, when it is fresh (at most 15 minutes old: a restart for an update or after a crash, not a session from yesterday) and names a mode
+/// that can be started again by itself (not an anchor, which needs a place).
+fn resume_from_json(v: &serde_json::Value, now_unix: u64, instant_now: Instant) -> Option<ResumeAfterDrop> {
+    let at = v.get("at")?.as_u64()?;
+    if now_unix.saturating_sub(at) > 900 { return None; }
+    let mode: &'static str = match v.get("mode")?.as_str()? { "sun_disc" => "sun_disc", "limb" => "limb", "planet" => "planet", _ => return None };
+    let guide = v.get("guide").and_then(|g| g.as_bool());
+    Some(ResumeAfterDrop { since: instant_now, mode, radius: v.get("radius").and_then(|r| r.as_f64()), guide, last_try: instant_now })
+}
+
+fn load_resume(storage: &Storage) -> Option<ResumeAfterDrop> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let r = resume_from_json(crate::config::read(storage.config_file()).get("resume")?, now, Instant::now());
+    if r.is_some() { log::info!("a restart: tracking and guiding are put back once the camera and the target are found"); }
+    r
+}
+
 /// The tracking and guiding a camera drop stopped, and when: they come back by themselves for ten minutes after it.
 struct ResumeAfterDrop {
     since: Instant,
@@ -661,6 +684,8 @@ pub struct Engine {
     cal_restored_from: Option<String>,
     /// What a camera drop took (tracking, guiding), to put back when the picture and the target are back (issue #95).
     resume_after_drop: Option<ResumeAfterDrop>,
+    /// When the resume record (what a restart would put back) was last written.
+    last_resume_save: Instant,
     /// A recording paused by the user: what is left of it, and when it was paused.
     paused: Option<ResumeSpec>,
     trace_dir: Option<std::path::PathBuf>,
@@ -876,7 +901,8 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         resume_after_flip: None,
         resume_at: None,
         cal_restored_from: None,
-        resume_after_drop: None,
+        resume_after_drop: load_resume(&storage),
+        last_resume_save: Instant::now(),
         paused: None,
         trace_dir: None,
         last_prune: None,
@@ -1025,6 +1051,7 @@ impl Engine {
             self.step_auto_flip();
             self.step_resume();
             self.step_resume_after_drop();
+            self.persist_resume();
             self.sync_mount_trace();
             self.flush_controls();
             if self.draining.is_some() && self.last_publish.elapsed() >= Duration::from_millis(200) {
@@ -1333,7 +1360,7 @@ impl Engine {
     fn step_resume_after_drop(&mut self) {
         let Some(r) = self.resume_after_drop.as_mut() else { return };
         if r.since.elapsed() > Duration::from_secs(600) {
-            self.resume_after_drop = None;
+            self.clear_resume();
             self.notice("warning", "The camera is back too late (or the target was not found) for tracking and guiding to start again by themselves: start them from the Aim tab.".to_string());
             return;
         }
@@ -2629,7 +2656,7 @@ impl Engine {
                 Ok(json!({}))
             }
             Command::StopTracking => {
-                self.resume_after_drop = None;
+                self.clear_resume();
                 self.stop_guiding_quietly();
                 self.tracker = None;
                 self.status.tracking = None;
@@ -2657,6 +2684,7 @@ impl Engine {
             }
             Command::StopGuiding => {
                 self.resume_after_drop = None;
+                self.last_resume_save = Instant::now() - Duration::from_secs(3600); // the record says "not guiding" at the next tick
                 self.stop_guiding_quietly();
                 Ok(json!({}))
             }
@@ -3926,6 +3954,31 @@ impl Engine {
         self.status.camera.as_ref().and_then(|c| c.controls.iter().find(|d| d.id == "sim_moon_ratio")).map_or(rustflare_camera::simulator::MOON_RADIUS_RATIO, |d| d.value)
     }
 
+    /// While guiding: `Some(true)` when it holds the middle of the frame, `Some(false)` when it holds another place (what a resume puts back); `None` when not guiding.
+    fn guide_was_centred(&self) -> Option<bool> {
+        matches!(self.guide, GuideState::Guiding(_)).then(|| match (self.status.guiding.target, self.last_frame.as_ref()) {
+            (Some((x, y)), Some(f)) => (x - f.width as f64 / 2.0).abs() < f.width as f64 * 0.08 && (y - f.height as f64 / 2.0).abs() < f.height as f64 * 0.08,
+            _ => true,
+        })
+    }
+
+    /// Writes what a restart of the service (an update, a crash) would need to put tracking and guiding back (`resume` in the config), every 20 seconds
+    /// while a real camera tracks a target: never for the simulator, so a test or a demo is not resumed. Anything the user does to stop clears it.
+    fn persist_resume(&mut self) {
+        if self.last_resume_save.elapsed() < Duration::from_secs(20) { return; }
+        self.last_resume_save = Instant::now();
+        if self.status.camera.as_ref().map_or(true, |c| c.driver == "simulator") { return; }
+        let Some(t) = self.status.tracking.as_ref().filter(|t| t.mode != "anchor") else { return };
+        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let _ = crate::config::set(self.storage.config_file(), "resume", resume_to_json(t.mode, t.radius, self.guide_was_centred(), at));
+    }
+
+    fn clear_resume(&mut self) {
+        self.resume_after_drop = None;
+        self.last_resume_save = Instant::now() - Duration::from_secs(3600);
+        let _ = crate::config::set(self.storage.config_file(), "resume", serde_json::Value::Null);
+    }
+
     /// A control set on the simulated camera by the engine itself (a rehearsal): the status copy of its value follows, as it does for `SetControl`.
     fn remember_sim_control(&mut self, id: &str, value: f64) {
         if let Some(c) = self.status.camera.as_mut().and_then(|c| c.controls.iter_mut().find(|c| c.id == id)) { c.value = value; }
@@ -3943,11 +3996,7 @@ impl Engine {
         let reconnect = self.startup.enabled && self.startup.camera.is_some();
         // tracking (not an anchor, which needs a place) and guiding come back by themselves once the picture is back and the target is found
         let resume = self.status.tracking.as_ref().filter(|t| t.mode != "anchor").map(|t| {
-            let guide = matches!(self.guide, GuideState::Guiding(_)).then(|| match (self.status.guiding.target, self.last_frame.as_ref()) {
-                (Some((x, y)), Some(f)) => (x - f.width as f64 / 2.0).abs() < f.width as f64 * 0.08 && (y - f.height as f64 / 2.0).abs() < f.height as f64 * 0.08,
-                _ => true,
-            });
-            ResumeAfterDrop { since: Instant::now(), mode: t.mode, radius: t.radius, guide, last_try: Instant::now() }
+            ResumeAfterDrop { since: Instant::now(), mode: t.mode, radius: t.radius, guide: self.guide_was_centred(), last_try: Instant::now() }
         });
         let text = format!(
             "The camera stopped answering ({e}).{} {}",
@@ -6579,5 +6628,25 @@ mod camera_drop_tests {
         h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim_cooled".into() }).await.unwrap();
         tokio::time::sleep(Duration::from_secs(5)).await;
         assert!(h.status.borrow().tracking.is_none(), "a stopped tracker stays stopped");
+    }
+}
+
+#[cfg(test)]
+mod resume_record_tests {
+    use super::*;
+
+    #[test]
+    fn a_fresh_record_comes_back_an_old_or_odd_one_does_not() {
+        let j = resume_to_json("sun_disc", Some(1228.5), Some(true), 1_000_000);
+        let r = resume_from_json(&j, 1_000_300, Instant::now()).expect("five minutes old");
+        assert_eq!((r.mode, r.radius, r.guide), ("sun_disc", Some(1228.5), Some(true)));
+        // not guiding when the record said so
+        assert_eq!(resume_from_json(&resume_to_json("planet", None, None, 1_000_000), 1_000_010, Instant::now()).unwrap().guide, None);
+        // a quarter of an hour: too old (a session from before), an anchor and an unknown mode: nothing to put back by itself
+        assert!(resume_from_json(&j, 1_000_901, Instant::now()).is_none());
+        assert!(resume_from_json(&resume_to_json("anchor", None, None, 1_000_000), 1_000_010, Instant::now()).is_none());
+        assert!(resume_from_json(&resume_to_json("whatever", None, None, 1_000_000), 1_000_010, Instant::now()).is_none());
+        assert!(resume_from_json(&serde_json::Value::Null, 1_000_010, Instant::now()).is_none());
+        assert!(resume_from_json(&json!({ "mode": "limb" }), 1_000_010, Instant::now()).is_none(), "no time: not trusted");
     }
 }
