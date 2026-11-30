@@ -193,6 +193,8 @@ pub struct CaptureStatus {
     pub frames_lost: Option<String>,
     /// Seconds until the running recording ends, as far as can be told (None: it runs until stopped).
     pub eta_s: Option<f64>,
+    /// The running recording was started with "send the mount home when it finishes by itself": the screen says what will happen at the end.
+    pub home_when_done: bool,
     /// Direct writes (O_DIRECT) for recordings: the setting, and whether the last recording used them.
     pub direct_io: DirectIoStatus,
 }
@@ -637,7 +639,7 @@ impl Default for Status {
             eclipse: None,
             tracking: None,
             guiding: GuidingStatus { state: "off", calibration: None, target: None, error_px: None, held: false, dead_reckoning: false },
-            capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, direct_io: DirectIoStatus::default() },
+            capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, home_when_done: false, direct_io: DirectIoStatus::default() },
             after_burst: AfterBurstStatus::default(),
             notices: Vec::new(),
             error: None,

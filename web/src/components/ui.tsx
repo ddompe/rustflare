@@ -1,3 +1,4 @@
+import type { Status } from '../api'
 import { ReactNode, useEffect, useId, useRef, useState } from 'react'
 
 /** A small popover: open state, a ref for the box that holds button and sheet, closes on a tap outside and on Escape (focus returns to the button). */
@@ -151,6 +152,22 @@ export function RangeField({ label, value, min, max, step, show, onChange }: { l
 }
 
 /** "about 14:32 (in 1 h 12 min)" for a time `seconds` from now. */
+/**
+ * What happens when the running recording finishes by itself, for the lines that say when it ends: " · then the mount goes home, then the Pi powers off".
+ * A recording with no end (it runs until stopped) never finishes by itself, and a stop sends nothing home: it says so instead of promising.
+ */
+export function afterText(status: Status | null | undefined): string {
+  const c = status?.capture
+  if (!c || !['sequence', 'bursts'].includes(c.state)) return ''
+  const off = !!status?.power_off
+  const home = !!c.home_when_done || (off && !!status?.mount) // powering off sends the mount home first
+  if (!home && !off) return ''
+  // a sequence ends at its frame count; a series of bursts at its number of bursts (the frames of one burst are not the end of the series)
+  const endsBySelf = c.state === 'sequence' ? c.total != null || (c.eta_s != null && c.eta_s > 0) : c.bursts_total != null
+  if (!endsBySelf) return ` · set to ${[home && 'send the mount home', off && 'power the Pi off'].filter(Boolean).join(' and ')} when it finishes by itself, but it runs until you stop it (a stop does neither)`
+  return ` · then ${[home && 'the mount goes home', off && 'the Pi powers off'].filter(Boolean).join(', then ')}`
+}
+
 export function endsText(seconds: number): string {
   const when = new Date(Date.now() + seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
   const m = Math.round(seconds / 60)

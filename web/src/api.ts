@@ -77,7 +77,7 @@ export interface Status {
     state: 'idle' | 'single' | 'sequence' | 'bursts' | 'flats' | 'flushing'
     phase: string; done: number; total: number | null; file: string | null; last_file: string | null
     burst: number | null; bursts_total: number | null; next_in_s: number | null
-    dropped?: number; paused?: boolean; paused_reason?: string | null; stopped_early?: string | null; frames_lost?: string | null; eta_s?: number | null; direct_io?: { wanted: boolean; active: boolean; problem: string | null }; buffer_queued: number; buffer_capacity: number; buffer_mb: number; drive_mb_s?: number | null; drive_link_mbps?: number | null; ram_available_mb: number | null; disk_mb_s: number
+    home_when_done?: boolean; dropped?: number; paused?: boolean; paused_reason?: string | null; stopped_early?: string | null; frames_lost?: string | null; eta_s?: number | null; direct_io?: { wanted: boolean; active: boolean; problem: string | null }; buffer_queued: number; buffer_capacity: number; buffer_mb: number; drive_mb_s?: number | null; drive_link_mbps?: number | null; ram_available_mb: number | null; disk_mb_s: number
   }
   after_burst?: AfterBurst
   notices?: Notice[]

@@ -1534,6 +1534,7 @@ impl Engine {
         self.status.guiding.dead_reckoning = self.dead.is_some();
         self.status.session_log = SessionLogStatus { lost_frames: self.save_lost, lost_saved: self.lost_saved, enabled: self.slog.enabled(), lines: self.slog.lines, frames: self.slog.frames, bytes: self.slog.bytes, file: self.slog.file_name() };
         self.status.capture.eta_s = self.capture_eta();
+        self.status.capture.home_when_done = matches!(&self.job, Job::Capture(j) if j.home_when_done);
         self.status.capture.paused = self.paused.is_some() || self.resume_after_flip.is_some();
         self.status.capture.paused_reason = if self.paused.is_some() { Some("paused by you".into()) } else if self.resume_after_flip.is_some() { Some("paused for the meridian flip".into()) } else { None };
         self.status.last_flip = self.last_flip.clone();

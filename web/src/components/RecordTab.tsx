@@ -1,7 +1,7 @@
 import { PowerOffControl } from './PowerOffControl'
 import { api, Status, reportError } from '../api'
 import { AfterBurst } from './AfterBurst'
-import { Disclosure, Empty, endsText, Field, Section, Segmented, Switch, ToneIcon, useAction } from './ui'
+import { Disclosure, Empty, endsText, Field, Section, Segmented, Switch, ToneIcon, useAction, afterText } from './ui'
 import { StorageLine } from './Storage'
 import { FileManagerButton } from './FileManager'
 import { Flats } from './Flats'
@@ -37,7 +37,8 @@ export function Progress({ status, onStop }: { status: Status; onStop: () => voi
   return (
     <div className="progress">
       <div className="prog-title"><b>{word}</b>: {c.done}{c.total != null ? ` / ${c.total}` : ''} frames{burstText ? ` · ${burstText.toLowerCase()}` : ''}{phase && phase !== 'capturing' ? ` · ${phase}` : ''}{c.next_in_s != null ? ` · next in ${c.next_in_s.toFixed(0)} s` : ''}</div>
-      {c.eta_s != null && c.eta_s > 0 && <div className="muted">Ends {endsText(c.eta_s)}</div>}
+      {c.eta_s != null && c.eta_s > 0 && <div className="muted">Ends {endsText(c.eta_s)}{afterText(status)}</div>}
+      {afterText(status) && !(c.eta_s != null && c.eta_s > 0) && <div className="muted">{afterText(status).replace(/^ · /, '')}</div>}
       {c.frames_lost && <div className="err" role="alert">{c.frames_lost}</div>}
       {c.stopped_early && <div className="err" role="alert">{c.stopped_early}</div>}
       {c.total != null && c.state !== 'flushing' && <progress max={c.total} value={c.done} aria-label="Frames captured" />}

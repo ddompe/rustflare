@@ -47,4 +47,21 @@ test.describe('Power off the Pi when the recording finishes by itself', () => {
     await page.waitForTimeout(6000)
     expect(await fresh(page)).not.toContain('Dry run')
   })
+
+  test('the recording says what happens when it finishes: home, and the power-off', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.goto('/')
+    // a recording with an end, sent home when done: the line under the picture says so, on every tab
+    expect((await page.request.post('/api/capture/sequence', { data: { name: 'after', frames: 100000, format: 'ser', on_full: 'drop', home_when_done: true } })).ok()).toBe(true)
+    await expect(page.getByText(/then the mount goes home/).first()).toBeVisible({ timeout: 15_000 })
+    // and with the power-off armed, the whole of it
+    expect((await page.request.put('/api/power-off-when-done', { data: { enabled: true } })).ok()).toBe(true)
+    await expect(page.getByText(/then the mount goes home, then the Pi powers off/).first()).toBeVisible({ timeout: 10_000 })
+    await stopCapture(page)
+    // a series of bursts with no end never finishes by itself, and a stop does neither: it says that instead of promising
+    await page.request.put('/api/power-off-when-done', { data: { enabled: false } })
+    expect((await page.request.post('/api/capture/bursts', { data: { name: 'after-open', frames: 5, interval_s: 6, format: 'ser', home_when_done: true } })).ok()).toBe(true)
+    await expect(page.getByText(/runs until you stop it \(a stop does neither\)/).first()).toBeVisible({ timeout: 15_000 })
+  })
 })
+
