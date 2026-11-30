@@ -15,7 +15,34 @@ concurrency:
 
 # The checks run side by side: the app is built once, then the unit tests, the two real-time eclipse simulations, the smoke test and four shards of
 # the browser tests run at the same time (about 8 minutes in all, where one job running them in turn took about 22).
+# The two eclipse simulations are long and only depend on the tracking, the simulators, the engine and the guiding: a pull request runs them when
+# it touches those files (or this workflow), and every push to main runs them, so a skipped pull request cannot leave a regression unseen.
 jobs:
+  changes:
+    name: Which long checks are needed
+    runs-on: ubuntu-latest
+    outputs:
+      eclipse: ${{ steps.files.outputs.eclipse }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: files
+        run: |
+          if [ "${{ github.event_name }}" != "pull_request" ]; then
+            echo "eclipse=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags origin "${{ github.base_ref }}"
+          files="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")"
+          echo "$files"
+          if echo "$files" | grep -Eq '^(crates/(tracking|core|mount)/|crates/camera/src/simulator\.rs|crates/server/src/(engine|occluder|sunmodel|eclipse_tests|sessionlog|status|calstore)\.rs|crates/server/Cargo\.toml|Cargo\.(toml|lock)|\.github/workflows/ci\.yml)'; then
+            echo "eclipse=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "eclipse=false" >> "$GITHUB_OUTPUT"
+            echo "No file the eclipse simulations depend on changed: they are skipped (main runs them on every push)."
+          fi
+
   unit:
     name: Unit tests and docs check
     runs-on: ubuntu-latest
@@ -62,6 +89,8 @@ jobs:
 
   eclipse:
     name: Eclipse simulation (${{ matrix.test }})
+    needs: changes
+    if: needs.changes.outputs.eclipse == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -135,7 +164,7 @@ jobs:
   ci:
     name: CI passed
     if: always()
-    needs: [unit, eclipse, smoke, browser, package-arm64]
+    needs: [unit, eclipse, smoke, browser, package-arm64] # a skipped eclipse job (nothing it depends on changed) is not a failure
     runs-on: ubuntu-latest
     steps:
       - name: Every check passed
