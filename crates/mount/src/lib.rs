@@ -1,8 +1,9 @@
 //! Mount drivers. Add a new mount by implementing `rustflare_core::Mount`
-//! and adding a case to [`connect`]. Drivers: `zwo` (AM3/AM5, serial or Bluetooth), `ioptron` (CEM70 series and relatives, serial), `simulator`.
+//! and adding a case to [`connect`]. Drivers: `zwo` (AM3/AM5, serial or Bluetooth), `ioptron` (CEM70 series and relatives, serial), `onstep` (OnStep controllers such as the ML Astro SAL, serial), `simulator`.
 
 pub mod ble;
 pub mod ioptron;
+pub mod onstep;
 pub mod simulator;
 pub mod trace;
 pub mod zwo;
@@ -10,7 +11,7 @@ pub mod zwo;
 use rustflare_core::{sim::SimSky, Error, Mount, Result};
 
 /// Names accepted by [`connect`].
-pub const DRIVERS: &[&str] = &["zwo", "ioptron", "simulator"];
+pub const DRIVERS: &[&str] = &["zwo", "ioptron", "onstep", "simulator"];
 
 /// Finds out which driver a serial port belongs to, by asking it a read-only question of each protocol in turn. Returns the driver name and
 /// the model, or `None` when nothing that this application drives answers (an unknown device, or a mount that is off).
@@ -18,7 +19,10 @@ pub fn detect(device: &str) -> Option<(&'static str, String)> {
     if let Some(m) = zwo::probe(device) {
         return Some(("zwo", format!("ZWO {m}")));
     }
-    ioptron::probe(device).map(|m| ("ioptron", format!("iOptron {m}")))
+    if let Some(m) = ioptron::probe(device) {
+        return Some(("ioptron", format!("iOptron {m}")));
+    }
+    onstep::probe(device).map(|m| ("onstep", m))
 }
 
 /// Prefix of a `device` string that selects the Bluetooth transport: `ble:<address>` (stored that way in the
@@ -52,6 +56,10 @@ pub fn connect_with(driver: &str, device: Option<&str>, sky: &SimSky, opts: &Con
         "ioptron" => {
             let dev = device.ok_or_else(|| Error::Invalid("an iOptron mount needs a serial device path (its USB port)".into()))?;
             Ok(Box::new(ioptron::Ioptron::open(dev)?))
+        }
+        "onstep" => {
+            let dev = device.ok_or_else(|| Error::Invalid("an OnStep mount needs a serial device path (its USB port)".into()))?;
+            Ok(Box::new(onstep::OnStep::open(dev)?))
         }
         "simulator" => Ok(Box::new(simulator::SimMount::new(sky.clone()))),
         other => Err(Error::NotFound(format!("mount driver {other}"))),

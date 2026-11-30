@@ -791,6 +791,29 @@
       "image_source": "https://www.zwoastro.com/product/am3n/"
     },
     {
+      "match": "OnStep",
+      "vendor": "OnStep (open source controller)",
+      "model": "Mounts run by an OnStep or OnStepX controller (for example the ML Astro SAL)",
+      "modes": [
+        "Equatorial or alt-azimuth (set in the controller; the SAL-33 does both)"
+      ],
+      "tracking_rates": [
+        "Sidereal",
+        "Lunar",
+        "Solar",
+        "King"
+      ],
+      "ports": [
+        "USB (serial, 9600 or 115200 baud)",
+        "Wi-Fi (not yet supported here)"
+      ],
+      "notes": "Driven with the OnStepX command reference (LX200-style commands). Written from that document and tested on a mock only: not yet run on a real mount. Example: the ML Astro SAL-33 (maker's page, read 2026-11-30): harmonic-drive (17:100) equatorial / alt-az dual mode, head 5.3 kg, visual payload 15 kg without counterweight or 20 kg with a 5 kg one, imaging payload about two thirds to 70% of that (the page gives both figures), slew up to 4 deg/s, OnStepX controller, USB type B, Wi-Fi and Bluetooth, 12 V 3 A minimum (5 A recommended) 5.5 x 2.1 mm centre positive, FRAM keeps the pointing across power cycles, -20 to 50 C, silver finish described as solar-ready. Tracking rates, encoders and total weight are not on the page.",
+      "sources": [
+        "https://github.com/hjd1964/OnStepX/blob/main/docs/COMMAND_REFERENCE.md",
+        "https://mlastro.com/product/mlastro-sal-33/"
+      ]
+    },
+    {
       "match": "iOptron CEM70",
       "vendor": "iOptron",
       "model": "CEM70 series (CEM70, CEM70G, -EC)",
