@@ -494,6 +494,9 @@ fn power_off_countdown() -> Duration {
 fn power_off_dry_run() -> bool { std::env::var_os("RUSTFLARE_POWER_OFF_DRY_RUN").is_some() }
 /// Calls of the power-off in tests (it is counted, never run).
 #[cfg(test)]
+/// The guider's dead band floor on the Planets profile, in arcseconds (the Sun's is 2.5): offsets below it are left alone.
+const PLANET_DEADBAND_ARCSEC: f64 = 1.5;
+
 pub(crate) static POWER_OFF_CALLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The permission to power the Pi off is there: the polkit rule the package installs.
@@ -4137,7 +4140,9 @@ impl Engine {
     fn effective_guide_params(&self) -> GuideParams {
         let mut p = self.guide_params;
         if let Some(scale) = self.status.optics.scale_arcsec_per_px.filter(|s| *s > 0.0) {
-            p.deadband_px = p.deadband_px.max(2.5 / scale);
+            // a planet's centre is measured far more exactly than the Sun's edge, so its floor is lower (issue #154)
+            let floor_arcsec = if self.status.profile == "planet" { PLANET_DEADBAND_ARCSEC } else { 2.5 };
+            p.deadband_px = p.deadband_px.max(floor_arcsec / scale);
             p.fast_above_px = p.fast_above_px.max(12.0 / scale);
         }
         p
