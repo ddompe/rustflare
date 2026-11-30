@@ -118,3 +118,14 @@ test('the file manager runs on the shared Modal: labelled, focus in, page inert,
   await page.getByRole('dialog', { name: 'Files' }).getByRole('button', { name: 'Close Files' }).click()
   await expect(fm).toHaveCount(0)
 })
+
+test('Files on an iPad in landscape leaves the list over half of the height (issue #158)', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 695 })
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^Record/ }).click()
+  await page.getByRole('button', { name: /Files/ }).first().click()
+  const fm = page.getByRole('dialog', { name: 'Files' })
+  await expect(fm).toBeVisible()
+  const [body, screen] = await page.evaluate(() => [document.querySelector('.fm-body')!.getBoundingClientRect().height, document.querySelector('.fm-screen')!.getBoundingClientRect().height])
+  expect(body, `the list area is ${Math.round(body)} of ${Math.round(screen)} px`).toBeGreaterThan(screen * 0.5)
+})
