@@ -183,7 +183,7 @@ impl FocuserDriver for EafDriver {
             }
             sdk.check("EAFOpen", unsafe { (sdk.open)(n) })?;
         }
-        let mut f = Eaf { sdk: sdk.clone(), id: n, hardware_max: 65_000, name: "ZWO EAF".into() };
+        let mut f = Eaf { sdk: sdk.clone(), id: n, hardware_max: 65_000, name: "ZWO EAF".into(), firmware: None };
         // the hardware limit and the name the library gives
         {
             let _g = sdk.lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -195,7 +195,7 @@ impl FocuserDriver for EafDriver {
                 if !name.is_empty() { f.name = format!("ZWO {name}"); }
             }
             let (mut ma, mut mi, mut bu) = (0u8, 0u8, 0u8);
-            if unsafe { (sdk.firmware)(n, &mut ma, &mut mi, &mut bu) } == 0 { f.name = format!("{} (firmware {ma}.{mi}.{bu})", f.name); }
+            if unsafe { (sdk.firmware)(n, &mut ma, &mut mi, &mut bu) } == 0 { f.firmware = Some(format!("{ma}.{mi}.{bu}")); }
         }
         Ok(Box::new(f))
     }
@@ -206,6 +206,7 @@ pub struct Eaf {
     id: c_int,
     hardware_max: u32,
     name: String,
+    firmware: Option<String>,
 }
 
 impl Eaf {
@@ -223,6 +224,7 @@ impl Drop for Eaf {
 
 impl Focuser for Eaf {
     fn name(&self) -> String { self.name.clone() }
+    fn firmware(&self) -> Option<String> { self.firmware.clone() }
     fn hardware_max_step(&self) -> u32 { self.hardware_max }
 
     fn state(&mut self) -> Result<FocuserState> {

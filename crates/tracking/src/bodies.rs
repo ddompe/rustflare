@@ -1,9 +1,9 @@
 //! Low-precision positions of the Moon and the bright planets for "Go to" targets.
 //!
 //! Planets: the JPL "Keplerian elements for approximate positions" (valid 1800 to 2050, a few arcminutes), precessed
-//! to the equinox of date like the Sun function. Moon: the Astronomical Almanac low-precision series (about 0.3 degree)
-//! with the topocentric parallax, which for the Moon is up to a degree. This is enough to put the target in the
-//! field of a camera on a slow GoTo; centre it by hand from there. Nothing here is meant for anything finer.
+//! to the equinox of date like the Sun function. Moon: Meeus' chapter 47 series (`lunar`, about 10 arcseconds)
+//! with the topocentric parallax, which for the Moon is up to a degree. The planets are enough to put the target in
+//! the field of a camera on a slow GoTo; centre it by hand from there.
 
 use crate::solar::{alt_az, local_sidereal_hours};
 
@@ -80,6 +80,8 @@ fn planet_equatorial(body: Body, unix_secs: f64) -> (f64, f64) {
 
 /// Equatorial radius of the Moon over the Earth's (k in the almanac's sin(radius) = k sin(parallax)).
 const MOON_K: f64 = 0.2725076;
+/// The Earth's equatorial radius, km.
+const EARTH_RADIUS_KM: f64 = 6378.14;
 /// Equatorial radii of the planets' globes (rings excluded), km, and the astronomical unit, km.
 const PLANET_RADIUS_KM: [(Body, f64); 3] = [(Body::Mars, 3396.2), (Body::Jupiter, 71492.0), (Body::Saturn, 60268.0)];
 const AU_KM: f64 = 149_597_870.7;
@@ -89,10 +91,8 @@ const AU_KM: f64 = 149_597_870.7;
 pub fn angular_radius_arcsec(body: Body, unix_secs: f64) -> f64 {
     match body {
         Body::Moon => {
-            let t = (unix_secs / 86400.0 + 2440587.5 - 2451545.0) / 36525.0;
-            let c = |a: f64, b: f64| (a + b * t).to_radians().cos();
-            let par = (0.9508 + 0.0518 * c(135.0, 477198.87) + 0.0095 * c(259.3, -413335.36) + 0.0078 * c(235.7, 890534.22) + 0.0028 * c(269.9, 954397.74)).to_radians();
-            (MOON_K * par.sin()).asin().to_degrees() * 3600.0
+            let (_, _, dist_km) = crate::lunar::geocentric(unix_secs);
+            (MOON_K * EARTH_RADIUS_KM / dist_km).asin().to_degrees() * 3600.0
         }
         _ => {
             let ([x, y, z], _) = planet_vector(body, unix_secs);
@@ -115,21 +115,32 @@ pub fn hour_angle_rate(body: Body, unix_secs: f64, latitude_deg: f64, longitude_
 
 /// The Moon as seen from the observer (topocentric), at `unix_secs`.
 fn moon_equatorial(unix_secs: f64, latitude_deg: f64, longitude_east_deg: f64) -> (f64, f64) {
+    let (ra, dec, _) = moon_topocentric(unix_secs, latitude_deg, longitude_east_deg);
+    (ra, dec)
+}
+
+/// The Moon as the observer sees it: right ascension (hours), declination (degrees) and distance from the observer (Earth radii).
+fn moon_topocentric(unix_secs: f64, latitude_deg: f64, longitude_east_deg: f64) -> (f64, f64, f64) {
     let t = (unix_secs / 86400.0 + 2440587.5 - 2451545.0) / 36525.0;
-    let s = |a: f64, b: f64| (a + b * t).to_radians().sin();
-    let c = |a: f64, b: f64| (a + b * t).to_radians().cos();
-    let lon = 218.32 + 481267.881 * t + 6.29 * s(135.0, 477198.87) - 1.27 * s(259.3, -413335.36) + 0.66 * s(235.7, 890534.22) + 0.21 * s(269.9, 954397.74) - 0.19 * s(357.5, 35999.05) - 0.11 * s(186.5, 966404.03);
-    let lat = 5.13 * s(93.3, 483202.02) + 0.28 * s(228.2, 960400.89) - 0.28 * s(318.3, 6003.15) - 0.17 * s(217.6, -407332.21);
-    let par = (0.9508 + 0.0518 * c(135.0, 477198.87) + 0.0095 * c(259.3, -413335.36) + 0.0078 * c(235.7, 890534.22) + 0.0028 * c(269.9, 954397.74)).to_radians();
+    // Meeus chapter 47 (about 10 arcseconds): geocentric longitude, latitude and distance of the Moon
+    let (lon, lat, dist_km) = crate::lunar::geocentric(unix_secs);
     let (lo, la) = (lon.to_radians(), lat.to_radians());
-    let (l, m, n) = (la.cos() * lo.cos(), 0.9175 * la.cos() * lo.sin() - 0.3978 * la.sin(), 0.3978 * la.cos() * lo.sin() + 0.9175 * la.sin());
+    let eps = (23.4392911 - 0.0130042 * t).to_radians();
+    let (l, m, n) = (la.cos() * lo.cos(), eps.cos() * la.cos() * lo.sin() - eps.sin() * la.sin(), eps.sin() * la.cos() * lo.sin() + eps.cos() * la.sin());
     // geocentric vector in Earth radii, minus the observer's position
-    let dist = 1.0 / par.sin();
+    let dist = dist_km / EARTH_RADIUS_KM;
     let lst = (local_sidereal_hours(unix_secs, longitude_east_deg) * 15.0).to_radians();
     let phi = latitude_deg.to_radians();
     let (ox, oy, oz) = (phi.cos() * lst.cos(), phi.cos() * lst.sin(), phi.sin());
     let (x, y, z) = (l * dist - ox, m * dist - oy, n * dist - oz);
-    ((y.atan2(x).to_degrees().rem_euclid(360.0)) / 15.0, z.atan2((x * x + y * y).sqrt()).to_degrees())
+    ((y.atan2(x).to_degrees().rem_euclid(360.0)) / 15.0, z.atan2((x * x + y * y).sqrt()).to_degrees(), (x * x + y * y + z * z).sqrt())
+}
+
+/// The Moon's apparent radius (arcseconds) for an observer: larger than the geocentric one by up to 1.7 percent when the Moon is high, because the
+/// observer is that much closer to it (the Earth's radius over the Moon's distance).
+pub fn moon_radius_arcsec_topocentric(unix_secs: f64, latitude_deg: f64, longitude_east_deg: f64) -> f64 {
+    let (_, _, dist) = moon_topocentric(unix_secs, latitude_deg, longitude_east_deg);
+    (MOON_K / dist).asin().to_degrees() * 3600.0
 }
 
 /// Apparent position of a body (RA hours, Dec degrees, equinox of date) for an observer.

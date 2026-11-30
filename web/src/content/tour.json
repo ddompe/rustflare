@@ -28,6 +28,16 @@
     ]
    },
    {
+    "id": "eclipse",
+    "label": "An eclipse",
+    "levels": [
+     "capture",
+     "follow",
+     "handsoff",
+     "eclipse"
+    ]
+   },
+   {
     "id": "all",
     "label": "Show me everything",
     "levels": [
@@ -39,7 +49,8 @@
      "calibrated",
      "optics",
      "hdr",
-     "planets"
+     "planets",
+     "eclipse"
     ]
    }
   ]
@@ -446,6 +457,27 @@
      "target": "[data-tour='focus']",
      "tab": "focus",
      "needs": "a camera is open"
+    }
+   ]
+  },
+  {
+   "id": "eclipse",
+   "title": "An eclipse",
+   "goal": "How the app handles an eclipse of the Sun, and the trace to keep for afterwards.",
+   "steps": [
+    {
+     "id": "mode",
+     "title": "Eclipse mode",
+     "text": "In Auto the app fits the Moon across the Sun and draws it once three fits agree, and a chip on the picture says what it believes and why. Off never does; Force draws from the first fit (a filter, a partial Moon, a test). See [[eclipse-mode|eclipse mode]].",
+     "target": "[data-tour='more-eclipse']",
+     "tab": "more"
+    },
+    {
+     "id": "trace",
+     "title": "Keep the trace",
+     "text": "When an eclipse becomes possible the app starts an [[eclipse-trace|eclipse trace]] by itself: what it saw and believed, once a second, with pictures. Keep it after the eclipse and send it if anything looked wrong. It needs the site and the clock to be right.",
+     "target": "[data-tour='more-eclipse']",
+     "tab": "more"
     }
    ]
   }

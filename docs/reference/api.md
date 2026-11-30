@@ -94,6 +94,7 @@ JSON over HTTP; errors are `400 {"error": "…"}`. The web UI uses only this API
 | `PUT /api/coronagraph` | `{"enabled","scale"?}`: the prominence view (display only); `scale` 0.8 to 1.2 of the Sun's radius, default 1.03 |
 | `PUT /api/focus` | `{"enabled","reset"?}`: focus assist; `status.focus` carries the score and its history |
 | `PUT /api/guiding/params` | `{"window_s","deadband_px","gain","speed","fast_speed","fast_above_px"}` (all required; window 2 to 60, dead band 0 to 30, gain 0.05 to 1, speeds 0.1 to 0.9, fast above 2 to 200) |
+| `PUT /api/eclipse` | `{"mode"?: "auto"\|"off"\|"force", "trace"?: bool}`: eclipse mode and the automatic eclipse trace (`status.eclipse_settings`: mode, trace, trace_running, keyframes); `status.eclipse` says what is believed: `state` (`possible`, `partial`, `carried`), the ephemeris' separation and cover, the measured cover, a warning |
 | `PUT /api/session-log` | `{"enabled","frame_every_s"?}`: the opt-in session log |
 | `PUT /api/startup` | `{"enabled"}`: reconnect the last camera and mount after a restart (`status.startup`) |
 | `GET /api/ui`, `PUT /api/ui` | `{"key","value"}`: small UI preferences kept on the Pi (slew speed, form fields, open sections), at most 200 keys of 4096 bytes; `GET` returns them all |

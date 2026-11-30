@@ -92,7 +92,7 @@ Status: tested on the simulator; the score has not yet been tuned on real solar 
 
 ## Focuser (ZWO EAF)
 
-The **Focus** tab also holds the electronic focuser when one is connected (it is found by itself when plugged in, otherwise press *Find a focuser*).
+The **Focus** tab also holds the electronic focuser when one is connected (it is found by itself when plugged in; otherwise choose it in the *Focuser* list and press *Connect focuser*, the same as a camera, and *Rescan* looks again).
 
 - The position is shown as *N of maximum*. The **−** and **+** buttons move by the chosen step (10, 50, 200 or 1000 steps); *Go to position* goes to a number; **Stop** halts a move.
 - **Save position for this setup** remembers where the focuser was in focus with the active optical setup (More, Optical setup). **Go to N** returns there when you press it. A setup is never moved to its position by itself.

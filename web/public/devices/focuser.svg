@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150" fill="none" stroke="#f4efec" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Electronic focuser on a focus tube">
+  <rect x="150" y="84" width="74" height="30" rx="5"/>
+  <path d="M158 84v30M216 84v30" opacity=".5"/>
+  <rect x="64" y="46" width="62" height="64" rx="9"/>
+  <circle cx="95" cy="78" r="17"/>
+  <circle cx="95" cy="78" r="5" stroke="#F2652A"/>
+  <path d="M126 92h24"/>
+  <path d="M42 98h22M42 62h22"/>
+  <path d="M24 62v36"/>
+  <path d="M84 110v12M106 110v12"/>
+  <circle cx="108" cy="58" r="3.5" stroke="#62e38f"/>
+</svg>

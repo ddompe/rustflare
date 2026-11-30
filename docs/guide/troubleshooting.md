@@ -40,7 +40,7 @@ On purpose: RustFlare never switches the mount's tracking on by itself. Use Go t
 
 ### The focuser is not found, or does not come back after a power loss
 
-A ZWO EAF is found by itself when it is plugged in; the Focus tab says *No focuser is connected* with a **Find a focuser** button. The EAF hangs from the camera's USB hub: when the camera loses its power (a battery that runs out) the focuser goes with it, and both are reconnected by themselves when the power returns (the app looks every 20 seconds). If it is still missing, check that the USB cable is in and that the package's udev rule is installed (`lsusb` should show `ZWO EFF`, ID `03c3:1f10`, and `/dev/hidraw*` should be readable by the `rustflare` user); then press **Find a focuser**.
+A ZWO EAF is found by itself when it is plugged in; the Focus tab says *No focuser is connected* with a **Find a focuser** button. The EAF hangs from the camera's USB hub: when the camera loses its power (a battery that runs out) the focuser goes with it, and both are reconnected by themselves when the power returns (the app looks every 20 seconds). If it is still missing, check that the USB cable is in and that the package's udev rule is installed (`lsusb` should show `ZWO EFF`, ID `03c3:1f10`, and `/dev/hidraw*` should be readable by the `rustflare` user); then press **Rescan** on the Focus tab and **Connect focuser**.
 
 ### Autofocus ends with "No clear peak" or "at the end of the sweep"
 

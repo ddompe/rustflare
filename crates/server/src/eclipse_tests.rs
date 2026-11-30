@@ -346,3 +346,52 @@ async fn lunar_eclipse_whole() {
     assert!(end.tracker.is_some_and(|t| !t.2), "the Moon is not tracked again after the shadow\n{}", report(&rows));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The eclipse mode and the eclipse trace, on a short bite (about 40 s): off shows nothing, auto shows the Moon once fits agree, starts the trace
+/// (a session log with key frames) by itself, and off again switches it all off.
+#[tokio::test]
+async fn eclipse_mode_off_shows_nothing_and_auto_starts_the_trace_with_key_frames() {
+    let (h, _sky, dir) = start().await;
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "sun_ha".into() }).await.unwrap();
+    h.call(Command::SetOptics { focal_length_mm: Some(242.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+    // a made-up site, so there is an ephemeris to compare with (the real Moon is nowhere near the real Sun now)
+    h.call(Command::SetSite { latitude: 0.0, longitude: 0.0 }).await.unwrap();
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+    wait_for(&h, 15.0, "the Sun is found", |s| s.sun.is_some()).await;
+    assert_eq!(h.status.borrow().eclipse_settings.mode, "auto");
+
+    // off: a third of the Sun covered, and nothing is fitted, shown or traced
+    h.call(Command::SetEclipse { mode: Some("off".into()), trace: None }).await.unwrap();
+    h.call(Command::SetControl { id: "sim_eclipse".into(), value: 0.17 }).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    {
+        let s = h.status.borrow();
+        assert!(s.occluder.is_none() && s.eclipse.is_none() && !s.session_log.enabled && s.eclipse_settings.mode == "off", "off shows nothing");
+    }
+
+    // auto: the Moon is drawn once three fits agree, the trace starts, and the key frames are saved
+    h.call(Command::SetEclipse { mode: Some("auto".into()), trace: Some(true) }).await.unwrap();
+    wait_for(&h, 25.0, "the Moon is fitted and shown", |s| s.occluder.is_some() && s.eclipse.as_ref().is_some_and(|e| e.state == "partial")).await;
+    wait_for(&h, 15.0, "the trace runs by itself", |s| s.session_log.enabled && s.eclipse_settings.trace_running).await;
+    wait_for(&h, 20.0, "a key frame is saved", |s| s.eclipse_settings.keyframes >= 1).await;
+    assert!(h.status.borrow().notices.iter().any(|n| n.text.contains("collecting a debug trace")), "the owner is told");
+    let day = std::fs::read_dir(dir.join("data").join("logs")).unwrap().flatten().next().expect("a logs day folder").path();
+    let kf: Vec<_> = std::fs::read_dir(day.join("eclipse")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+    assert!(kf.iter().any(|n| n.ends_with(".png")) && kf.iter().any(|n| n.ends_with(".json")), "key frame and its note: {kf:?}");
+    let note: serde_json::Value = serde_json::from_slice(&std::fs::read(day.join("eclipse").join(kf.iter().find(|n| n.ends_with(".json")).unwrap())).unwrap()).unwrap();
+    assert!(note["eclipse"]["state"] == "partial" && note["occluder"]["r"].as_f64().unwrap_or(0.0) > 250.0, "the note says what we believed: {note}");
+    let log = std::fs::read_dir(&day).unwrap().flatten().find(|e| e.file_name().to_string_lossy().starts_with("session_") && e.file_name().to_string_lossy().ends_with(".jsonl")).expect("the session log");
+    h.call(Command::SetSessionLog { enabled: false, frame_every_s: None }).await.unwrap(); // flushes
+    let text = std::fs::read_to_string(log.path()).unwrap();
+    assert!(text.contains("\"eclipse\":{") && text.contains("\"occluder\":{"), "the session lines carry the eclipse state and the Moon");
+
+    // off again: everything is switched off at once
+    h.call(Command::SetEclipse { mode: Some("off".into()), trace: None }).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(h.status.borrow().occluder.is_none() && h.status.borrow().eclipse.is_none());
+    h.call(Command::SetControl { id: "sim_eclipse".into(), value: 0.0 }).await.unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+

@@ -7,6 +7,7 @@ import { Stacking, stackSummary, useStackInfo } from './Stacking'
 import { StorageSettings } from './Storage'
 import { useStretch } from '../stretch'
 import { SessionLog } from './SessionLog'
+import { EclipseSettings } from './EclipseSettings'
 import { useSetting } from '../settings'
 import { noun, profileOf, why } from '../profile'
 import { Why } from './Profile'
@@ -193,6 +194,7 @@ export function MoreTab({ status, display, setDisplay, resetDisplay, focus, open
       {item('storage', 'Storage', 'where captures are saved', <StorageSettings status={status} />)}
       {item('foldernames', 'Folder names', 'camera and setup tags', <FolderTags />)}
       {item('buffer', 'RAM buffer', status?.capture ? `${status.capture.buffer_mb} MB` : '', <BufferSettings status={status} />)}
+      {item('eclipse', 'Eclipse', `${status?.eclipse_settings?.mode ?? 'auto'}${status?.eclipse ? ' · eclipse now' : ''}${status?.eclipse_settings?.trace_running ? ' · tracing' : ''}`, <EclipseSettings status={status} />)}
       {item('sessionlog', 'Session log', status?.session_log?.enabled ? 'recording' : 'off', <SessionLog status={status} />)}
       {item('guides', 'Guides and glossary', 'tour of the app, what the words mean', <div><p className="hint-text">Short tours that light up the control being explained, in order of complexity, and a glossary of the words the app uses. The ? in the header opens the same list.</p><button type="button" className="wide" onClick={openGuides}>Open the guides</button></div>)}
       {item('startup', 'Startup', status?.startup.enabled ? 'reconnects' : 'manual', <Startup status={status} />)}

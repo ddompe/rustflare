@@ -9,7 +9,8 @@ The **?** button in the header opens the guides: short tours that light up the c
 - **Just record a video**: Capture a video
 - **Record and follow with a mount**: Capture a video, Point and follow, Hands-off
 - **Many recordings and stacking**: Capture a video, Many recordings, Calibrated data
-- **Show me everything**: Capture a video, A sharper, cleaner picture, Point and follow, Hands-off, Many recordings, Calibrated data, Optics in depth, HDR and prominences, Moon and planets
+- **An eclipse**: Capture a video, Point and follow, Hands-off, An eclipse
+- **Show me everything**: Capture a video, A sharper, cleaner picture, Point and follow, Hands-off, Many recordings, Calibrated data, Optics in depth, HDR and prominences, Moon and planets, An eclipse
 
 ## 1. Capture a video
 
@@ -100,4 +101,11 @@ What changes for the Moon and for planets. Needs level 3.
 1. **Choose the profile.** Moon and Planet change the target the tracker finds, the expected size and the rate the mount tracks at.
 2. **A small region.** A planet is a few hundred pixels across: use a small region (roi) for a high frame rate.
 3. **Focus on a planet.** Focus assist scores the planet's edge and bands. Keep it from clipping: a white planet scores lower than it should.
+
+## 10. An eclipse
+
+How the app handles an eclipse of the Sun, and the trace to keep for afterwards. Needs undefined.
+
+1. **Eclipse mode.** In Auto the app fits the Moon across the Sun and draws it once three fits agree, and a chip on the picture says what it believes and why. Off never does; Force draws from the first fit (a filter, a partial Moon, a test). See eclipse mode.
+2. **Keep the trace.** When an eclipse becomes possible the app starts an eclipse trace by itself: what it saw and believed, once a second, with pictures. Keep it after the eclipse and send it if anything looked wrong. It needs the site and the clock to be right.
 
