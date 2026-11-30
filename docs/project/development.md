@@ -14,7 +14,8 @@ scripts/    build-deb.sh, pi-deploy.sh, smoke.sh, sim/ (scenario scripts), analy
 ## Everyday commands
 
 ```sh
-cargo test --workspace                       # unit tests (no hardware)
+cargo test --workspace                       # unit tests (no hardware); includes the API description test (a route needs its entry in crates/server/data/api-routes.json; UPDATE_OPENAPI=1 cargo test -p rustflare-server openapi rewrites docs/reference/openapi.json)
+python3 scripts/test_rustflare_mcp.py        # the MCP server for agents, against a mock Pi
 cargo build --release -p rustflare-server
 scripts/smoke.sh ./target/release/rustflare-server ./data-smoke   # e2e on simulators
 
