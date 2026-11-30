@@ -2047,11 +2047,11 @@ impl Engine {
                 let cam = self.camera.as_mut().ok_or("no camera open")?;
                 cam.set_control(&id, value).map_err(s)?;
                 if id == CTRL_EXPOSURE_US || id == "gain" {
-                    // what "normal light" is changed with it: the references of the darkness tests start again (they never recovered from a lower exposure
-                    // before: the picture stayed "dark" for good)
+                    // The darkness tests keep their references across a change: they are held per unit of sensitivity (exposure times gain) and
+                    // what light to expect is worked out for the setting in force (see `light_expected`). Starting them again here made a picture
+                    // that is dark because the Moon covers the Sun look normal at the lower exposure that is set a few seconds before third contact,
+                    // and the tracker then took the corona for the Sun (found by the exposure-change eclipse test, issue #134).
                     self.last_exposure_change = Instant::now();
-                    self.bright_ref = 0.0;
-                                self.good_level = None;
                 }
                 if let Some(c) = self.status.camera.as_mut().and_then(|c| c.controls.iter_mut().find(|c| c.id == id)) {
                     c.value = value.clamp(c.min, c.max);
@@ -4193,12 +4193,15 @@ impl Engine {
                     self.feed_sun_model(sun, now, (frame.width, frame.height));
                 }
                 // darkness: much less light than the last minute or so, with the exposure unchanged
-                let settled = self.last_exposure_change.elapsed() > Duration::from_secs(20);
-                let dark = picture_is_dark(settled, self.bright_ref, mean, self.dark_now);
+                // (a few seconds after an exposure change are not judged: the frames in flight were taken with the old setting)
+                let settled = self.last_exposure_change.elapsed() > Duration::from_secs(5);
+                let sens = self.sensitivity();
+                let dark = picture_is_dark(settled, light_expected(self.bright_ref, sens), mean, self.dark_now);
                 self.dark_now = dark;
                 if settled && !dark {
-                    // analysis runs at 10 Hz: 0.998 per analysis is about a minute
-                    self.bright_ref = if self.bright_ref == 0.0 { mean } else { 0.998 * self.bright_ref + 0.002 * mean };
+                    // analysis runs at 10 Hz: 0.998 per analysis is about a minute; held per unit of sensitivity
+                    let per = mean / sens;
+                    self.bright_ref = if self.bright_ref == 0.0 { per } else { 0.998 * self.bright_ref + 0.002 * per };
                 }
                 let t_tr = Instant::now();
                 self.step_tracking(&frame, now, if tracker_on { None } else { sun }, hint, dark);
@@ -4417,16 +4420,25 @@ impl Engine {
         if self.status.eclipse_settings != s { self.status.eclipse_settings = s; }
     }
 
+    /// How sensitive the camera is as set now: the exposure times the gain's amplitude (gain is in tenths of a decibel). The mean light of a picture of the
+    /// same scene is about proportional to it, until the picture saturates.
+    fn sensitivity(&self) -> f64 {
+        let v = |id: &str| self.status.camera.as_ref().and_then(|c| c.controls.iter().find(|d| d.id == id)).map(|d| d.value);
+        (v(CTRL_EXPOSURE_US).unwrap_or(1000.0).max(1.0) * 10f64.powf(v("gain").unwrap_or(0.0) / 200.0)).max(1e-6)
+    }
+
     fn feed_sun_model(&mut self, meas: Option<SunLocation>, now: Instant, dims: (u32, u32)) -> Option<crate::sunmodel::Estimate> {
         // the image moves on purpose while slewing, calibrating or pulsing: follow the measurements then
         let free = self.mount_state.slewing == Some(true) || self.goto.is_some() || self.flip.is_some() || now < self.manual_slew_until
             || matches!(self.guide, GuideState::Calibrating(_)) || self.pulsing || now < self.pulse_settle_until;
         // learn what good light looks like, and do not measure in the dark
         let level = self.status.camera.as_ref().map_or(0.0, |c| c.mean);
+        let sens = self.sensitivity();
         if !self.sun_held && meas.is_some() && level > 0.05 {
-            self.good_level = Some(self.good_level.map_or(level, |g| 0.995 * g + 0.005 * level));
+            let per = level / sens;
+            self.good_level = Some(self.good_level.map_or(per, |g| 0.995 * g + 0.005 * per));
         }
-        let dark = crate::sunmodel::too_dark(self.good_level, level);
+        let dark = crate::sunmodel::too_dark(self.good_level.map(|g| light_expected(g, sens)), level);
         let meas = if dark { None } else { meas };
         let est = self.sun_model.update(meas, now, dims, free, None);
         let was_held = self.sun_held;
@@ -5801,6 +5813,12 @@ fn mem_available_mb() -> Option<u64> {
 /// means direct reclaim, which is a stall inside whatever thread needed the memory). Issue #86.
 /// Is the picture far darker than it has been for the last minute (a shadow over the telescope, thick cloud), with the exposure unchanged?
 /// Then the limb fit would only find edges in noise, so nothing is measured and the Sun is reported lost at once.
+/// The mean light a picture of the usual scene gives at sensitivity `sens`, from the reference held per unit of sensitivity: proportional to it, but
+/// no more than half of full scale (a picture saturates, and a Sun that fills the frame at a long exposure is not "dark" for being under 40 times the light).
+fn light_expected(per_sens: f64, sens: f64) -> f64 {
+    (per_sens * sens).min(0.5)
+}
+
 fn picture_is_dark(settled: bool, reference: f64, mean: f64, was_dark: bool) -> bool {
     // Under a quarter of the usual light the tracker is handed over to dead reckoning on the drift learned before; it takes a bit more (30 percent) to
     // come back. Cloud, a shadow, a tree and an eclipse all take light away, and below this the target is either gone or too thin to fit: in the end-to-end
