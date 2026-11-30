@@ -7,34 +7,60 @@ const CH = [
 ] as const
 
 /** A step-area path over the 100 x 30 box for one channel (sqrt scale, so small populations stay visible). */
-function area(bins: number[], max: number): string {
+function area(bins: number[], max: number, log = false): string {
   const w = 100 / bins.length
   let d = 'M0 30'
-  bins.forEach((b, i) => { const y = 30 - (Math.sqrt(b) / max) * 30; d += `L${(i * w).toFixed(2)} ${y.toFixed(2)}L${((i + 1) * w).toFixed(2)} ${y.toFixed(2)}` })
+  bins.forEach((b, i) => { const y = 30 - Math.min(1, (log ? logv(b) : Math.sqrt(b)) / max) * 30; d += `L${(i * w).toFixed(2)} ${y.toFixed(2)}L${((i + 1) * w).toFixed(2)} ${y.toFixed(2)}` })
   return d + 'L100 30Z'
+}
+
+/**
+ * What a planet's histogram needs. A planet is a tenth of a percent of the frame on black sky: the first bin holds nearly every pixel and everything
+ * else is invisible on a square-root scale. So the sky bin is left out of the scaling (it is drawn at full height), the counts are on a log scale
+ * (a fraction of 1e-6 is the floor, one subsampled pixel is about 2.5e-5) and the brightness axis is cut where the last pixels are (`shown` bins of
+ * the 64, with a margin), so the planet's own brightness fills the plot.
+ */
+const FLOOR = 1e-6
+const logv = (b: number) => Math.max(0, Math.log10(Math.max(b, FLOOR) / FLOOR))
+function planetView(series: number[][]): { shown: number; max: number } {
+  const n = series[0]?.length ?? 0
+  let hi = 1
+  for (const s of series) for (let i = n - 1; i >= 1; i--) if (s[i] > 1e-5) { hi = Math.max(hi, i); break }
+  const shown = Math.min(n, Math.max(8, Math.ceil(hi * 1.25) + 2))
+  let max = 1e-6
+  for (const s of series) for (let i = 1; i < shown; i++) max = Math.max(max, logv(s[i]))
+  return { shown, max }
+}
+/** How much of full scale the planet's histogram shows, as a percentage (for the caption). */
+export function planetScalePct(bins: number[], rgb?: number[][] | null): number {
+  const series = rgb && rgb.length === 3 && rgb[0].length ? rgb : [bins]
+  return Math.round((planetView(series).shown / (series[0].length || 1)) * 100)
 }
 
 /**
  * The bars of a histogram: a single blue-grey series for a mono camera; for a colour camera three overlaid curves (red, green, blue)
  * with a stroke so they read in sunlight, and a marker at the right edge for every channel that clips.
  */
-export function HistPlot({ bins, rgb, clipped, className, hidden }: { bins: number[]; rgb?: number[][] | null; saturatedRgb?: number[] | null; clipped: boolean; className?: string; hidden?: boolean }) {
+export function HistPlot({ bins, rgb, clipped, className, hidden, planet }: { bins: number[]; rgb?: number[][] | null; saturatedRgb?: number[] | null; clipped: boolean; className?: string; hidden?: boolean; /** the planet's view: the sky left out, log counts, the brightness axis cut where the planet's pixels end */ planet?: boolean }) {
   const a11y = hidden ? { 'aria-hidden': true as const } : { role: 'img' as const, 'aria-label': rgb ? 'Histogram of pixel brightness per colour channel' : 'Histogram of pixel brightness' }
   if (rgb && rgb.length === 3 && rgb[0].length) {
-    const max = Math.max(...rgb.flat().map(Math.sqrt), 1e-6)
+    const pv = planet ? planetView(rgb) : null
+    const max = pv ? pv.max : Math.max(...rgb.flat().map(Math.sqrt), 1e-6)
     return (
       <svg className={`${className ?? ''} hist-rgb`.trim()} viewBox="0 0 100 30" preserveAspectRatio="none" data-testid="hist-rgb" {...a11y}>
-        {CH.map((c, i) => <path key={c.k} d={area(rgb[i], max)} fillOpacity={0.3} style={{ fill: c.fill, stroke: c.fill }} strokeWidth={2} strokeDasharray={c.dash} strokeLinecap="round" vectorEffect="non-scaling-stroke" data-channel={c.k} />)}
+        {CH.map((c, i) => <path key={c.k} d={area(pv ? rgb[i].slice(0, pv.shown) : rgb[i], max, !!pv)} fillOpacity={0.3} style={{ fill: c.fill, stroke: c.fill }} strokeWidth={2} strokeDasharray={c.dash} strokeLinecap="round" vectorEffect="non-scaling-stroke" data-channel={c.k} />)}
       </svg>
     )
   }
-  const max = Math.max(...bins.map(Math.sqrt), 1e-6)
-  const w = 100 / bins.length
+  const pv = planet ? planetView([bins]) : null
+  const shownBins = pv ? bins.slice(0, pv.shown) : bins
+  const max = pv ? pv.max : Math.max(...bins.map(Math.sqrt), 1e-6)
+  const w = 100 / shownBins.length
   return (
     <svg className={className} viewBox="0 0 100 30" preserveAspectRatio="none" {...a11y}>
-      {bins.map((b, i) => {
-        const h = (Math.sqrt(b) / max) * 30
-        const last = i === bins.length - 1
+      {shownBins.map((b, i) => {
+        const h = Math.min(30, ((pv ? logv(b) : Math.sqrt(b)) / max) * 30)
+        const last = !pv && i === bins.length - 1
         return <rect key={i} x={i * w} y={30 - h} width={w * 0.9} height={h} style={{ fill: last && clipped ? 'var(--bad)' : 'var(--hist-m)' }} />
       })}
     </svg>
@@ -55,7 +81,8 @@ export function Histogram({ bins, saturated, rgb, saturatedRgb, planetClip }: { 
   const which = clipText(saturatedRgb)
   return (
     <div className="hist">
-      <HistPlot bins={bins} rgb={rgb} saturatedRgb={saturatedRgb} clipped={clipped} />
+      <HistPlot bins={bins} rgb={rgb} saturatedRgb={saturatedRgb} clipped={clipped} planet={!!planetClip} />
+      {planetClip && <div className="hint-text hist-scale">The planet's pixels only: brightness from 0 to {planetScalePct(bins, rgb)}% of full scale, counts on a log scale. The black sky is the tall bar at the left.</div>}
       {rgb && saturatedRgb && (
         <div className="hist-clip" aria-hidden="true">
           {CH.map((c, i) => (saturatedRgb[i] ?? 0) > 0.001 && <b key={c.k} data-clip={c.k} style={{ background: c.fill }}>{c.k}</b>)}

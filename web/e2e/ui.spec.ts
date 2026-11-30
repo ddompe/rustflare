@@ -1003,6 +1003,23 @@ test.describe('use profiles: the words and the enabled tools follow what is imag
 
 test.describe('colour histogram', () => {
   const status = async (page: Page) => (await (await page.request.get('/api/status')).json()).camera
+  test('the planet profile leaves the black sky out of the histogram, zooms to the planet and says so', async ({ page }) => {
+    try {
+      await put(page, '/profile', { id: 'planet' })
+      await put(page, '/camera/control', { id: 'sim_scene', value: 3 })
+      await page.goto('/')
+      await page.getByRole('tab', { name: /^Camera/ }).click()
+      await expect(page.getByText(/The planet's pixels only: brightness from 0 to \d+% of full scale, counts on a log scale/)).toBeVisible({ timeout: 15_000 })
+      // on the Sun profile it is the ordinary histogram, with no such caption
+      await put(page, '/camera/control', { id: 'sim_scene', value: 0 })
+      await put(page, '/profile', { id: 'sun_ha' })
+      await expect(page.getByText(/The planet's pixels only/)).toHaveCount(0)
+    } finally {
+      await put(page, '/camera/control', { id: 'sim_scene', value: 0 })
+      await put(page, '/profile', { id: 'sun_ha' })
+    }
+  })
+
   test('a colour camera shows R, G and B curves, with a clipping marker per channel; mono is unchanged', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('tab', { name: /^Camera/ }).click()

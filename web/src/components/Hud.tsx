@@ -220,7 +220,7 @@ export function HudLayer({ status, api, previewFps }: { status: Status | null; a
     out.push(
       <Widget key="hist" id="hist" label="Histogram" w={w('hist')} api={api}
         mini={<span className={clipped ? 'bad-text' : ''}>{clipped ? <>Clip <b className="cv">{clipWord}</b></> : 'No clipping'}</span>}>
-        <HistPlot className="hud-hist" bins={cam.histogram} rgb={cam.histogram_rgb} saturatedRgb={cam.saturated_rgb} clipped={clipped} hidden />
+        <HistPlot className="hud-hist" bins={cam.histogram} rgb={cam.histogram_rgb} saturatedRgb={cam.saturated_rgb} clipped={clipped} planet={status?.profile === 'planet'} hidden />
         <div className={clipped ? 'bad-text' : 'ok'}>{clipped ? `Clipping ${clipWord}` : 'No clipping'}</div>
       </Widget>,
     )
