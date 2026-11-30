@@ -41,6 +41,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/focuser/halt", post(|s| run(s, Command::FocuserHalt)))
         .route("/api/focuser/save-position", post(|s| run(s, Command::FocuserSavePosition)))
         .route("/api/eclipse", put(eclipse_put))
+        .route("/api/eclipse/next", get(eclipse_next))
         .route("/api/focuser/autofocus", post(autofocus_start))
         .route("/api/focuser/autofocus/stop", post(|s| run(s, Command::AutofocusStop)))
         .route("/api/focuser/settings", put(focuser_settings))
@@ -189,6 +190,13 @@ struct EclipseBody { mode: Option<String>, trace: Option<bool> }
 /// Eclipse mode (`auto`, `off`, `force`) and whether a debug trace is collected by itself when an eclipse is possible.
 async fn eclipse_put(s: State<AppState>, Json(b): Json<EclipseBody>) -> Res {
     run(s, Command::SetEclipse { mode: b.mode, trace: b.trace }).await
+}
+
+#[derive(Deserialize)]
+struct EclipseNextQuery { days: Option<f64> }
+/// The next eclipse of the Sun at the site (`?days=` to look ahead, default 800): kind, contact times (UTC Unix seconds), depth and the Sun's height.
+async fn eclipse_next(s: State<AppState>, axum::extract::Query(q): axum::extract::Query<EclipseNextQuery>) -> Res {
+    run(s, Command::EclipseNext { days: q.days.unwrap_or(800.0) }).await
 }
 
 #[derive(Deserialize)]

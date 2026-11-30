@@ -69,6 +69,87 @@ pub fn forecast(unix_secs: f64, latitude_deg: f64, longitude_east_deg: f64) -> F
     }
 }
 
+/// One eclipse as seen from a place: when it starts, how deep it gets and when it ends (Unix seconds, UTC).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct Circumstances {
+    /// `partial`, `total` (the Moon covers the Sun) or `annular` (a ring is left).
+    pub kind: &'static str,
+    /// First contact: the Moon's disc touches the Sun's.
+    pub c1: f64,
+    /// Second and third contact: totality (or the ring) begins and ends. None for a partial eclipse.
+    pub c2: Option<f64>,
+    pub max: f64,
+    pub c3: Option<f64>,
+    /// Fourth contact: the last touch.
+    pub c4: f64,
+    pub max_magnitude: f64,
+    pub max_obscuration: f64,
+    /// The Sun's height above the horizon at the middle, degrees (geometric, no refraction).
+    pub sun_altitude_deg: f64,
+}
+
+impl Circumstances {
+    /// Seconds of totality (or of the ring), when there is any.
+    pub fn totality_s(&self) -> Option<f64> {
+        self.c2.zip(self.c3).map(|(a, b)| b - a)
+    }
+}
+
+/// The next eclipse of the Sun at a place within `days` of `from_unix` that is above the horizon at its middle, with its contact times, or None.
+/// The ephemeris is good to about a minute (see above), so the times are too.
+pub fn next_eclipse(from_unix: f64, days: f64, latitude_deg: f64, longitude_east_deg: f64) -> Option<Circumstances> {
+    let f = |t: f64| forecast(t, latitude_deg, longitude_east_deg);
+    let end = from_unix + days * 86400.0;
+    let mut t = from_unix;
+    while t < end {
+        let now = f(t);
+        let reach = now.sun_radius_deg + now.moon_radius_deg;
+        if now.separation_deg > reach + 0.2 {
+            // the Moon gains at most 0.7 degree an hour on the Sun: jump over the time it cannot have arrived
+            t += ((now.separation_deg - reach - 0.1) / 0.7 * 3600.0).max(600.0);
+            continue;
+        }
+        // near the Sun: the closest approach within the next few hours (the separation is V shaped there)
+        let (mut lo, mut hi) = (t - 3.0 * 3600.0, t + 4.0 * 3600.0);
+        for _ in 0..60 {
+            let (m1, m2) = (lo + (hi - lo) / 3.0, hi - (hi - lo) / 3.0);
+            if f(m1).separation_deg < f(m2).separation_deg { hi = m2 } else { lo = m1 }
+        }
+        let tm = 0.5 * (lo + hi);
+        let at_max = f(tm);
+        let (rs, rm) = (at_max.sun_radius_deg, at_max.moon_radius_deg);
+        let (alt, _) = {
+            let (ra, dec) = solar::sun_equatorial(tm);
+            solar::alt_az(ra, dec, tm, latitude_deg, longitude_east_deg)
+        };
+        if at_max.separation_deg >= rs + rm || alt <= 0.0 {
+            t = tm + 6.0 * 3600.0; // no eclipse here, or the Sun is down at its middle
+            continue;
+        }
+        // the times the separation crosses a radius sum (contacts 1 and 4) or a radius difference (2 and 3)
+        let crossing = |from: f64, to: f64, inner: bool| -> f64 {
+            let g = |t: f64| { let x = f(t); x.separation_deg - if inner { (x.moon_radius_deg - x.sun_radius_deg).abs() } else { x.sun_radius_deg + x.moon_radius_deg } };
+            let (mut a, mut b) = (from, to); // g(a) and g(b) have opposite signs
+            let ga = g(a);
+            for _ in 0..50 {
+                let m = 0.5 * (a + b);
+                if (g(m) > 0.0) == (ga > 0.0) { a = m } else { b = m }
+            }
+            0.5 * (a + b)
+        };
+        let c1 = crossing(tm - 5.0 * 3600.0, tm, false);
+        let c4 = crossing(tm, tm + 5.0 * 3600.0, false);
+        let inner = (rm - rs).abs();
+        let (kind, c2, c3) = if at_max.separation_deg < inner {
+            (if rm >= rs { "total" } else { "annular" }, Some(crossing(c1, tm, true)), Some(crossing(tm, c4, true)))
+        } else {
+            ("partial", None, None)
+        };
+        return Some(Circumstances { kind, c1, c2, max: tm, c3, c4, max_magnitude: at_max.magnitude, max_obscuration: at_max.obscuration, sun_altitude_deg: alt });
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +162,44 @@ mod tests {
         let doy = (153 * m2 + 2) / 5 + d - 1;
         let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
         ((era * 146097 + doe - 719468) as f64) * 86400.0 + h * 3600.0
+    }
+
+    /// Published contact times for Dallas (32.777 N, 96.797 W) on 2024-04-08, in CDT = UTC - 5: partial begins 12:23:18, totality 13:40:43 to 13:44:34
+    /// with the middle at 13:42:39, partial ends 15:02:41.
+    #[test]
+    fn the_contact_times_at_dallas_in_2024_are_found_to_about_a_minute() {
+        let c = next_eclipse(unix(2024, 3, 1, 0.0), 60.0, 32.777, -96.797).expect("an eclipse");
+        let utc = |h: f64, m: f64, sec: f64| unix(2024, 4, 8, 0.0) + (h * 3600.0 + m * 60.0 + sec);
+        let want = [(c.c1, utc(17.0, 23.0, 18.0), "c1"), (c.c2.unwrap(), utc(18.0, 40.0, 43.0), "c2"), (c.max, utc(18.0, 42.0, 39.0), "max"), (c.c3.unwrap(), utc(18.0, 44.0, 34.0), "c3"), (c.c4, utc(20.0, 2.0, 41.0), "c4")];
+        for (got, want, name) in want {
+            eprintln!("{name}: {:+.0} s from the published time", got - want);
+            assert!((got - want).abs() < 120.0, "{name} is {:+.0} s from the published time", got - want);
+        }
+        assert_eq!(c.kind, "total");
+        let tot = c.totality_s().unwrap();
+        eprintln!("totality {tot:.0} s (published 231 s)");
+        assert!((tot - 231.0).abs() < 40.0, "totality {tot} s");
+    }
+
+    /// 2027-08-02: the longest totality of the century (6 min 23 s) at 25.507 N 33.160 E, greatest eclipse about 10:07:50 UTC.
+    #[test]
+    fn a_six_minute_totality_is_found_where_the_2027_eclipse_is_longest() {
+        let c = next_eclipse(unix(2027, 7, 1, 0.0), 60.0, 25.507, 33.160).expect("an eclipse");
+        eprintln!("2027: {} {:.0} s, middle {:+.0} s from 10:07:50", c.kind, c.totality_s().unwrap_or(0.0), c.max - (unix(2027, 8, 2, 0.0) + 10.0 * 3600.0 + 7.0 * 60.0 + 50.0));
+        assert_eq!(c.kind, "total");
+        let tot = c.totality_s().unwrap();
+        assert!((tot - 383.0).abs() < 40.0, "totality {tot} s, published about 383");
+        assert!((c.max - (unix(2027, 8, 2, 0.0) + 10.0 * 3600.0 + 7.0 * 60.0 + 50.0)).abs() < 180.0);
+    }
+
+    #[test]
+    fn no_eclipse_is_found_where_there_is_none_and_the_search_is_quick() {
+        // London on 2024-04-08 is outside the path (a partial eclipse is not visible there: the Moon's shadow misses it by far)
+        assert!(next_eclipse(unix(2024, 4, 1, 0.0), 14.0, 51.5, -0.1).is_none());
+        let t0 = std::time::Instant::now();
+        let c = next_eclipse(unix(2026, 12, 1, 0.0), 400.0, 40.0, -3.7);
+        assert!(t0.elapsed().as_secs_f64() < 2.0, "a year of search took {:?}", t0.elapsed());
+        eprintln!("next from mid-latitude Spain: {:?}", c.map(|c| (c.kind, c.max_obscuration)));
     }
 
     #[test]

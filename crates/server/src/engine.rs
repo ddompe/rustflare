@@ -140,6 +140,8 @@ pub enum Command {
     AutofocusStop,
     /// Eclipse mode (`auto`, `off`, `force`) and the automatic eclipse trace.
     SetEclipse { mode: Option<String>, trace: Option<bool> },
+    /// The next eclipse of the Sun at the site within `days` that is above the horizon at its middle, with its contact times (good to about a minute).
+    EclipseNext { days: f64 },
     /// Settings the focuser keeps; fields left out stay as they are. `position` calls the current position that number (a new zero).
     FocuserSettings { max_step: Option<u32>, backlash: Option<u32>, reverse: Option<bool>, beep: Option<bool>, position: Option<u32> },
     OpenCamera { driver: String, id: String },
@@ -1699,6 +1701,15 @@ impl Engine {
                 self.refresh_eclipse_settings();
                 self.publish();
                 Ok(json!({ "mode": self.eclipse_mode, "trace": self.eclipse_trace }))
+            }
+            Command::EclipseNext { days } => {
+                let st = self.site.ok_or("the site is not set (More, Site): the eclipse times need to know where you are")?;
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+                let days = days.clamp(1.0, 3700.0);
+                Ok(match rustflare_tracking::eclipse::next_eclipse(now, days, st.latitude, st.longitude) {
+                    Some(c) => json!({ "found": true, "kind": c.kind, "c1": c.c1, "c2": c.c2, "max": c.max, "c3": c.c3, "c4": c.c4, "totality_s": c.totality_s(), "magnitude": c.max_magnitude, "obscuration": c.max_obscuration, "sun_altitude_deg": c.sun_altitude_deg, "accuracy_s": 60, "now": now }),
+                    None => json!({ "found": false, "searched_days": days, "now": now }),
+                })
             }
             Command::AutofocusStop => {
                 if self.autofocus.is_none() { return Err("autofocus is not running".into()); }

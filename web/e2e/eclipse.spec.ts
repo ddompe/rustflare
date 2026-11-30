@@ -64,6 +64,7 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     await stopCapture(page)
     await page.request.put('/api/eclipse', { data: { mode: 'auto', trace: true } })
     await page.request.put('/api/session-log', { data: { enabled: false } })
+    await page.request.put('/api/ui', { data: { key: 'eclipse.checklist', value: {} } }) // the ticks are kept on the Pi: none left for the next test
     await page.request.post('/api/notices/ack', { data: {} }) // the trace notice would stay on the status bar for the tests after this one
   })
   const status = async (page: import('@playwright/test').Page) => (await (await page.request.get('/api/status')).json()) as { sun: { pos: { x: number; y: number }; radius: number } | null; occluder: { x: number; y: number; r: number; predicted: boolean } | null }
@@ -160,5 +161,37 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     await expect.poll(async () => ((await status(page)) as any).eclipse_settings.trace).toBe(false)
     await page.request.put('/api/session-log', { data: { enabled: false } })
     await page.request.put('/api/eclipse', { data: { mode: 'auto', trace: true } })
+  })
+
+  test('More, Eclipse: the next eclipse at the site, the checklist, and ticks that are kept', async ({ page }) => {
+    test.setTimeout(60_000)
+    // a place with an eclipse in the next years whatever the date (the equator at the prime meridian: no real place)
+    expect((await page.request.put('/api/site', { data: { latitude: 25.5, longitude: 33.16 } })).ok()).toBe(true)
+    await page.request.put('/api/ui', { data: { key: 'eclipse.checklist', value: {} } })
+    await page.goto('/')
+    await page.getByRole('tab', { name: /^More/ }).click()
+    const sect = page.locator("[data-tour='more-eclipse']")
+    if (!(await sect.evaluate((el) => (el as HTMLDetailsElement).open))) await sect.locator('summary').click()
+    await expect(page.getByRole('heading', { name: 'Next eclipse at your site' })).toBeVisible()
+    await expect(page.getByText(/(Total|Annular|Partial) eclipse, in \d+ days?/)).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByText('First contact', { exact: true })).toBeVisible()
+    await expect(page.getByText(/Good to about a minute/)).toBeVisible()
+    // what the app checks itself
+    const list = page.getByRole('list', { name: 'Eclipse checklist' })
+    await expect(list.getByText('The site is set.')).toBeVisible()
+    await expect(list.getByText('Eclipse mode is auto.')).toBeVisible()
+    await expect(list.getByText(/The debug trace will start by itself/)).toBeVisible()
+    // what only the owner can say: ticks, kept on the Pi
+    const plan = list.getByRole('checkbox', { name: /Exposure and gain are decided/ })
+    await expect(plan).not.toBeChecked()
+    await plan.click()
+    await expect(plan).toBeChecked()
+    await page.waitForTimeout(800) // the setting is saved a moment after it changes
+    await page.reload()
+    await page.getByRole('tab', { name: /^More/ }).click()
+    if (!(await sect.evaluate((el) => (el as HTMLDetailsElement).open))) await sect.locator('summary').click()
+    await expect(page.getByRole('list', { name: 'Eclipse checklist' }).getByRole('checkbox', { name: /Exposure and gain are decided/ })).toBeChecked()
+    await page.getByRole('button', { name: /Clear my ticks/ }).click()
+    await expect(page.getByRole('list', { name: 'Eclipse checklist' }).getByRole('checkbox', { name: /Exposure and gain are decided/ })).not.toBeChecked()
   })
 })
