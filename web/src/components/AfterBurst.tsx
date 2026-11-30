@@ -52,6 +52,7 @@ export function AfterBurst({ status, nFrames, frameBytes, burstSecs, everySecs, 
         ))}
       </div>
       {noStack && <div className="gate-why hint-text" role="note">{noStack}</div>}
+      {!noStack && stacking && sc && !sc.enabled && <div className="gate-why hint-text" role="note">Stacking is switched off (Stacker settings, below), so each burst is written as video and not stacked. Switch it on there to stack from memory.</div>}
       {stacking && (
         <div className="grid2">
           <Field label="Keep best (%): stacked from memory">{(id) => <input id={id} inputMode="decimal" value={keep} onChange={(e) => setKeep(e.target.value)} onBlur={() => { const v = parseFloat(keep); if (v !== a.stack_keep_percent) void set({ stack_keep_percent: v }) }} />}</Field>
