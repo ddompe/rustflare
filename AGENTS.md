@@ -13,7 +13,7 @@ scripts/smoke.sh ./target/release/rustflare-server ./data-smoke
 scripts/sim/<scenario>.sh                         # multi-step scenarios on the simulators, see scripts/sim/README.md
 ```
 
-CI (`.github/workflows/ci.yml`) runs the unit tests, the web build, the smoke test, the Playwright tests and the arm64 package build. A change is not done until those pass. A release is a pushed tag `vX.Y.Z` (`release.yml`); `scripts/pi-deploy.sh` installs a **local build** (version `X.Y.Z+dev...`, shown as `(local <commit>)` in the status bar) and is not a release.
+CI (`.github/workflows/ci.yml`) runs the unit tests, the two real-time eclipse simulations (on a pull request only when the tracking, the simulators, the engine or the guiding changed; always on main), the smoke test, the Playwright tests (four shards) and the arm64 package build side by side after building the app once: about 8 minutes. The job `CI passed` is the one name for all of them. A change is not done until those pass. A release is a pushed tag `vX.Y.Z` (`release.yml`); `scripts/pi-deploy.sh` installs a **local build** (version `X.Y.Z+dev...`, shown as `(local <commit>)` in the status bar) and is not a release.
 
 ## Rules that are easy to break
 
