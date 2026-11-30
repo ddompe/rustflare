@@ -84,7 +84,7 @@ echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=arm64] https://ddomp
 sudo apt update && sudo apt install rustflare
 ```
 
-Then open `http://<pi-name>.local:8080/`. For HTTPS and a password see [docs/guide/phone-setup.md](docs/guide/phone-setup.md). Details in [docs/guide/getting-started.md](docs/guide/getting-started.md); how to use it in the [tour of the screen](docs/guide/screen.md).
+Then open `http://<pi-name>.local:8080/`. The step by step from a blank card is the [installation guide](docs/guide/install.md); for HTTPS, the certificate on an iPhone or Android phone, the Home Screen app and a password see [docs/guide/phone-setup.md](docs/guide/phone-setup.md). Details in [docs/guide/getting-started.md](docs/guide/getting-started.md); how to use it in the [tour of the screen](docs/guide/screen.md).
 
 ## Status
 

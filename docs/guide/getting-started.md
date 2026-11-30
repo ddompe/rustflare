@@ -10,6 +10,8 @@ RustFlare runs on a Raspberry Pi at the telescope. You install it once, then con
 
 ## Install on the Pi
 
+The full walkthrough, from a blank card, is the [Installation guide](install.md) (it also covers the signed apt repository, which makes updates one command). In short:
+
 Download the package from the [latest release](https://github.com/ddompe/rustflare/releases/latest) and install it:
 
 ```sh

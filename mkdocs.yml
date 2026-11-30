@@ -4,6 +4,7 @@ docs_dir: docs
 nav:
   - Home: index.md
   - User guide:
+      - Installation guide: guide/install.md
       - Getting started: guide/getting-started.md
       - The screen: guide/screen.md
       - Guided walkthrough: guide/walkthrough.md
@@ -13,7 +14,7 @@ nav:
       - Track tab: guide/track.md
       - Record tab: guide/record.md
       - More tab: guide/more.md
-      - Phone setup: guide/phone-setup.md
+      - Phone setup (HTTPS, Home Screen app): guide/phone-setup.md
       - Field networking: guide/hotspot.md
       - Setting up the Pi: guide/pi-setup.md
       - Stacking: guide/stacking.md
