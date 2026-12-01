@@ -21,6 +21,16 @@
 
 **RustFlare is a small observatory computer for the Sun, the Moon and the planets.** It lives next to the telescope, on a Raspberry Pi or an x86 mini PC or laptop, and you run it from the browser on your phone: find the target, centre it, hold it there, record, and look at the result, without a keyboard or a Windows PC at the scope. It began as a solar tool and the Sun is still the best-supported target.
 
+**Contents:** [Who it is for](#who-it-is-for) · [Why it exists](#why-it-exists) · [A session, step by step](#a-session-step-by-step) · [What you get](#what-you-get) · [How it differs](#how-it-differs-from-other-projects) · [What you need](#what-you-need) · [Install](#install) · [Status](#status) · [Try it without hardware](#try-it-without-hardware) · [Documentation](#documentation) · [Support](#support-the-project)
+
+## Who it is for
+
+- You image the **Sun** (H-alpha or white light), the **Moon** or the **planets** with a small astronomy camera and a motorised mount, and you would rather stand next to the telescope with a phone than sit at a laptop.
+- You want **raw recordings** you can process in the stacker of your choice, and a way to **keep the target centred** while you record.
+- You are comfortable installing a package on a small Linux computer, or following the guide to do so. No programming is needed to use it.
+
+It is not for deep-sky imaging (no plate solving, no star guiding): see [how it differs](#how-it-differs-from-other-projects).
+
 ## Why it exists
 
 Most astronomy control software is built for deep-sky imaging: long exposures, plate solving, guide stars. The Sun has none of that. It is enormous and bright, there are no stars to solve against in the daytime, the seeing changes the picture every few milliseconds, and what you want is thousands of short frames, kept raw, to be stacked afterwards. A tracker has to follow the *disc* it sees, not a star, and clouds, shadows and a hand over the lens must not send the mount somewhere else.
@@ -34,6 +44,34 @@ RustFlare is built around that:
 - **A screen that does not move.** The page never scrolls and the picture keeps its size: anything that comes and goes is a chip on the picture, so a thumb never lands on a different button than it aimed at. A profile (Sun in H-alpha or white light, Moon, Planet) adapts the words and the defaults; what does not apply is greyed with its reason, never hidden.
 - **Honest about what is proven.** Every driver has simulators and mock-port tests, and CI runs the whole thing, browser included, without hardware. What has been run on a real device and what has not is listed in the [hardware checklist](docs/project/hardware-checklist.md), and anything unverified says so in the app and the docs.
 
+## A session, step by step
+
+This is what a first session looks like. Each step is a tab or a strip on the one screen; a guided tour walks a first-time user through them.
+
+1. **Set up (once).** Pick a *profile* (what you are imaging), describe your *optical setup* (telescope, Barlow or reducer, camera) and your *site*. A "Set up N of 5" strip tracks what is left. [Getting started](docs/guide/getting-started.md), [Profiles](docs/guide/profiles.md)
+2. **Connect.** Open the camera and the mount (*Find my mount* asks each serial port which one answers), and let the Pi send the time and place to the mount if it needs it. [Aim](docs/guide/aim.md)
+3. **Aim.** *Go to Sun* (or the Moon, Mars, Jupiter, Saturn) slews from your site and the computer's clock and switches on tracking at the right rate. Centre with the slew pad and the centring aids. [Aim](docs/guide/aim.md)
+4. **Hold.** Calibrate once, then turn on guiding: it follows the disc and corrects slow drift only. [Track](docs/guide/track.md)
+5. **Focus and expose.** Focus assist gives a sharpness score and history, with an electronic focuser and autofocus where you have one; the histogram, the stretch and the prominence view help you set the exposure. [Camera](docs/guide/camera.md)
+6. **Record.** Single frames, a sequence or scheduled bursts ("100 frames every 30 s") as SER, PNG or FITS, with darks and flats if you take them. *After each burst* you choose to keep the video, stack it, or both. [Record](docs/guide/record.md), [Recording modes](docs/guide/recording-modes.md), [Stacking](docs/guide/stacking.md)
+7. **Look and download.** The **Files** room shows stacks as thumbnails, checks recordings (frame count, measured fps, *mostly dark*, *incomplete*), and downloads a file or a whole folder from the phone.
+8. **Put it away.** Send the mount home, eject the drive safely, and optionally power the computer off when the last recording ends. If something goes wrong: [Troubleshooting](docs/guide/troubleshooting.md).
+
+## What you get
+
+| When you are... | RustFlare gives you |
+|---|---|
+| **Aiming** | Go to the Sun, Moon and four planets; a slew pad with speeds from the mount; home and search home; the state the mount itself reports; mount time and place check and sync |
+| **Holding the target** | Disc, partial disc and surface-feature tracking; automatic calibration of both axes; a gentle drift-only guider with an error graph; recovery after a camera or mount drops |
+| **Setting up the camera** | Exposure, gain, offset, 8 or 16 bit, a frame-size (ROI) choice for higher frame rates, a histogram per colour, temperature, the cooler, fan and anti-dew heater of cooled ZWO cameras, darks and flats |
+| **Focusing** | Focus assist for the Sun and for planets, an electronic focuser (ZWO EAF; a beta Gemini driver), autofocus, and a saved in-focus position per optical setup |
+| **Recording** | SER, PNG and FITS; single frames, sequences, scheduled bursts, HDR lanes and prominence lanes; a RAM buffer; FAT32-safe file splitting; a safe-eject button; folders and a `catalog.json` that explain themselves |
+| **Stacking** | A multi-point, low-priority stacker; keep best frames, with flats and darks; stacks as thumbnails and re-stack from the Files room |
+| **Running it** | Signed apt updates; a field Wi-Fi hotspot; password and HTTPS; a battery and power monitor that stops and saves a recording before a laptop runs flat, and warns a Pi of a weak supply; keep-awake while recording |
+| **Working with others** | A documented HTTP API with an OpenAPI description and a small MCP server, so scripts and assistants can read state and, with permission, act |
+
+The complete list is in [What it does](docs/guide/features.md).
+
 ## How it differs from other projects
 
 | | |
@@ -43,13 +81,18 @@ RustFlare is built around that:
 | **Stackers and processors** (AutoStakkert, Siril, PIPP) | RustFlare records files these tools open, and includes its own stacker for a quick result at the telescope. For your best final image, use whichever stacker you prefer on the raw recordings. |
 | **Vidoxide** | RustFlare borrows ideas and code from it ([NOTICE.md](NOTICE.md)); RustFlare is a headless server with a web interface, mount control, disc tracking and a stacker. |
 
-It is open source (MIT), written in Rust (server) and React (interface), has a documented HTTP API with an OpenAPI description, and a small [MCP server](docs/reference/agents.md) so an assistant can read the state and, with permission, help run a session.
+It is open source (MIT), written in Rust (server) and React (interface), has a documented HTTP API with an OpenAPI description, and a small [MCP server](docs/reference/agents.md).
 
-## What you can do with it
+## What you need
 
-Go to the Sun, the Moon or a planet and track it; follow and guide on the disc; focus with an electronic focuser; record single frames, sequences and scheduled bursts as SER, PNG or FITS; take darks and flats; stack; manage and download the files from the phone. The full list is in [What it does](docs/guide/features.md).
+- **A computer for the telescope:** a **Raspberry Pi 5** (a Pi 4 works; 8 GB is best if you stack) with the official power supply and cooling, **or** an **x86-64 Linux computer** (a mini PC, an old laptop, a virtual machine) with Debian 12 or Ubuntu 22.04 or newer.
+- **A camera:** Player One or ZWO ASI (USB 3 for full speed). The built-in simulators let you try everything without one.
+- **A mount** (optional, for tracking): ZWO AM3 family (USB or Bluetooth), iOptron CEM70 and HAE69C, OnStep controllers, or a beta Sky-Watcher driver.
+- **A focuser** (optional): ZWO EAF, or a beta Gemini driver.
+- **A drive for the recordings:** a USB stick or SSD (not the Pi's SD card).
+- **A phone, tablet or computer** on the same network, or the Pi's own field hotspot.
 
-**Equipment:** mounts ZWO AM3 family (USB or Bluetooth), iOptron CEM70 and HAE69C, OnStep controllers, a beta Sky-Watcher driver; cameras Player One and ZWO ASI; focusers ZWO EAF and a beta Gemini driver; and simulators for everything, so you can try it with nothing connected.
+More in [Hardware](docs/reference/hardware.md).
 
 ## Install
 
