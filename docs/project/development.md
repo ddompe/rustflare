@@ -19,10 +19,11 @@ python3 scripts/test_rustflare_mcp.py        # the MCP server for agents, agains
 cargo build --release -p rustflare-server
 scripts/smoke.sh ./target/release/rustflare-server ./data-smoke   # e2e on simulators
 
-# cross-compile the Raspberry Pi package (arm64 .deb) on any machine:
-#   rustup target add aarch64-unknown-linux-gnu
+# cross-compile the packages on any machine: the Raspberry Pi's (arm64, the default) and an x86-64 Linux computer's (amd64):
+#   rustup target add aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
 #   cargo install --locked cargo-zigbuild cargo-deb      (+ zig: https://ziglang.org/download/)
 scripts/build-deb.sh                      # -> dist/rustflare_<version>-1_arm64.deb, dist/SHA256SUMS
+scripts/build-deb.sh --arch amd64         # -> dist/rustflare_<version>-1_amd64.deb (SHA256SUMS then covers both); glibc 2.35 for both
 scp dist/rustflare_*_arm64.deb pi@<pi>:/tmp/ && ssh pi@<pi> 'sudo apt install -y /tmp/rustflare_*_arm64.deb'
 SMOKE_URL=http://<pi>:8080 scripts/smoke.sh     # end-to-end test against the running Pi
 
@@ -52,8 +53,8 @@ All browser tests share one server and one data folder, so each starts from `res
 ## Releasing
 
 1. Bump `version` under `[workspace.package]` in `Cargo.toml`, commit.
-2. `git tag vX.Y.Z && git push origin vX.Y.Z`. `release.yml` checks the tag equals the Cargo version, builds the arm64 package and publishes the release with `SHA256SUMS`.
-3. On the Pi: download the new `.deb` and `SHA256SUMS`, then `sudo apt install ./rustflare_*_arm64.deb`, or `sudo apt upgrade` when the Pi uses the signed apt repository.
+2. `git tag vX.Y.Z && git push origin vX.Y.Z`. `release.yml` checks the tag equals the Cargo version, builds the arm64 and the amd64 packages and publishes the release with one `SHA256SUMS`.
+3. On the Pi or the Linux computer: download the new `.deb` for the architecture and `SHA256SUMS`, then `sudo apt install ./rustflare_*_$(dpkg --print-architecture).deb`, or `sudo apt upgrade` when it uses the signed apt repository.
 
 **Local builds and releases are different things.** `scripts/pi-deploy.sh user@host` builds the package from your checkout (`scripts/build-deb.sh`, version `X.Y.Z+dev<date>.<commit>`, which sorts above the release it is based on) and installs it, and refuses while the Pi is recording unless `--force`. A local build shows `X.Y.Z (local <commit>)` at the right of the status bar (`status.version`); a release built by `release.yml` shows the plain version. Only a pushed tag makes a release; nobody should release from a local build.
 

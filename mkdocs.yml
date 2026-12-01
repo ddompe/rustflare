@@ -6,6 +6,7 @@ nav:
   - User guide:
       - Installation guide: guide/install.md
       - Getting started: guide/getting-started.md
+      - A Linux computer, mini PC or laptop: guide/linux-computer.md
       - The screen: guide/screen.md
       - Guided walkthrough: guide/walkthrough.md
       - Glossary: guide/glossary.md

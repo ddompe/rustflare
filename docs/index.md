@@ -4,7 +4,7 @@
 
 *One cycle of a prominence recording, straight from a RustFlare session in H-alpha (colour added for display): the disc lane (left) and the long-exposure lane with the coronagraph mask (right).*
 
-RustFlare is headless solar and planetary imaging for a Raspberry Pi (planetary includes the Moon; the Sun is the best-supported target). It runs next to your telescope and you control it from the web browser on your phone: live view, Go to the Sun, Moon or a planet, tracking and guiding, and recording in SER, FITS or PNG.
+RustFlare is headless solar and planetary imaging for a Raspberry Pi or an x86-64 Linux computer (a mini PC, a laptop, a virtual machine) (planetary includes the Moon; the Sun is the best-supported target). It runs next to your telescope and you control it from the web browser on your phone: live view, Go to the Sun, Moon or a planet, tracking and guiding, and recording in SER, FITS or PNG.
 
 This site has three parts.
 
@@ -13,6 +13,7 @@ This site has three parts.
 For the person using the app at the telescope. Task by task, in plain language. The screenshots on the tab pages are from 2026-11-21 and are older than the text.
 
 - [Getting started](guide/getting-started.md): install on the Pi and connect from the phone
+- [A Linux computer, a mini PC, a laptop or a virtual machine](guide/linux-computer.md): what differs from a Pi
 - [The screen](guide/screen.md): the live view, the Tools sheet, overlays, the Start strip and **Hide controls**
 - The tabs: [Camera](guide/camera.md), [Focus](guide/camera.md#focus-assist), [Aim](guide/aim.md), [Track](guide/track.md), [Record](guide/record.md), [More](guide/more.md)
 - [What are you imaging (profiles)](guide/profiles.md): Sun, Moon, planets

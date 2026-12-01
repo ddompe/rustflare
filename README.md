@@ -19,7 +19,7 @@
   <sub>One cycle of a prominence recording, straight from a RustFlare session in H-alpha (colour added for display): the disc lane (left) and the long-exposure lane with the coronagraph mask (right).</sub>
 </p>
 
-Headless, web-controlled **solar and planetary imaging** in Rust (planetary includes the Moon). Run it on a Raspberry Pi next to the telescope, open a web page from your phone or laptop (an iPhone Home Screen app works well), and take the Sun (or the Moon, or a planet) from "where is it?" to a saved recording without a keyboard. It began as a solar tool and the Sun is still the best-supported target. The installed version is shown in the corner of the status bar.
+Headless, web-controlled **solar and planetary imaging** in Rust (planetary includes the Moon). Run it on a Raspberry Pi, or on an x86 mini PC, laptop or virtual machine running Linux, next to the telescope, open a web page from your phone or laptop (an iPhone Home Screen app works well), and take the Sun (or the Moon, or a planet) from "where is it?" to a saved recording without a keyboard. It began as a solar tool and the Sun is still the best-supported target. The installed version is shown in the corner of the status bar.
 
 ## Features
 
@@ -67,21 +67,23 @@ Headless, web-controlled **solar and planetary imaging** in Rust (planetary incl
 
 Based on ideas and code from [Vidoxide](https://github.com/GreatAttractor/vidoxide) (MIT), see [NOTICE.md](NOTICE.md).
 
-## Install on a Raspberry Pi
+## Install on a Raspberry Pi or a Linux computer
+
+A package for the **Raspberry Pi (arm64)** and one for an **x86-64 Linux computer (amd64)**: Debian 12 or Ubuntu 22.04 or newer, Raspberry Pi OS Bookworm or newer. A mini PC, a laptop or a virtual machine: see [docs/guide/linux-computer.md](docs/guide/linux-computer.md) (the amd64 package is tested in clean Debian and Ubuntu containers, not yet with equipment).
 
 From a release package:
 
 ```sh
 # https://github.com/ddompe/rustflare/releases/latest
-sudo apt install ./rustflare_*_arm64.deb
-sudo apt install ./rustflare_*_arm64.deb   # later: download the newer .deb and run this again
+sudo apt install ./rustflare_*_$(dpkg --print-architecture).deb
+sudo apt install ./rustflare_*_$(dpkg --print-architecture).deb   # later: download the newer .deb and run this again
 ```
 
 Or from the signed apt repository (see [docs/guide/updating.md](docs/guide/updating.md)):
 
 ```sh
 curl -fsSL https://ddompe.github.io/rustflare/rustflare.gpg | sudo tee /usr/share/keyrings/rustflare.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=arm64] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
+echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=$(dpkg --print-architecture)] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
 sudo apt update && sudo apt install rustflare
 ```
 

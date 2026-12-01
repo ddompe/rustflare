@@ -1,10 +1,10 @@
 # Getting started
 
-RustFlare runs on a Raspberry Pi at the telescope. You install it once, then control it from a phone or computer browser on the same network.
+RustFlare runs on a computer at the telescope: a **Raspberry Pi**, or an **x86-64 Linux computer** (a mini PC, a laptop, a virtual machine: see [A Linux computer](linux-computer.md)). You install it once, then control it from a phone or computer browser on the same network.
 
 ## What you need
 
-- A Raspberry Pi 4 or 5 with Raspberry Pi OS (64-bit, Bookworm or newer), on your network.
+- A Raspberry Pi 4 or 5 with Raspberry Pi OS (64-bit, Bookworm or newer), **or** an x86-64 Linux computer with Debian 12 or Ubuntu 22.04 or newer, on your network.
 - A supported camera and, optionally, a mount (see [Hardware](../reference/hardware.md)). You can try everything without hardware, see [below](#try-it-without-hardware).
 - A phone, tablet or computer on the same Wi-Fi (or the Pi's own [hotspot](hotspot.md)).
 
@@ -15,7 +15,7 @@ The full walkthrough, from a blank card, is the [Installation guide](install.md)
 Download the package from the [latest release](https://github.com/ddompe/rustflare/releases/latest) and install it:
 
 ```sh
-sudo apt install ./rustflare_*_arm64.deb
+sudo apt install ./rustflare_*_$(dpkg --print-architecture).deb      # arm64 on a Pi, amd64 on a PC
 ```
 
 That is the whole install. For a Pi that will run unattended at the telescope, follow [Setting up the Pi](pi-setup.md) once (about ten minutes) and finish with `rustflare-check`. It creates the service, starts it and enables it at boot. To get updates through `apt` instead, set up the [apt repository](updating.md#with-the-signed-apt-repository).

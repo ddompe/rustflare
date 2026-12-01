@@ -1,15 +1,28 @@
 # Installation guide
 
-From a blank memory card to the RustFlare screen on your phone, about twenty minutes. You do this once. Everything runs on a Raspberry Pi at the telescope; you control it from a phone, tablet or computer on the same network.
+From a blank memory card to the RustFlare screen on your phone, about twenty minutes. You do this once. Everything runs on a computer at the telescope, usually a **Raspberry Pi**; you control it from a phone, tablet or computer on the same network.
+
+## Choose your path
+
+| | **Path A: Raspberry Pi** | **Path B: mini PC (NUC), laptop or virtual machine** |
+|---|---|---|
+| Computer | Raspberry Pi 5 (or 4) | any x86-64 PC, Debian 12 or Ubuntu 22.04 or newer |
+| System | Raspberry Pi OS (64-bit), written to a card | Debian or Ubuntu, installed the usual way |
+| Package | `arm64` | `amd64` |
+| Steps | 1, 2, 3, 4, 5, 6 | **1B**, 3, 4, 5B, 6 |
+| Extras | the Pi's supply is monitored | battery, sleep and lid are handled ([details](linux-computer.md)) |
+
+Both install the same program from the same apt repository, and the rest of the guide is shared. Where the paths differ, the step says so.
 
 ## What you need
 
-- A **Raspberry Pi 5** (a Pi 4 works; 8 GB is best if you will stack) with the official 27 W power supply and a fan or active cooler.
-- A **microSD card** (32 GB or more) for the system, and a **USB stick or SSD** for the recordings. Recordings do not belong on the SD card: see [Setting up the Pi](pi-setup.md#1-the-capture-drive).
-- A computer to prepare the card (Windows, macOS or Linux), and your Wi-Fi name and password.
+- **Path A:** a **Raspberry Pi 5** (a Pi 4 works; 8 GB is best if you will stack) with the official 27 W power supply and a fan or active cooler.
+- **Path B:** an **x86-64 computer** that stays on at the telescope (a NUC or similar mini PC, an old laptop, or a virtual machine), with Debian 12 or Ubuntu 22.04 or newer, a network connection and, for a laptop, its mains adapter.
+- A **USB stick or SSD** for the recordings (on a Pi also a **microSD card**, 32 GB or more, for the system). On a Pi recordings do not belong on the SD card: see [Setting up the Pi](pi-setup.md#1-the-capture-drive).
+- Path A: a computer to prepare the card (Windows, macOS or Linux), and your Wi-Fi name and password.
 - A camera and, optionally, a mount ([Hardware](../reference/hardware.md)). You can try everything first on the built-in simulators with nothing connected.
 
-## 1. Put Raspberry Pi OS on the card
+## 1. Put Raspberry Pi OS on the card (path A)
 
 1. Install **Raspberry Pi Imager** from [raspberrypi.com/software](https://www.raspberrypi.com/software/) on your computer.
 2. Choose your Pi model, then the system **Raspberry Pi OS (64-bit)**, then the card.
@@ -24,7 +37,7 @@ From a blank memory card to the RustFlare screen on your phone, about twenty min
 !!! tip
     If you would rather use a cable, plug the Pi into your router with Ethernet and skip the Wi-Fi settings.
 
-## 2. Log in to the Pi
+## 2. Log in to the Pi (path A)
 
 From your computer (on the same network), open a terminal (Windows: PowerShell) and run:
 
@@ -40,13 +53,20 @@ Bring the system up to date once (this takes a few minutes, and you do not do it
 sudo apt update && sudo apt full-upgrade -y
 ```
 
-## 3. Install RustFlare
+## 1B. Prepare the computer (path B)
 
-**From the signed apt repository (recommended: later updates are one command).** On the Pi:
+1. Install **Debian 12 or newer, or Ubuntu 22.04 or newer** (a server install without a desktop is fine and lighter; a desktop is fine too). Give it a **host name** such as `astropi` (the address `astropi.local` on your phone), and set the **time zone**.
+2. Make sure it is on your network, and bring it up to date once: `sudo apt update && sudo apt full-upgrade -y`. For remote login install `openssh-server` and use `ssh <user>@<host name>.local` as in step 2.
+3. Install the extras you need (the program installs the rest itself): `sudo apt install avahi-daemon` for the `.local` name; `libasi` for a ZWO camera (enable Debian *non-free* or Ubuntu *multiverse* first); `bluez` for a Bluetooth mount. The exact commands, and a firewall and `brltty` note, are in [A Linux computer](linux-computer.md#the-dependencies-by-apt).
+4. A **laptop**: keep the adapter plugged in; RustFlare shows the battery and stops and saves a recording before it runs flat. A **virtual machine**: pass the camera's and the mount's USB devices through to it, and use bridged networking ([details](linux-computer.md#a-virtual-machine)).
+
+## 3. Install RustFlare (both paths)
+
+**From the signed apt repository (recommended: later updates are one command).** On the Pi or the Linux computer (the architecture, arm64 or amd64, is filled in for you):
 
 ```sh
 curl -fsSL https://ddompe.github.io/rustflare/rustflare.gpg | sudo tee /usr/share/keyrings/rustflare.gpg >/dev/null
-echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=arm64] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
+echo "deb [signed-by=/usr/share/keyrings/rustflare.gpg arch=$(dpkg --print-architecture)] https://ddompe.github.io/rustflare stable main" | sudo tee /etc/apt/sources.list.d/rustflare.list
 sudo apt update && sudo apt install rustflare
 ```
 
@@ -54,8 +74,10 @@ sudo apt update && sudo apt install rustflare
 
 ```sh
 sha256sum -c SHA256SUMS --ignore-missing     # must print OK for the package
-sudo apt install ./rustflare_*_arm64.deb
+sudo apt install ./rustflare_*_$(dpkg --print-architecture).deb
 ```
+
+(The release has a package for each architecture: the Pi's is `arm64`, a normal PC's is `amd64`; the command above picks yours.)
 
 The package installs the recorder and the stacker as services that start by themselves at every boot, the camera and mount permissions, and the helper commands `rustflare-check`, `rustflare-tls`, `rustflare-hotspot` and `rustflare-user`. If you installed as a normal user, the services run as that user so they can write to the drives the desktop mounts for you.
 
@@ -77,7 +99,7 @@ This creates a small private certificate authority and a certificate for the Pi,
 
 To set a password, see [Phone setup, Password](phone-setup.md#password).
 
-## 5. The drive, the memory and a check
+## 5. The drive, the memory and a check (path A)
 
 Follow [Setting up the Pi](pi-setup.md): the capture drive (on a black USB 2.0 port, the camera on a blue USB 3 port), the RAM buffer for your Pi's memory, and one reboot for the stacker's memory limit. Then:
 
@@ -86,6 +108,10 @@ rustflare-check
 ```
 
 It changes nothing and prints OK, WARN or FAIL for each item, with what to do about a warning. Run it any time something seems off.
+
+## 5B. The drive and a check (path B)
+
+Plug in the recording drive (a USB 3 SSD is fine here; the Pi's USB 2 advice does not apply), select it in *More, Storage* and set the RAM buffer in *More, RAM buffer* (4 to 8 GB on a 16 GB machine). Then run `rustflare-check`, which prints OK, WARN or FAIL for each item. The Pi-specific lines (the supply) only appear where `vcgencmd` exists; a warning about a Pi-only setting can be ignored. More in [A Linux computer](linux-computer.md).
 
 ## 6. Connect the equipment and set up the site
 

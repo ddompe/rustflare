@@ -7,8 +7,9 @@ The status bar at the bottom of the screen shows the last problem (tap it to rea
 ### The camera is not found
 
 - Check the USB cable and port, then look at the camera list in the Camera tab. A Player One or ZWO ASI camera appears by its name.
-- ZWO ASI cameras need the `libasi` package: `sudo apt install libasi`. Without it no ASI camera is listed.
-- The simulated camera is always there. If only that appears, the real camera is not visible to the Pi (`lsusb` on the Pi shows whether it is).
+- ZWO ASI cameras need the `libasi` package: `sudo apt install libasi`. Without it no ASI camera is listed. On Debian it is in the **non-free** section and on Ubuntu in **multiverse**: enable it first (Raspberry Pi OS has it on already; see [A Linux computer](linux-computer.md#the-dependencies-by-apt)).
+- The simulated camera is always there. If only that appears, the real camera is not visible to the computer (`lsusb` shows whether it is; in a virtual machine the USB device must be passed through).
+- A serial device (a mount's adapter, the Gemini focuser) that appears in `lsusb` but not in `/dev/ttyUSB*` on a desktop Linux: `brltty` may be claiming it (`sudo apt remove brltty`). See [A Linux computer](linux-computer.md#things-that-commonly-go-wrong-on-a-desktop-linux).
 
 ### The frame rate is low
 
