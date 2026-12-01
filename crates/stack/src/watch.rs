@@ -35,6 +35,11 @@ pub struct Config {
     pub min_gap_s: f64,
     pub keep_percent: f64,
     pub multipoint: bool,
+    /// Multi-point tuning (see `Options`): the half-width of an alignment point's box and how far a point may move, in binned pixels, and the
+    /// share of the 90th-percentile detail a point needs. Only for people who compare stacks; the defaults suit most recordings.
+    pub ap_half: usize,
+    pub search: usize,
+    pub min_structure: f64,
     pub threads: usize,
     /// 32-bit float FITS (otherwise unsigned 16-bit).
     pub float: bool,
@@ -53,7 +58,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { enabled: true, policy: Policy::BetweenBursts, min_gap_s: 15.0, keep_percent: 25.0, multipoint: true, threads: 2, float: true, flat: None, darks: Vec::new(), include_unmarked: false, telemetry: true, disc_mask: true, disc_scale: 1.0 }
+        Config { enabled: true, policy: Policy::BetweenBursts, min_gap_s: 15.0, keep_percent: 25.0, multipoint: true, ap_half: 24, search: 14, min_structure: 0.05, threads: 2, float: true, flat: None, darks: Vec::new(), include_unmarked: false, telemetry: true, disc_mask: true, disc_scale: 1.0 }
     }
 }
 
@@ -63,7 +68,7 @@ impl Config {
     }
 
     pub fn options(&self) -> Options {
-        Options { keep: (self.keep_percent / 100.0).clamp(0.01, 1.0), multipoint: self.multipoint, threads: self.threads.max(1), disc_mask: self.disc_mask, disc_scale: self.disc_scale.clamp(0.8, 1.2), ..Options::default() }
+        Options { keep: (self.keep_percent / 100.0).clamp(0.01, 1.0), multipoint: self.multipoint, ap_half: self.ap_half.clamp(8, 64), search: self.search.clamp(4, 40), min_structure: self.min_structure.clamp(0.0, 1.0), threads: self.threads.max(1), disc_mask: self.disc_mask, disc_scale: self.disc_scale.clamp(0.8, 1.2), ..Options::default() }
     }
 }
 
@@ -325,5 +330,17 @@ mod tests {
         assert_eq!((c.keep_percent, c.policy, c.threads, c.enabled), (10.0, Policy::BetweenBursts, 2, true));
         let c: Config = serde_json::from_str(r#"{"policy":"when_idle","flat":"cal/flat.ser"}"#).unwrap();
         assert_eq!((c.policy, c.flat.as_deref()), (Policy::WhenIdle, Some("cal/flat.ser")));
+    }
+
+    #[test]
+    fn the_multipoint_tuning_defaults_match_the_command_line_and_are_kept_in_range() {
+        let d = Options::default();
+        let o = Config::default().options();
+        assert_eq!((o.ap_half, o.search, o.min_structure), (d.ap_half, d.search, d.min_structure));
+        let c: Config = serde_json::from_str(r#"{"ap_half": 500, "search": 0, "min_structure": 7.0}"#).unwrap();
+        let o = c.options();
+        assert_eq!((o.ap_half, o.search, o.min_structure), (64, 4, 1.0));
+        let c: Config = serde_json::from_str(r#"{"min_structure": 0.01}"#).unwrap();
+        assert_eq!(c.options().min_structure, 0.01);
     }
 }

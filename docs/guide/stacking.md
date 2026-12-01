@@ -36,6 +36,37 @@ rustflare-stack session <folder> --flat flat_143838Z.ser --dark dark_142435Z.ser
 
 A dark is applied only if its exposure (within 3 %) and gain match the recording's; otherwise it is left out and the manifest says so. Other options: `--keep 10` (percent of frames), `--global` (one shift per frame, faster), `--clip 2.5` (sigma clipping; uses global alignment), `--u16` (16-bit FITS instead of float), `--threads N`. `rustflare-stack` without arguments lists them all.
 
+## Tuning the stacker
+
+The defaults suit the recordings made so far, and most people never change them. This section is for comparing the stacker with another program (Siril, AutoStakkert) or for a recording that stacks badly. Each option is a flag of `rustflare-stack stack` and `rustflare-stack session`; the three marked *(setting)* are also keys in `stack.json` and in `PUT /api/stack/config`, so a running stacker uses them. The others are command-line only.
+
+| Option | Default | What it does, and when to change it |
+|---|---|---|
+| `--keep PERCENT` | 25 | The share of frames kept, the best first. Fewer is sharper and noisier; more is smoother. Also a setting (*Keep best*). |
+| `--global` | multi-point | One shift per frame instead of one per alignment point: faster, a little less sharp. Also a setting (*Multi-point alignment*). Use it to see what multi-point gains: the report prints the detail measure of both. |
+| `--ap-half N` *(setting `ap_half`)* | 24 | Half the width of an alignment point's box, in binned pixels (the points are spaced 1.5 times this apart). Smaller boxes follow local distortion more finely but have less detail to lock onto; larger boxes have more, but average over a larger patch. The default has not been tuned beyond the recordings so far. |
+| `--search N` *(setting `search`)* | 14 | How far, in binned pixels, a point may move away from the frame's global shift. A larger range can follow a picture that wobbles more, at the cost of more work and more chance of a point locking onto the wrong detail; a smaller one does the reverse. Not tested against bad seeing. |
+| `--min-structure F` *(setting `min_structure`)* | 0.05 | A point is used only if its detail is at least this fraction of the 90th percentile of all candidate points. Higher drops points on smooth areas (a glow around a prominence, a featureless disc); lower keeps more, weaker points. The comparison folder for the disc used 0.01. |
+| `--register PERCENT` | 50 | The share of the frames, the best by global score, whose points are measured. The rest of the frames are described in the stacker's own notes; the default has not been tuned. |
+| `--refine PERCENT` | 10 | After the first alignment, align a second time against the mean of the best PERCENT of the frames. 0 turns the second pass off. |
+| `--clip SIGMA` | off | Sigma-clip the mean: pixels further than SIGMA standard deviations from the mean are left out (2.5 is a good start). It works on the global-shift stack, so it turns multi-point off. |
+| `--rank reference\|laplacian\|order\|worst` | `reference` | How the best frames are chosen. `reference` correlates each aligned frame's detail with the mean; the others exist for comparison and tests (`laplacian` is noise-sensitive, `order` takes the first frames, `worst` the worst). |
+| `--bin N` | 2 | Binning of the images used for ranking and alignment (not of the stack). 1 works on the full-size frames: slower. Not compared. |
+| `--whiten F` | 0.7 | 0 is a plain cross-correlation, 1 a full phase correlation. 0 is a plain cross-correlation, 1 a full phase correlation, which weighs fine detail more and brightness gradients less. The default has not been tuned against other values. |
+| `--integer-shifts` | off | Shift by whole pixels only: no resampling blur, but up to half a pixel of misalignment. |
+| `--no-align` | off | No alignment at all (for a mount that tracked perfectly, or for a test). |
+| `--u16` | float | Write unsigned 16-bit FITS instead of 32-bit float. Also a setting (`float`). |
+
+To compare settings on one recording, run the stacker into separate folders and open the FITS files side by side:
+
+```sh
+rustflare-stack stack disc.ser --out out-default
+rustflare-stack stack disc.ser --out out-global --global
+rustflare-stack stack disc.ser --out out-structure --min-structure 0.01
+```
+
+Each run prints the **split-half detail** of the multi-point result and of the global-shift stack of the same frames, which says whether the points helped. It does not replace looking at the pictures: check the borders between alignment points for steps, and the noise in smooth areas. Change one option at a time.
+
 ## Running on the Pi as it records
 
 Nothing to start: the package installs the stacker as a service and **enables it**, so it is always ready. It runs at the lowest CPU and disk priority with a CPU and memory ceiling, as the same account as the recorder, and starts again by itself after a reboot or a crash. (To switch it off, use the switch in More > Stacking; `sudo systemctl disable --now rustflare-stack` stops the service itself.)
@@ -50,6 +81,7 @@ Settings are in `/var/lib/rustflare/stack.json` (all optional):
 | `min_gap_s` | 15 | The shortest gap in which `between_bursts` starts a stack. |
 | `keep_percent` | 25 | Frames kept, the best first. |
 | `multipoint` | true | Alignment points; false is faster and a little less sharp. |
+| `ap_half`, `search`, `min_structure` | 24, 14, 0.05 | Multi-point tuning, see [Tuning the stacker](#tuning-the-stacker). Kept to 8 to 64, 4 to 40 and 0 to 1. |
 | `threads` | 2 | |
 | `flat`, `darks` | none | Raw SER recordings, absolute or relative to the storage folder. |
 | `include_unmarked` | false | Also stack older recordings that have no finished-marker. |
