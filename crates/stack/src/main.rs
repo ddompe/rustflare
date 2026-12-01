@@ -12,7 +12,7 @@ options:
   --flat flat.ser    raw flat-field recording; the master is built from it
   --dark dark.ser    raw dark recording (repeatable); one is chosen per recording by exposure and gain from the sidecars
   --clip SIGMA       sigma-clip the mean (default off, 2.5 is a good start); works on the global-shift stack, so it turns multi-point off
-  --refine PERCENT   align a second time against the mean of the best PERCENT of the frames (default 10, 0 = off)
+  --refine PERCENT   with --global (or --clip): align a second time against the mean of the best PERCENT of the frames (default 10, 0 = off); multi-point has no second pass
   --global           global alignment only (default: multi-point, a shift and a frame choice per alignment point)
   --ap-half N  --search N  --register PERCENT  --min-structure F   multi-point tuning (24, 14, 50, 0.05); the first, second and fourth are also stack.json settings
   --no-align  --rank reference|laplacian|order|worst  --u16 (unsigned 16-bit FITS; default is 32-bit float)
