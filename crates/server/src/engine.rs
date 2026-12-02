@@ -106,7 +106,16 @@ struct GotoState {
     /// What it is going to, and the tracking rate to start on arrival (solar, lunar or sidereal).
     target: &'static str,
     rate: TrackingRate,
+    /// The Moon or planet it goes to (None for the Sun, which does not move enough to matter), and how many times it has been sent again.
+    body: Option<rustflare_tracking::bodies::Body>,
+    attempt: u8,
 }
+
+/// After a Go to to the Moon or a planet: how far (arcseconds) the mount's own reading may be from where the target is now before it is sent again,
+/// the most it is sent again, and the largest difference that is believed (more means the reading is not comparable, and nothing is sent).
+const GOTO_RESIDUAL_ARCSEC: f64 = 15.0;
+const GOTO_MAX_RESENDS: u8 = 2;
+const GOTO_RESIDUAL_LIMIT_ARCSEC: f64 = 7200.0;
 
 /// Optical setup, persisted in the settings file; gives the expected solar radius in pixels.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1306,6 +1315,10 @@ impl Engine {
             return;
         }
         if st.slewing == Some(false) && (moved || started.elapsed() > Duration::from_secs(8)) {
+            if self.goto_second_look() {
+                return;
+            }
+            let Some(m) = self.mount.as_mut() else { self.goto = None; return };
             self.goto = None;
             let r = m.set_tracking_rate(rate).and_then(|_| m.set_tracking(true));
             match r {
@@ -1318,6 +1331,34 @@ impl Engine {
             }
             self.publish();
         }
+    }
+
+    /// The mount has stopped after a Go to the Moon or a planet: read where it says it points, work out where the target is *now* (the Moon has moved
+    /// on during the slew) and, if the two differ by more than `GOTO_RESIDUAL_ARCSEC`, send the Go to again (at most `GOTO_MAX_RESENDS` times).
+    /// Every look is written to the event log, so the mount's own landing error can be read afterwards. Returns true if it was sent again.
+    /// It corrects the target's motion and a mount that stopped short; it cannot correct the mount's pointing model, since the same coordinates
+    /// give the same landing.
+    fn goto_second_look(&mut self) -> bool {
+        let Some((body, attempt, target)) = self.goto.as_ref().and_then(|g| g.body.map(|b| (b, g.attempt, g.target))) else { return false };
+        let Some(site) = self.site else { return false };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        let (ra, dec) = rustflare_tracking::bodies::equatorial(body, now, site.latitude, site.longitude);
+        let Some(m) = self.mount.as_mut() else { return false };
+        let Some((mra, mdec)) = m.equatorial().ok().flatten() else { return false };
+        let residual = rustflare_tracking::solar::angular_separation_deg(mra, mdec, ra, dec) * 3600.0;
+        let resend = residual > GOTO_RESIDUAL_ARCSEC && residual < GOTO_RESIDUAL_LIMIT_ARCSEC && attempt < GOTO_MAX_RESENDS;
+        let sent = resend && m.goto_equatorial(ra, dec).is_ok();
+        if sent {
+            self.mount_tracking = false;
+            if let Some(g) = self.goto.as_mut() {
+                g.attempt += 1;
+                g.moved = false;
+                g.started = Instant::now();
+                g.last_check = Instant::now();
+            }
+        }
+        self.event("goto_residual", json!({ "target": target, "attempt": attempt, "residual_arcsec": (residual * 10.0).round() / 10.0, "sent_again": sent, "limit_arcsec": GOTO_RESIDUAL_ARCSEC }));
+        sent
     }
 
     /// Where the mount points and where the Sun is in the picture right now, for the flip to come back to.
@@ -2653,7 +2694,7 @@ impl Engine {
                     self.planet_target = Some(b); // the planet profile's flip follows this one
                     let _ = crate::config::set(self.storage.config_file(), "planet_target", json!(b.id()));
                 }
-                self.goto = Some(GotoState { started: Instant::now(), moved: false, last_check: Instant::now(), target: id, rate });
+                self.goto = Some(GotoState { started: Instant::now(), moved: false, last_check: Instant::now(), target: id, rate, body, attempt: 0 });
                 self.sync_ha_ref = Some(hour_angle_wrapped(rustflare_tracking::solar::local_sidereal_hours(now, site.longitude), ra)); // the side the mount takes for this target
                 self.event("goto", json!({ "target": id, "ra_hours": ra, "dec_deg": dec, "altitude_deg": alt }));
                 Ok(json!({ "target": id, "ra_hours": ra, "dec_deg": dec, "altitude_deg": alt }))

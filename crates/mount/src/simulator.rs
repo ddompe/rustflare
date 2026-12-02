@@ -13,6 +13,14 @@ pub fn set_sim_pointing(ra_hours: f64, dec_deg: f64) {
     *PENDING_POINTING.lock().unwrap_or_else(|e| e.into_inner()) = Some((ra_hours, dec_deg));
 }
 
+/// Test hook: the next simulated Go to stops short of the target by this much (RA hours, Dec degrees), like a mount that lands off.
+static PENDING_SHORTFALL: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+
+/// Makes the next simulated Go to stop `(dra_hours, ddec_deg)` away from where it was sent; the one after lands exactly.
+pub fn set_sim_goto_shortfall(dra_hours: f64, ddec_deg: f64) {
+    *PENDING_SHORTFALL.lock().unwrap_or_else(|e| e.into_inner()) = Some((dra_hours, ddec_deg));
+}
+
 /// A simulated mount's own site and clock: `time_offset_s` is the mount's clock minus the real one.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct SimClock {
@@ -89,7 +97,8 @@ impl Mount for SimMount {
     fn can_sync(&self) -> bool { true }
 
     fn goto_equatorial(&mut self, ra: f64, dec: f64) -> Result<()> {
-        self.pointing = (ra, dec);
+        let (sr, sd) = PENDING_SHORTFALL.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or((0.0, 0.0));
+        self.pointing = (ra + sr, dec + sd);
         self.at_home = false;
         self.goto_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
         self.set_tracking(false)
