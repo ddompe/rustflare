@@ -2745,9 +2745,7 @@ impl Engine {
                 // how far the mount's own idea of where it points is from the object, before and after
                 let m = self.mount.as_mut().ok_or("no mount connected")?;
                 let before = m.equatorial().ok().flatten().map(|(r, d)| rustflare_tracking::solar::angular_separation_deg(r, d, ra, dec) * 60.0);
-                if before.is_some_and(|b| b > 600.0) {
-                    return Err(format!("the mount thinks it points {:.1} degrees from {name}: that is not a small correction (the wrong object centred, or the mount has lost its place). Do a Go to instead, or search home", before.unwrap() / 60.0));
-                }
+                // no limit on how far off the mount was: the owner centres the object by eye and the sync is the answer to "the mount is wrong" (a mount far off after a bad Go to, a wrong clock or epoch); the distance is reported instead
                 let st = SiteTime { latitude_deg: site.latitude, longitude_east_deg: site.longitude, unix_secs: now as i64, utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60 };
                 m.set_site_time(&st).map_err(s)?;
                 m.sync_equatorial(ra, dec).map_err(s)?;
@@ -2755,7 +2753,7 @@ impl Engine {
                 std::thread::sleep(Duration::from_millis(400));
                 let after = self.mount.as_mut().and_then(|m| m.equatorial().ok().flatten()).map(|(r, d)| rustflare_tracking::solar::angular_separation_deg(r, d, ra, dec) * 60.0);
                 self.event("mount_sync", json!({ "target": target, "before_arcmin": before, "after_arcmin": after, "centre_offset_px": off_px, "ra_hours": ra, "dec_deg": dec, "side_known": !unknown_side }));
-                self.notice("info", format!("The mount is synced to {name}{}.", before.map_or(String::new(), |b| format!(" (its model was {b:.1}' off)"))));
+                self.notice("info", format!("The mount is synced to {name}{}.", before.map_or(String::new(), |b| if b >= 120.0 { format!(" (its model was {:.1} degrees off)", b / 60.0) } else { format!(" (its model was {b:.1}' off)") })));
                 self.publish();
                 Ok(json!({ "target": target, "before_arcmin": before, "after_arcmin": after, "centre_offset_px": off_px, "side_known": !unknown_side }))
             }

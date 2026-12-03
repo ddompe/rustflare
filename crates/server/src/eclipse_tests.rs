@@ -486,10 +486,11 @@ async fn a_sync_corrects_the_mounts_idea_of_where_the_sun_is() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let (ra, dec) = rustflare_tracking::solar::sun_equatorial(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64());
 
-    // the mount thinks it points degrees away: that is not a sync, it says so and changes nothing
+    // the mount thinks it points degrees away: the sync goes through anyway and says how far off it was
     rustflare_mount::simulator::set_sim_pointing(ra + 2.0, dec);
-    let e = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap_err();
-    assert!(e.contains("not a small correction"), "{e}");
+    let r = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap();
+    assert!(r["before_arcmin"].as_f64().unwrap() > 600.0, "{r}");
+    assert!(r["after_arcmin"].as_f64().unwrap() < 1.0, "{r}");
 
     // a few arcminutes off (0.01 hour of right ascension is 9 arcminutes): corrected, and it says how far off it was
     rustflare_mount::simulator::set_sim_pointing(ra + 0.01, dec);
