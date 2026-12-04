@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, Status } from '../api'
 import { profileOf } from '../profile'
 import { ErrorLine, useAction } from './ui'
@@ -17,6 +17,12 @@ export function SolveOverlay({ status }: { status: Status | null }) {
   const [ask, setAsk] = useState<null | 'sync' | 'goto'>(null)
   const [picked, setPicked] = useState<string | null>(null)
   const { err, busy, run } = useAction()
+  useEffect(() => {
+    if (!open) return
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); setAsk(null) } }
+    window.addEventListener('keydown', k)
+    return () => window.removeEventListener('keydown', k)
+  }, [open])
   const prof = profileOf(status)
   const m = status?.mount
   const sv = status?.solver
@@ -45,7 +51,7 @@ export function SolveOverlay({ status }: { status: Status | null }) {
         <div className="solve-card" role="dialog" aria-label="Plate solve" data-testid="solve-card" onPointerDown={(e) => e.stopPropagation()} onPointerUp={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()} onWheel={(e) => e.stopPropagation()}>
           <div className="solve-head">
             <b>Plate solve</b>
-            <button type="button" className="solve-x" aria-label="Close" onClick={() => { setOpen(false); setAsk(null) }}>×</button>
+            <button type="button" className="solve-x" aria-label="Close" onClick={() => { setOpen(false); setAsk(null) }}>Close ✕</button>
           </div>
           <p className="hint-text">Solves the picture on the screen against the stars to find where the telescope really points. Take a long exposure first (5 to 30 seconds){expS != null ? <>; now <b>{expS >= 1 ? `${expS.toFixed(expS < 10 ? 1 : 0)} s` : `${(expS * 1000).toFixed(0)} ms`}</b>{expS < 1 ? ': too short to show stars' : ''}</> : null}.</p>
           <button type="button" className="wide" disabled={busy || solving || !sv?.ready} onClick={solveNow} aria-describedby={!sv?.ready ? 'why-solve' : undefined}>{solving ? 'Solving…' : solve?.phase === 'solved' ? 'Solve again' : 'Solve'}</button>
