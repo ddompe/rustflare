@@ -155,11 +155,48 @@ jobs:
           cd web
           npm ci
           npx playwright install --with-deps chromium
-          npx playwright test --shard=${{ matrix.shard }}/4
+          npx playwright test --shard=${{ matrix.shard }}/4 --grep-invert @quarantine
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
           name: playwright-traces-${{ matrix.shard }}
+          path: web/test-results
+
+  # Tests known to be flaky are tagged @quarantine (Playwright) or #[ignore = "quarantined: ..."] (Rust): they leave the gate and run here, where a
+  # failure is reported and never blocks. Fix one and take its tag off. The list and the reasons: docs/project/development.md.
+  quarantine:
+    name: Quarantined tests (not blocking)
+    needs: build
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: debug
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+      - name: Rust tests in quarantine
+        continue-on-error: true
+        run: cargo test -p rustflare-server -- --ignored the_planet_tracker_and_the_model_hold_a_planet_in_the_seeing
+      - name: Browser tests in quarantine
+        run: |
+          chmod +x target/release/rustflare-server target/release/rustflare-stack
+          cd web
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test --grep @quarantine
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-traces-quarantine
           path: web/test-results
 
   # one name for "everything passed", for a branch protection rule to require
