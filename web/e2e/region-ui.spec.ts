@@ -34,7 +34,7 @@ async function enter(page: Page, via: 'tools' | 'camera' = 'tools') {
     await page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('button', { name: 'Region…' }).click()
   } else {
     await page.getByText('Frame size').first().click()
-    await page.getByRole('main').getByRole('button', { name: 'Region…' }).click()
+    await page.getByRole('tabpanel').getByRole('button', { name: 'Region…' }).click()
   }
   await expect(page.getByTestId('region-select')).toBeVisible()
   await expect(page.getByTestId('region-panel')).toBeVisible()
