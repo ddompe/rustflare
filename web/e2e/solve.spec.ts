@@ -145,8 +145,14 @@ test.describe('Long exposure', () => {
     await expect(page.getByRole('radiogroup', { name: 'Long exposure time' })).toBeVisible()
     // Save keeps the picture of the last exposure as a file, without exposing again
     const f1 = (await frames()).frames
+    // the plate solution of this picture goes into the saved file (the simulated solve has no WCS, but says what was measured and what the mount said)
+    expect((await page.request.post('/api/solve')).ok()).toBe(true)
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { solve?: { phase: string } }).solve?.phase, { timeout: 15_000 }).toBe('solved')
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { capture: { last_file: string | null } }).capture.last_file, { timeout: 10_000 }).toMatch(/exposure_.*\.fits$/)
+    const saved = ((await (await page.request.get('/api/status')).json()) as { capture: { last_file: string } }).capture.last_file
+    const header = await (await page.request.get(`/files/${saved}`)).body()
+    expect(header.subarray(0, 8000).toString('latin1')).toContain('plate solved by astrometry.net')
     expect((await frames()).frames, 'saving does not expose').toBe(f1)
     await mode.getByRole('radio', { name: 'Video' }).click()
     await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { controls: { id: string; value: number }[] } }).camera.controls.find((c) => c.id === 'exposure_us')?.value, { timeout: 10_000 }).toBe(5000)

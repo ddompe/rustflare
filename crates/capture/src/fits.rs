@@ -19,6 +19,17 @@ pub struct FitsMeta {
     pub set_temp_c: Option<f64>,
     /// Extra free-text history cards (e.g. "flat applied: no").
     pub comments: Vec<String>,
+    /// Where the picture points, from a plate solve of this very picture: the standard WCS cards (a tangent projection on the J2000 sky).
+    pub wcs: Option<FitsWcs>,
+}
+
+/// A plate solution in FITS terms: the reference point on the sky (degrees, J2000), its pixel in this file (FITS numbering, the first pixel is 1), and
+/// the matrix `CD` (degrees per pixel) that turns pixel offsets into sky offsets: `[CD1_1, CD1_2, CD2_1, CD2_2]`.
+#[derive(Clone, Debug)]
+pub struct FitsWcs {
+    pub crval: (f64, f64),
+    pub crpix: (f64, f64),
+    pub cd: [f64; 4],
 }
 
 fn card(key: &str, value: &str, comment: &str) -> String {
@@ -93,6 +104,20 @@ pub fn encode(frame: &Frame, meta: &FitsMeta) -> Vec<u8> {
     }
     if let Some(t) = meta.set_temp_c {
         cards.push(card("SET-TEMP", &format!("{t:.1}"), "cooler target, Celsius"));
+    }
+    if let Some(w) = &meta.wcs {
+        cards.push(card("WCSAXES", "2", "plate solved"));
+        cards.push(text_card("CTYPE1", "RA---TAN"));
+        cards.push(text_card("CTYPE2", "DEC--TAN"));
+        cards.push(card("CRVAL1", &format!("{:.8}", w.crval.0), "RA of the reference pixel, degrees (J2000)"));
+        cards.push(card("CRVAL2", &format!("{:.8}", w.crval.1), "Dec of the reference pixel, degrees (J2000)"));
+        cards.push(card("CRPIX1", &format!("{:.3}", w.crpix.0), "reference pixel, x"));
+        cards.push(card("CRPIX2", &format!("{:.3}", w.crpix.1), "reference pixel, y"));
+        for (k, v) in ["CD1_1", "CD1_2", "CD2_1", "CD2_2"].iter().zip(w.cd) {
+            cards.push(card(k, &format!("{v:.10e}"), "degrees per pixel"));
+        }
+        cards.push(card("EQUINOX", "2000.0", ""));
+        cards.push(text_card("RADESYS", "FK5"));
     }
     for c in &meta.comments {
         let t: String = c.chars().filter(|c| c.is_ascii()).take(72).collect();
@@ -188,5 +213,16 @@ mod tests {
         let none = encode(&f, &FitsMeta::default());
         let head = std::str::from_utf8(&none[..2880]).unwrap();
         assert!(!head.contains("CCD-TEMP") && !head.contains("SET-TEMP"));
+    }
+
+    #[test]
+    fn a_plate_solution_becomes_wcs_cards() {
+        let f = Frame::new(4, 2, PixelFormat::Mono8, vec![0; 8]);
+        let none = String::from_utf8_lossy(&encode(&f, &FitsMeta::default())).to_string();
+        assert!(!none.contains("CTYPE1"));
+        let meta = FitsMeta { wcs: Some(FitsWcs { crval: (190.0, 10.0), crpix: (2.5, 1.5), cd: [-1.0e-4, 0.0, 0.0, 1.0e-4] }), ..Default::default() };
+        let h = String::from_utf8_lossy(&encode(&f, &meta)).to_string();
+        for k in ["WCSAXES", "CTYPE1  = 'RA---TAN'", "CTYPE2  = 'DEC--TAN'", "CRVAL1", "CRPIX2", "CD1_1", "CD2_2", "EQUINOX", "RADESYS"] { assert!(h.contains(k), "{k}"); }
+        assert!(h.contains("190.00000000") && h.contains("-1.0000000000e-4"));
     }
 }
