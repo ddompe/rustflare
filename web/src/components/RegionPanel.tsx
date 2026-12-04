@@ -20,6 +20,8 @@ export type RegionApi = {
   sel: Sel | null
   limits: Limits | null
   sensor: Sensor | null
+  /** the part of the sensor the picture covers (differs from the sensor when binned: the largest region the camera takes) */
+  view: Sensor | null
   busy: boolean
   err: string | null
   /** one line to show after Apply */
@@ -51,7 +53,12 @@ export function useRegion(status: Status | null): RegionApi {
   const limits = roi?.limits ?? null
   const sensor = roi ? { w: roi.sensor_width, h: roi.sensor_height } : null
   const cam = status?.camera
-  const ready = !!(sel && roi && sensor && cam && cam.width === sensor.w && cam.height === sensor.h && roi.width === sensor.w && roi.height === sensor.h)
+  // the picture is the whole sensor at the current binning: the region is the largest the camera takes (from the corner) and the frame is that
+  // divided by the binning. At a binning of 3 on a 3008 pixel sensor that is 3000 sensor pixels, 1000 in the frame.
+  const bin = Math.max(1, cam?.binning ?? 1)
+  const ready = !!(sel && roi && sensor && cam && isFull({ x: roi.x, y: roi.y, w: roi.width, h: roi.height }, sensor, limits ?? undefined) && cam.width === Math.floor(roi.width / bin) && cam.height === Math.floor(roi.height / bin))
+  /** The part of the sensor the picture shows (sensor pixels): what the selection is drawn against. */
+  const view = roi && ready ? { w: roi.width, h: roi.height } : null
 
   useEffect(() => { // the message after Apply goes by itself
     if (!done) return
@@ -105,7 +112,7 @@ export function useRegion(status: Status | null): RegionApi {
   const patch = (rect: Rect, notes: Sel['notes'] = {}) => setSel((s) => (s ? { ...s, rect, notes } : s))
 
   return {
-    active: !!sel, ready, sel, limits, sensor, busy, err, done,
+    active: !!sel, ready, sel, limits, sensor, view, busy, err, done,
     start,
     cancel: () => { void leave(true) },
     apply: () => { void apply() },
