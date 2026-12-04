@@ -91,9 +91,6 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 **Limb**
 :   The edge of the Sun, Moon or a planet's disc.
 
-**Long exposure**
-:   One picture of several seconds, taken when you press Expose, instead of many a second: it shows faint stars, which plate solving needs. The picture on the screen is stretched so they are visible.
-
 **Lucky imaging**
 :   Recording thousands of frames and keeping only the sharpest few percent, which the seeing happened to hold still. They are aligned and added together.
 
@@ -144,6 +141,9 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 
 **Stacking**
 :   Aligning many frames and adding them, for a cleaner and sharper image than any single frame.
+
+**Still (long exposure)**
+:   One picture of several seconds, taken when you press Expose, instead of many a second: it shows faint stars, which plate solving needs. The picture on the screen is stretched so they are visible.
 
 **Stretch**
 :   Brightening the picture on screen so faint parts show. It changes the display only, never the recording.

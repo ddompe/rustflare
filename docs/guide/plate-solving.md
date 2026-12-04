@@ -44,7 +44,7 @@ The limit is the **stars in the picture**, not the program. Tested on the Pi wit
 
 ## Using it
 
-1. Point near the target, choose **Long** beside the record button (5 to 30 seconds), and press **Expose**: one picture with stars.
+1. Point near the target, choose **Still** beside the record button (5 to 30 seconds), and press **Expose**: one picture with stars.
 2. Tap **Plate solve** on the picture. Choose **Solve**. After a few seconds the card says where the picture points and how far the mount is from that.
 3. **Sync** tells the mount where it really is (a confirmation says by how much its model changes; it moves nothing). **Sync and go to the Moon** (or a planet, chosen in the list) does that, then a Go to: the mount **moves**, and the confirmation says so.
 
@@ -64,4 +64,4 @@ Every solve is logged as a `plate_solve` event with the offset **read two ways**
 
 ## What goes into the saved picture
 
-When you press **Save** after a plate solve of the same picture (Long mode: Expose, Solve, Save), the FITS file carries the solution: the standard **WCS** cards (`CTYPE1/2 RA---TAN / DEC--TAN`, `CRVAL`, `CRPIX`, `CD`, `EQUINOX 2000`) so that other programs (PixInsight, Siril, DS9, astrometry tools) know where every pixel points, plus `COMMENT` lines saying what was measured and what the mount said: the solved centre (equinox of date), the position the mount reported, how far apart they were, and how many stars the solver used. The WCS is of the saved file's own pixels (a colour camera's mosaic is solved in 2x2 blocks; the solution is scaled back). A picture that was not solved, or was solved and then replaced by a newer exposure, is saved without them; a simulated solve has no WCS, only the comments.
+When you press **Save** after a plate solve of the same picture (Still mode: Expose, Solve, Save), the FITS file carries the solution: the standard **WCS** cards (`CTYPE1/2 RA---TAN / DEC--TAN`, `CRVAL`, `CRPIX`, `CD`, `EQUINOX 2000`) so that other programs (PixInsight, Siril, DS9, astrometry tools) know where every pixel points, plus `COMMENT` lines saying what was measured and what the mount said: the solved centre (equinox of date), the position the mount reported, how far apart they were, and how many stars the solver used. The WCS is of the saved file's own pixels (a colour camera's mosaic is solved in 2x2 blocks; the solution is scaled back). A picture that was not solved, or was solved and then replaced by a newer exposure, is saved without them; a simulated solve has no WCS, only the comments.

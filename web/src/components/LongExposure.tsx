@@ -25,7 +25,7 @@ export function LongExposure({ status }: { status: Status | null }) {
           <p className="hint-text">Press <b>Expose</b> (the record button) for one {label(seconds)} picture, shown stretched so faint stars show (to focus, or to frame a dim object); <b>Save</b> next to it keeps the last one as a FITS file. Plate solve uses it too. The mount keeps tracking; a longer exposure shows fainter stars but trails if the tracking drifts.</p>
         </>
       ) : (
-        <p className="hint-text">Short exposures, many pictures a second: for the Sun, the Moon and the planets. Choose <b>Long</b> next to the record button for stars.</p>
+        <p className="hint-text">Short exposures, many pictures a second: for the Sun, the Moon and the planets. Choose <b>Still</b> next to the record button for stars.</p>
       )}
       <ErrorLine error={err} />
     </div>
@@ -58,7 +58,7 @@ export function ExposureBar({ p }: { p: { into: number; total: number } }) {
   )
 }
 
-/** Video or Long, beside the record control on every tab. Switching sets the exposure and the stretch of the mode (see exposureMode.ts). */
+/** Video or Still, beside the record control on every tab. Switching sets the exposure and the stretch of the mode (see exposureMode.ts). */
 export function ModeSwitch({ status }: { status: Status | null }) {
   const [mode, setMode] = useExposureMode()
   const [stretch] = useStretch()
@@ -72,7 +72,7 @@ export function ModeSwitch({ status }: { status: Status | null }) {
     if (!status?.camera || have === undefined || have === want || !idle) { if (have === want) sent.current = null; return }
     if (sent.current === want) return
     sent.current = want
-    api('PUT', '/camera/manual-exposure', { enabled: want }).catch((e) => { reportError(e, 'Long exposure mode'); if (want) setMode('video') })
+    api('PUT', '/camera/manual-exposure', { enabled: want }).catch((e) => { reportError(e, 'Still mode'); if (want) setMode('video') })
   }, [want, have, idle, !!status?.camera]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!exp) return null
   const opt = (id: 'video' | 'long', text: string, name: string) => (
@@ -81,7 +81,7 @@ export function ModeSwitch({ status }: { status: Status | null }) {
   return (
     <div className="seg mode-seg" role="radiogroup" aria-label="Exposure mode" data-tour="exposure-mode">
       {opt('video', 'Video', 'Video')}
-      {opt('long', 'Long', 'Long exposure')}
+      {opt('long', 'Still', 'Still')}
     </div>
   )
 }

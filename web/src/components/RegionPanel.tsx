@@ -38,7 +38,8 @@ export type RegionApi = {
   fullFrameNow: () => void
 }
 
-const toRoiBody = (r: Rect) => ({ x: r.x, y: r.y, width: r.w, height: r.h })
+/** The region is chosen in picture pixels (what is on the screen, binned); the camera takes sensor pixels: times the binning. */
+const toRoiBody = (r: Rect, bin: number) => ({ x: r.x * bin, y: r.y * bin, width: r.w * bin, height: r.h * bin })
 
 /**
  * Choosing a region of interest. Starting puts the camera on its whole sensor (the earlier region is remembered), so the picture is what the
@@ -50,15 +51,18 @@ export function useRegion(status: Status | null): RegionApi {
   const [err, setErr] = useState<string | null>(null)
   const [done, setDone] = useState<string | null>(null)
   const roi = status?.roi
-  const limits = roi?.limits ?? null
-  const sensor = roi ? { w: roi.sensor_width, h: roi.sensor_height } : null
   const cam = status?.camera
-  // the picture is the whole sensor at the current binning: the region is the largest the camera takes (from the corner) and the frame is that
-  // divided by the binning. At a binning of 3 on a 3008 pixel sensor that is 3000 sensor pixels, 1000 in the frame.
+  // Everything here is in PICTURE pixels: at 3x3 on a 3008 pixel sensor the whole picture is 1000 x 1000, and a region is a part of that.
+  // The camera takes sensor pixels (times the binning), so the steps, the sensor and the current region are divided by it, and Apply multiplies.
   const bin = Math.max(1, cam?.binning ?? 1)
-  const ready = !!(sel && roi && sensor && cam && isFull({ x: roi.x, y: roi.y, w: roi.width, h: roi.height }, sensor, limits ?? undefined) && cam.width === Math.floor(roi.width / bin) && cam.height === Math.floor(roi.height / bin))
-  /** The part of the sensor the picture shows (sensor pixels): what the selection is drawn against. */
-  const view = roi && ready ? { w: roi.width, h: roi.height } : null
+  const div = (v: number) => Math.max(1, Math.round(v / bin))
+  const limits: Limits | null = roi ? { step_x: div(roi.limits.step_x), step_y: div(roi.limits.step_y), step_w: div(roi.limits.step_w), step_h: div(roi.limits.step_h), min_w: div(roi.limits.min_w), min_h: div(roi.limits.min_h) } : null
+  const sensor = roi ? { w: Math.floor(roi.sensor_width / bin), h: Math.floor(roi.sensor_height / bin) } : null
+  const roiB: Rect | null = roi ? { x: Math.round(roi.x / bin), y: Math.round(roi.y / bin), w: Math.round(roi.width / bin), h: Math.round(roi.height / bin) } : null
+  // the picture is the whole sensor at the current binning: the region is the largest the camera takes (from the corner) and the frame is that
+  const ready = !!(sel && roiB && sensor && limits && cam && isFull(roiB, sensor, limits) && cam.width === roiB.w && cam.height === roiB.h)
+  /** The part of the sensor the picture shows (picture pixels): what the selection is drawn against. */
+  const view = roiB && ready ? { w: roiB.w, h: roiB.h } : null
 
   useEffect(() => { // the message after Apply goes by itself
     if (!done) return
@@ -72,7 +76,7 @@ export function useRegion(status: Status | null): RegionApi {
 
   const start = () => {
     if (!roi || !limits || !sensor || sel || busy) return
-    const prev: Rect = { x: roi.x, y: roi.y, w: roi.width, h: roi.height }
+    const prev: Rect = roiB!
     const init = isFull(prev, sensor, limits) ? halfRect(limits, sensor) : prev
     setErr(null); setDone(null)
     setSel({ rect: init, prev, lock: 'free', ratio: null, notes: {} })
@@ -89,7 +93,7 @@ export function useRegion(status: Status | null): RegionApi {
     if (!s || busy) return
     setBusy(true)
     try {
-      if (restore && sensor && limits && !isFull(s.prev, sensor, limits)) await api('PUT', '/camera/roi', toRoiBody(s.prev))
+      if (restore && sensor && limits && !isFull(s.prev, sensor, limits)) await api('PUT', '/camera/roi', toRoiBody(s.prev, bin))
       setSel(null); setErr(null)
     } catch (e) {
       setErr((e as Error).message)
@@ -100,8 +104,8 @@ export function useRegion(status: Status | null): RegionApi {
     if (!sel || busy || !ready) return
     setBusy(true)
     try {
-      const eff = await api<{ x: number; y: number; width: number; height: number }>('PUT', '/camera/roi', toRoiBody(sel.rect))
-      const r: Rect = { x: eff.x, y: eff.y, w: eff.width, h: eff.height }
+      const eff = await api<{ x: number; y: number; width: number; height: number }>('PUT', '/camera/roi', toRoiBody(sel.rect, bin))
+      const r: Rect = { x: Math.round(eff.x / bin), y: Math.round(eff.y / bin), w: Math.round(eff.width / bin), h: Math.round(eff.height / bin) }
       setDone(`Region set: ${r.w}×${r.h}${isFull(r, sensor!, limits!) ? '' : ` at ${r.x}, ${r.y}`}, ${dataNote(r, sensor!)}.`)
       setSel(null); setErr(null)
     } catch (e) {
@@ -159,7 +163,7 @@ export function RegionPanel({ region }: { region: RegionApi }) {
     <div className="region-panel" ref={panel} onKeyDown={onKey} data-testid="region-panel">
       <h2 className="region-title">Choose the region</h2>
       <p className="hint-text region-help">{waiting ? 'Switching to the whole sensor…' : 'Drag the box to move it, a handle to resize it.'}</p>
-      <div className="region-fields" role="group" aria-label="Region in sensor pixels">
+      <div className="region-fields" role="group" aria-label="Region in picture pixels">
         {FIELDS.map(({ f, label, step }) => (
           <div key={f} className="region-field">
             <label htmlFor={`region-${f}`}>{label}</label>

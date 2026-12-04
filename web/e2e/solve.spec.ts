@@ -130,7 +130,7 @@ test.describe('Long exposure', () => {
     await page.reload()
     const mode = page.getByRole('radiogroup', { name: 'Exposure mode' })
     await expect(mode).toBeVisible()
-    await mode.getByRole('radio', { name: 'Long exposure' }).click()
+    await mode.getByRole('radio', { name: 'Still' }).click()
     // the simulated camera exposes up to 2 s: the exposure is a long one, the stretch is on, and the picture says how far it is
     await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { controls: { id: string; value: number }[] } }).camera.controls.find((c) => c.id === 'exposure_us')?.value, { timeout: 10_000 }).toBeGreaterThanOrEqual(1_000_000)
     expect(((await (await page.request.get('/api/preview')).json()) as { stretch: boolean }).stretch).toBe(true)
