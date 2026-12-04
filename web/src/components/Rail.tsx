@@ -1,0 +1,86 @@
+import { ReactNode, useEffect, useRef, useState } from 'react'
+import { Status } from '../api'
+import { useCard, openCard, closeCard, CardId } from '../pictureCard'
+import { solveApplies } from './SolveOverlay'
+
+const I = (d: ReactNode) => <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{d}</svg>
+const ICON = {
+  slew: I(<><path d="M12 3v18M3 12h18" /><path d="M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5" /></>),
+  solve: I(<><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 17l.7 1.8 1.8.7-1.8.7L19 22l-.7-1.8-1.8-.7 1.8-.7z" /></>),
+  goto: I(<><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></>),
+  focus: I(<><circle cx="12" cy="12" r="3" /><path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4" /></>),
+  zin: I(<><circle cx="11" cy="11" r="6.5" /><path d="M16 16l5 5M11 8v6M8 11h6" /></>),
+  zout: I(<><circle cx="11" cy="11" r="6.5" /><path d="M16 16l5 5M8 11h6" /></>),
+  stretch: I(<><path d="M3 20L9 18 14 6 21 4" /><path d="M3 21h18" opacity=".6" /></>),
+  tools: I(<><path d="M4 7h10M18 7h2M4 12h2M10 12h10M4 17h10M18 17h2" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="12" r="2" /><circle cx="16" cy="17" r="2" /></>),
+}
+
+interface Item { key: string; label: string; icon: ReactNode; testId?: string; tour?: string; on?: boolean; why?: string | null; badge?: string | null; hidden?: boolean; press: () => void; expanded?: boolean }
+
+/**
+ * The rail at the left of the picture: always there, one icon (and, where there is room, a word) for each panel and tool. A panel icon opens its
+ * floating card or closes it again; Zoom and Stretch act at once. An icon that does not apply stays, greyed, and says why when it is touched.
+ * When the rail is taller than its room it scrolls, and an arrow at the edge says that there is more.
+ */
+export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, tools }: { status: Status | null; zoom: number; zoomIn: () => void; zoomOut: () => void; stretch: boolean; toggleStretch: () => void; tools: { open: boolean; setOpen: (o: boolean) => void; button: React.RefObject<HTMLButtonElement> } }) {
+  const [slewOpen] = useCard('slew'), [solveOpen] = useCard('solve'), [gotoOpen] = useCard('goto'), [focusOpen] = useCard('focus')
+  const [note, setNote] = useState<string | null>(null)
+  useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(null), 5000); return () => clearTimeout(t) }, [note])
+  const m = status?.mount
+  const parked = m?.park === 'parked' || m?.park === 'parking'
+  const g = status?.goto
+  const toggle = (id: CardId, open: boolean) => () => { if (open) closeCard(id); else openCard(id) }
+  const items: Item[] = [
+    { key: 'slew', label: 'Slew', icon: ICON.slew, testId: 'slew-open', tour: 'slew', on: slewOpen, why: !m ? 'Connect the mount first (Aim tab).' : parked ? 'The mount is parked.' : null, press: toggle('slew', slewOpen) },
+    { key: 'solve', label: 'Solve', icon: ICON.solve, testId: 'solve-open', tour: 'solve', on: solveOpen, hidden: !solveApplies(status), badge: status?.solve?.phase === 'solved' && !status.solve.synced ? '✓' : status?.solve?.phase === 'solving' ? '…' : null, why: null, press: toggle('solve', solveOpen) },
+    { key: 'goto', label: 'Go to', icon: ICON.goto, testId: 'goto-open', tour: 'goto-rail', on: gotoOpen, why: !m ? 'Connect the mount first (Aim tab).' : null, badge: g ? (g.distance_deg != null ? (g.distance_deg < 1 ? `${(g.distance_deg * 60).toFixed(0)}′` : `${g.distance_deg.toFixed(0)}°`) : '…') : null, press: toggle('goto', gotoOpen) },
+    { key: 'focus', label: 'Focus', icon: ICON.focus, testId: 'focus-open', tour: 'focuser-rail', on: focusOpen, why: status?.focuser ? null : 'No focuser (ZWO EAF) is connected: Focus tab.', badge: status?.focuser?.moving ? '…' : null, press: toggle('focus', focusOpen) },
+    { key: 'zin', label: 'Zoom +', icon: ICON.zin, press: zoomIn },
+    { key: 'zout', label: 'Zoom −', icon: ICON.zout, why: zoom <= 1 ? 'The picture is not zoomed in.' : null, press: zoomOut },
+    { key: 'stretch', label: 'Stretch', icon: ICON.stretch, on: stretch, press: toggleStretch },
+    { key: 'tools', label: 'Tools', icon: ICON.tools, tour: 'tools', on: tools.open, expanded: tools.open, press: () => tools.setOpen(!tools.open) },
+  ]
+  const box = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState({ up: false, down: false })
+  const measure = () => { const e = box.current; if (e) setMore({ up: e.scrollTop > 2, down: e.scrollTop + e.clientHeight < e.scrollHeight - 2 }) }
+  useEffect(() => {
+    measure()
+    const e = box.current
+    if (!e) return
+    const ro = new ResizeObserver(measure)
+    ro.observe(e)
+    return () => ro.disconnect()
+  }, [solveApplies(status)]) // eslint-disable-line react-hooks/exhaustive-deps
+  const scrollBy = (dy: number) => box.current?.scrollBy({ top: dy, behavior: 'smooth' })
+  return (
+    <nav className="rail" aria-label="Picture panels and tools">
+      {more.up && <button type="button" className="rail-more up" aria-label="More above: scroll up" onClick={() => scrollBy(-120)}>▲</button>}
+      <div className="rail-list" ref={box} onScroll={measure}>
+        {items.filter((i) => !i.hidden).map((i) => (
+          <button
+            key={i.key}
+            ref={i.key === 'tools' ? tools.button : undefined}
+            type="button"
+            className={`rail-btn${i.on ? ' on' : ''}${i.why ? ' off' : ''}`}
+            data-testid={i.testId}
+            data-tour={i.tour}
+            aria-label={i.key === 'slew' ? 'Slew pad' : i.key === 'solve' ? 'Plate solve' : i.key === 'tools' ? 'Picture tools' : i.label}
+            aria-pressed={i.expanded === undefined && ['slew', 'solve', 'goto', 'focus', 'stretch'].includes(i.key) ? !!i.on : undefined}
+            aria-expanded={i.key === 'tools' ? !!i.on : undefined}
+            aria-controls={i.key === 'tools' ? 'tools-sheet' : undefined}
+            aria-disabled={i.why ? true : undefined}
+            title={i.why ? `${i.label}: ${i.why}` : i.label}
+            onPointerDown={i.key === 'tools' ? (e) => e.stopPropagation() : undefined}
+            onClick={() => (i.why ? setNote(`${i.label} is off: ${i.why}`) : i.press())}
+          >
+            {i.icon}
+            <span className="rail-label">{i.label}</span>
+            {i.badge && <span className="rail-badge" aria-hidden="true">{i.badge}</span>}
+          </button>
+        ))}
+      </div>
+      {more.down && <button type="button" className="rail-more down" aria-label="More below: scroll down" onClick={() => scrollBy(120)}>▼</button>}
+      {note && <div className="rail-note" role="status">{note}</div>}
+    </nav>
+  )
+}

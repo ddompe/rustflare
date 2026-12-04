@@ -14,8 +14,14 @@ const dms = (d: number) => { const a = Math.abs(d), t = Math.round(a * 3600); re
  * judge by eye) that opens a card on the picture. The card solves what is on the screen, says where the telescope really points and how far the
  * mount is from that, and then offers Sync and Sync and Go to: nothing moves until one of them is pressed and confirmed.
  */
+/** Plate solving applies to the Moon, planet and Other profiles (the object is too big or too bright to judge by eye). */
+export function solveApplies(status: Status | null) {
+  const prof = profileOf(status)
+  return !!status?.camera && (prof === 'moon' || prof === 'planet' || prof === 'other')
+}
+
 export function SolveOverlay({ status }: { status: Status | null }) {
-  const [open, openIt, closeIt] = useCard('solve')
+  const [open, , closeIt] = useCard('solve')
   const [ask, setAsk] = useState<null | 'sync' | 'goto'>(null)
   const [picked, setPicked] = useState<string | null>(null)
   const { err, busy, run } = useAction()
@@ -23,7 +29,7 @@ export function SolveOverlay({ status }: { status: Status | null }) {
   const m = status?.mount
   const sv = status?.solver
   const solve = status?.solve
-  if (!status?.camera || (prof !== 'moon' && prof !== 'planet' && prof !== 'other')) return null
+  if (!solveApplies(status) || !status?.camera) return null
   const bodies = (status.sky_targets ?? []).filter((b) => b.id !== 'sun')
   const initial = prof === 'moon' ? 'moon' : prof === 'planet' ? (status.target?.id ?? bodies.find((b) => b.id !== 'moon')?.id ?? '') : 'moon'
   const target = picked ?? initial
@@ -38,13 +44,8 @@ export function SolveOverlay({ status }: { status: Status | null }) {
   const solveNow = () => run(async () => { setAsk(null); await api('POST', '/solve') })
   return (
     <>
-      {!open && !status.goto && (
-        <button type="button" className="solve-chip" data-testid="solve-open" data-tour="solve" onClick={openIt} aria-label="Plate solve">
-          Plate solve{solve?.phase === 'solved' && !solve.synced ? ' · solved' : solving ? '…' : ''}
-        </button>
-      )}
       {open && (
-        <PictureCard title="Plate solve" testId="solve-card" onClose={() => { closeIt(); setAsk(null) }}>
+        <PictureCard id="solve" home="right" title="Plate solve" testId="solve-card" onClose={() => { closeIt(); setAsk(null) }}>
           <p className="hint-text">Solves the picture on the screen against the stars to find where the telescope really points. Take a long exposure first (5 to 30 seconds){expS != null ? <>; now <b>{expS >= 1 ? `${expS.toFixed(expS < 10 ? 1 : 0)} s` : `${(expS * 1000).toFixed(0)} ms`}</b>{expS < 1 ? ': too short to show stars' : ''}</> : null}.</p>
           <button type="button" className="wide" disabled={busy || solving || !sv?.ready} onClick={solveNow} aria-describedby={!sv?.ready ? 'why-solve' : undefined}>{solving ? 'Solving…' : solve?.phase === 'solved' ? 'Solve again' : 'Solve'}</button>
           {!sv?.ready && sv?.reason && <p className="gate-why hint-text" id="why-solve" role="note">{sv.reason}</p>}

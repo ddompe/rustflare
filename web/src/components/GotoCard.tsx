@@ -48,20 +48,18 @@ export function GotoCard({ status }: { status: Status | null }) {
     return () => clearTimeout(t)
   }, [ended])
   const shown = g ?? ended
-  if (!shown) return null
+  if (!open) return null
   const p = status?.mount?.pointing
-  const left = g ? g.distance_deg : p ? separation(p.ra_hours, p.dec_deg, shown.ra_hours, shown.dec_deg) : null
-  const title = `${g ? 'Going to' : 'Arrived at'} ${name(shown.target)}`
+  const left = shown ? (g ? g.distance_deg : p ? separation(p.ra_hours, p.dec_deg, shown.ra_hours, shown.dec_deg) : null) : null
+  const title = shown ? `${g ? 'Going to' : 'Arrived at'} ${name(shown.target)}` : 'Go to'
   const stop = () => run(() => api('POST', '/mount/stop'))
+  const stopBtn = g ? <button type="button" className="danger solve-stop" onClick={() => void stop()}>STOP</button> : null
   return (
-    <>
-      {!open && (
-        <button type="button" className="solve-chip goto-chip" data-testid="goto-open" onClick={() => openCard('goto')} aria-label={`${title}: show`}>
-          {g ? `Going to ${name(g.target)}${left != null ? ` · ${dist(left)}` : ''}` : title}
-        </button>
-      )}
-      {open && (
-        <PictureCard title={title} label="Go to" testId="goto-card" onClose={closeIt}>
+    <PictureCard id="goto" home="right" title={title} label="Go to" testId="goto-card" onClose={closeIt} extra={stopBtn}>
+      {!shown ? (
+        <p className="hint-text" role="status">{status?.mount ? 'No Go to is running. Start one on the Aim tab (Go to the Sun, the Moon or a planet); this card then shows where it is and how far is left.' : 'Connect the mount first (Aim tab).'}</p>
+      ) : (
+        <>
           <dl className="goto-rows">
             {g?.from_ra_hours != null && g.from_dec_deg != null && <><dt>From</dt><dd>{pos(g.from_ra_hours, g.from_dec_deg)}</dd></>}
             {p && <><dt>Now</dt><dd>{pos(p.ra_hours, p.dec_deg)}</dd></>}
@@ -74,9 +72,9 @@ export function GotoCard({ status }: { status: Status | null }) {
               <p className="hint-text">{g.attempt > 0 ? 'The mount missed by a little and was sent again.' : 'The mount may be sent once more after it arrives, to correct a miss.'} Closing this card does not stop the slew.</p>
             </>
           ) : <p className="hint-text" role="status">The mount has stopped{left != null && left > 0.5 ? ': it is not where it was asked to go. Check it before you trust the position.' : (status?.mount?.tracking ? '. Tracking is on.' : '.')}</p>}
-          <ErrorLine error={err} />
-        </PictureCard>
+        </>
       )}
-    </>
+      <ErrorLine error={err} />
+    </PictureCard>
   )
 }

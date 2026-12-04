@@ -415,7 +415,7 @@ export function AimTab({ status, next, openMore, focus, onClockOpen }: { status:
       <Offset status={status} />
       <div className="pad-moved">
         <button type="button" className="wide" onClick={() => openCard('slew')} aria-describedby="pad-moved-note">Open the slew pad</button>
-        <p className="hint-text" id="pad-moved-note">The slew pad is on the picture, bottom left, on every tab: hold a direction to move, STOP always on it. The arrow keys work too.</p>
+        <p className="hint-text" id="pad-moved-note">The Slew icon in the rail at the left of the picture opens it on every tab: hold a direction to move, STOP always on it. The arrow keys work too.</p>
       </div>
       <GoToSun status={status} disabled={parked || !!status.goto} openMore={openMore} />
       <SyncPanel status={status} disabled={parked || !!status.goto} />

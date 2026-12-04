@@ -104,7 +104,7 @@ function Pad({ status, locked }: { status: Status; locked: boolean }) {
  * a held move is always stopped when the page is left. A Go to has its own card (with STOP); the pad is greyed with the reason while one runs.
  */
 export function SlewPad({ status }: { status: Status | null }) {
-  const [open, openIt, closeIt] = useCard('slew')
+  const [open, , closeIt] = useCard('slew')
   const m = status?.mount
   if (!status || !m) return null
   const parked = m.park === 'parked' || m.park === 'parking'
@@ -112,9 +112,8 @@ export function SlewPad({ status }: { status: Status | null }) {
   const why = parked ? 'The mount is parked.' : going ? 'A Go to is running: its card has STOP.' : null
   return (
     <>
-      {!open && <button type="button" className="slew-chip" data-tour="slew" data-testid="slew-open" onClick={openIt} aria-label="Slew pad">Slew</button>}
       <div hidden={!open}>
-        <PictureCard title="Slew" label="Slew pad" testId="slew-card" side="left" escape={open} onClose={closeIt}>
+        <PictureCard id="slew" title="Slew" label="Slew pad" testId="slew-card" home="left" escape={open} onClose={closeIt}>
           <Pad status={status} locked={!!why} />
           {why && <p className="gate-why hint-text" role="note">{why}</p>}
         </PictureCard>

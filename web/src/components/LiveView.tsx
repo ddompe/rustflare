@@ -13,6 +13,9 @@ import { SolveOverlay } from './SolveOverlay'
 import { ExposureProgress } from './LongExposure'
 import { GotoCard } from './GotoCard'
 import { SlewPad } from './SlewPad'
+import { FocusCard } from './FocusCard'
+import { Rail } from './Rail'
+import { Stage } from './Stage'
 
 /** Live image (MJPEG) with display filters, zoom/pan and a measurement overlay in frame-pixel coordinates. */
 export function LiveView({ status, display, setDisplay, anchorPick, onPicked, onDisplay, region }: { status: Status | null; display: Display; setDisplay: (p: Partial<Display>) => void; anchorPick: boolean; onPicked: () => void; onDisplay: () => void; region: RegionApi }) {
@@ -64,7 +67,11 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
     try { await api('POST', '/tracking/start', { mode: 'anchor', x, y }) } catch (err) { reportError(err, 'Tracking the feature') }
   }
 
-  if (!cam) return <div className="placeholder"><div><b>No camera open</b><br />Open a camera to see the {noun(profileOf(status))}.</div><GotoCard status={status} /><SlewPad status={status} /></div>
+  const rail = (
+    <Rail status={status} zoom={d.zoom} zoomIn={() => { const zoom = Math.min(8, d.zoom * 1.5); setDisplay({ zoom, ...(box.current ? clampPan(zoom, d.panX, d.panY) : {}) }) }} zoomOut={() => { const zoom = Math.max(1, d.zoom / 1.5); setDisplay({ zoom, ...(box.current ? clampPan(zoom, d.panX, d.panY) : {}) }) }} stretch={stretch} toggleStretch={() => setStretch(!stretch)} tools={tools} />
+  )
+  const cards = <Stage><SolveOverlay status={status} /><GotoCard status={status} /><SlewPad status={status} /><FocusCard status={status} /></Stage>
+  if (!cam) return <div className="live-row">{rail}<div className="live-main"><div className="placeholder"><div><b>No camera open</b><br />Open a camera to see the {noun(profileOf(status))}.</div></div>{cards}</div></div>
   const W = cam.width, H = cam.height
   const stroke = Math.max(1.5, W / 500) / d.zoom
   const cx = W / 2, cy = H / 2
@@ -74,6 +81,9 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
   const hint = d.zoom > 1 ? `${d.zoom.toFixed(1)}×` : ''
 
   return (
+    <div className="live-row">
+    {!selecting && rail}
+    <div className="live-main">
     <div className="live-wrap" style={{ '--ar': W / H } as React.CSSProperties}>
     <div ref={box} className={`live ${anchorPick ? 'pick' : ''}`}
       onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onDoubleClick={() => { if (!selecting) setDisplay({ zoom: 1, panX: 0, panY: 0 }) }}>
@@ -132,9 +142,6 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
         </svg>
       </div>
       {!selecting && <HudLayer status={status} api={hud} previewFps={d.fps} />}
-      {!selecting && <SolveOverlay status={status} />}
-      {!selecting && <GotoCard status={status} />}
-      {!selecting && <SlewPad status={status} />}
       {!selecting && <ExposureProgress status={status} />}
       {selecting && region.ready && region.sel && region.limits && region.sensor && (
         <RegionSelect rect={region.sel.rect} limits={region.limits} sensor={region.sensor} ratio={region.sel.ratio} onChange={region.update} onConfirm={region.apply} onCancel={region.cancel} />
@@ -143,10 +150,6 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
       {anchorPick && <div className="hint" role="status">Tap a feature (sunspot, filament, plage) to track it</div>}
     </div>
       {!selecting && <div className="live-tools" ref={tools.box}>
-        <button ref={tools.button} type="button" className="tools-toggle" aria-label="Picture tools" aria-expanded={tools.open} aria-controls="tools-sheet" onClick={() => tools.setOpen(!tools.open)}>
-          <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /></svg>
-          <span aria-hidden="true">Tools</span>
-        </button>
         {tools.open && (
           <div className="tools-sheet" id="tools-sheet" role="group" aria-label="Picture tools">
             <button type="button" onClick={() => { const zoom = Math.min(8, d.zoom * 1.5); setDisplay({ zoom, ...clampPan(zoom, d.panX, d.panY) }) }}>
@@ -180,6 +183,9 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
         )}
         <HudMenu api={hud} open={widgets} onClose={() => setWidgets(false)} />
       </div>}
+    </div>
+    {!selecting && cards}
+    </div>
     </div>
   )
 }

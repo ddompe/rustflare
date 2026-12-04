@@ -410,7 +410,7 @@ test.describe('tap targets and legibility (accessibility)', () => {
       await small('.hud-w', 'status overlay')
       await small('.chip', 'chip')
       await small('.panel summary', 'summary')
-      await small('.tools-toggle', 'picture tools button')
+      await small("[data-tour='tools']", 'picture tools button')
       await page.getByRole('button', { name: 'Picture tools' }).click()
       await small('.tools-sheet button', 'picture tool')
       for (const b of await page.locator('.tools-sheet button').all()) expect((await b.boundingBox())!.width, 'tool width').toBeGreaterThanOrEqual(43.5)

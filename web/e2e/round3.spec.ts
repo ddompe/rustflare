@@ -88,7 +88,7 @@ test.describe('P1b: the Aim picture keeps its size', () => {
       const before = await live()
       const s = await status(page)
       const ar = s.camera.width / s.camera.height
-      expect(before.height, 'picture height: at least 40% of the screen, or the full width of a 4:3 frame').toBeGreaterThanOrEqual(Math.min(v.h * 0.4, v.w / ar) - 2)
+      expect(before.height, 'picture height: at least 40% of the screen, or the full width of a 4:3 frame beside the rail').toBeGreaterThanOrEqual(Math.min(v.h * 0.4, (v.w - 64) / ar) - 2)
       // a mount clock that differs brings a note; sending it clears it
       await post(page, '/debug/sim-mount-clock', { time_offset_s: 600, latitude_deg: 40, longitude_east_deg: -105 })
       await expect(page.locator('.chip.notes')).toBeVisible()
@@ -101,7 +101,7 @@ test.describe('P1b: the Aim picture keeps its size', () => {
       expect(after.height, 'picture height after the note clears').toBeCloseTo(before.height, 0)
       // the five pad buttons are on the picture (Slew opens the pad over it), no scrolling
       await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
-      const pic = (await page.locator('.live').boundingBox())!
+      const pic = (await page.locator('.stage').boundingBox())!
       for (const b of await page.locator('.pad button').all()) {
         const r = (await b.boundingBox())!
         expect(r.y, 'pad button top').toBeGreaterThanOrEqual(pic.y - 0.5)

@@ -1,6 +1,6 @@
 # Proposal: a side rail for the picture's tools
 
-Status: proposed, for review with the owner before any code. Date: 2026-12-04. Follows [ADR 0028](../adr/0028-controls-on-the-picture.md) and [the picture-controls proposal](proposal-picture-controls.md).
+Status: built (the owner's answers: compact form is enough on a phone, the rail scrolls with an arrow when it is too tall, words under icons when there is room, a Go to icon and a Focus icon always there and grey when the mount or the EAF is not connected, rail at the left); decision in [ADR 0029](../adr/0029-rail-and-floating-cards.md). Date: 2026-12-04. Follows [ADR 0028](../adr/0028-controls-on-the-picture.md) and [the picture-controls proposal](proposal-picture-controls.md).
 
 ## Why
 

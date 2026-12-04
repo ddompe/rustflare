@@ -727,11 +727,13 @@ code { font-size: max(.875em, 12px); }
 .chips { min-height: 0; }
 
 /* ---------- the picture: as big as fits its slot, at its own aspect ratio (the slot is a size container) ---------- */
-.live-slot { flex: 1 1 0; min-height: 0; min-width: 0; container-type: size; display: grid; place-items: center; }
+.live-slot { flex: 1 1 0; min-height: 0; min-width: 0; container: slot / size; }
+.live-row { display: flex; gap: .4rem; width: 100%; height: 100%; min-height: 0; }
+.live-main { position: relative; flex: 1 1 0; min-width: 0; height: 100%; container: pic / size; display: grid; place-items: center; }
 .live-wrap { position: relative; aspect-ratio: var(--ar, 1.333); height: min(100cqh, calc(100cqw / var(--ar, 1.333))); max-width: 100%; }
 .live { position: relative; width: 100%; height: 100%; background: #000; overflow: hidden; touch-action: none; }
-.live-slot > .placeholder { margin: 0; width: 100%; height: 100%; min-height: 0; border: 0; border-radius: 0; background: var(--surface); }
-@media (min-width: 900px), (min-width: 700px) and (orientation: landscape) { .live { border: 1px solid var(--line); border-radius: 6px; } .live-slot > .placeholder { border-radius: 6px; } }
+.live-main > .placeholder { margin: 0; width: 100%; height: 100%; min-height: 0; border: 0; border-radius: 0; background: var(--surface); }
+@media (min-width: 900px), (min-width: 700px) and (orientation: landscape) { .live { border: 1px solid var(--line); border-radius: 6px; } .live-main > .placeholder { border-radius: 6px; } }
 
 /* picture tools: one labelled button on the picture; it opens a sheet that names every tool in words (a phone has no tooltips) */
 .live-tools { position: absolute; z-index: 4; right: .4rem; top: .4rem; display: flex; flex-direction: column; align-items: flex-end; gap: .35rem; }
@@ -757,7 +759,7 @@ code { font-size: max(.875em, 12px); }
   .top { min-height: 0; }
   .view { padding: .3rem .4rem; gap: .25rem; }
   .strip { padding: .1rem 0 0; gap: .25rem; }
-  .live-wrap { aspect-ratio: auto; display: flex; gap: .4rem; height: min(100cqh, calc((100cqw - 96px) / var(--ar, 1.333))); }
+  .live-wrap { aspect-ratio: auto; display: flex; gap: .4rem; height: min(100cqh, calc(100cqw / var(--ar, 1.333))); }
   .live { width: auto; height: 100%; aspect-ratio: var(--ar, 1.333); flex: none; }
   .live-tools { position: static; flex: none; align-self: flex-start; }
   .tools-sheet { position: fixed; right: .5rem; top: 58px; z-index: 40; width: min(20rem, 44vw); max-height: calc(100dvh - 58px - 54px); }
@@ -1186,7 +1188,6 @@ progress.buf { height: .5rem; }
 .sampling-sugg li { margin: .35rem 0; font-size: .88rem; line-height: 1.4; }
 
 /* plate solving: a button and a card on the picture, outside the panels */
-.solve-chip { position: absolute; right: .5rem; bottom: .5rem; z-index: 6; min-height: 40px; padding: .35rem .8rem; border-radius: 999px; background: #000c; border: 1px solid var(--accent); color: var(--fg); font-weight: 650; }
 .solve-card { position: absolute; right: .5rem; bottom: .5rem; z-index: 7; width: min(26rem, calc(100% - 1rem)); max-height: calc(100% - 1rem); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem; box-shadow: 0 8px 28px #000a; }
 .solve-head { display: flex; align-items: center; justify-content: space-between; }
 .solve-card { padding-top: 0; } .solve-head { position: sticky; top: 0; z-index: 1; background: var(--surface); padding: .5rem 0; } .solve-x { min-height: 44px; padding: 0 .9rem; flex: none; }
@@ -1206,7 +1207,6 @@ progress.buf { height: .5rem; }
 .longexp { margin: .5rem 0; }
 
 /* cards and chips on the picture: the slew pad (left) and the Go to card (right, where the plate solve card is) */
-.slew-chip { position: absolute; left: .5rem; bottom: .5rem; z-index: 6; min-width: 64px; min-height: 44px; padding: .35rem .9rem; border-radius: 999px; background: #000c; border: 1px solid var(--control-line); color: var(--fg); font-weight: 700; }
 .solve-card.pcard-left { right: auto; left: .5rem; width: min(17rem, calc(100% - 1rem)); }
 .pcard-left .pad { max-width: 100%; gap: .35rem; }
 .pcard-left .pad > * { min-height: 48px; }
@@ -1235,8 +1235,6 @@ button.rec-stop { cursor: pointer; }
 .mode-seg button { flex: none; min-height: 48px; }
 .mode-seg button.on::before { display: none; }
 .quick button:not(.quick-rec):not(.mode-seg button) { flex: none; }
-.slew-chip { top: calc(50% - 22px); bottom: auto; }
-.solve-chip { bottom: auto; top: calc(50% - 20px); }
 .rec-stop .rec-glyph { color: inherit; }
 
 .quick-rec { min-height: 48px; }
@@ -1253,3 +1251,40 @@ button.rec-stop { cursor: pointer; }
 .mode-seg button { min-height: 41px; }
 .quick-rec .qr-main, .quick-rec .qr-keep { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mode-seg button { padding: 0 .5rem; }
+
+/* ---------- the rail (left of the picture) and the stage (where the cards float) ---------- */
+.rail { position: relative; flex: none; width: 56px; height: 100%; min-height: 0; display: flex; flex-direction: column; z-index: 8; }
+.rail-list { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 4px; overscroll-behavior: contain; }
+.rail-list::-webkit-scrollbar { display: none; }
+.rail-btn { position: relative; flex: none; width: 100%; min-height: 48px; padding: .15rem 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; font-size: .66rem; font-weight: 700; line-height: 1.1; background: var(--raised); }
+.rail-btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.rail-label { display: none; }
+@container slot (min-height: 440px) { .rail-label { display: block; } .rail-btn { min-height: 54px; } }
+.rail-badge { position: absolute; top: 2px; right: 2px; min-width: 16px; padding: 0 3px; border-radius: 999px; font-size: .62rem; line-height: 16px; background: var(--accent); color: var(--accent-ink); }
+.rail-btn.on .rail-badge { background: var(--accent-ink); color: var(--accent); }
+.rail-more { position: absolute; left: 0; right: 0; z-index: 2; height: 22px; min-height: 0; padding: 0; border: 0; border-radius: 0; font-size: .7rem; color: var(--fg); display: grid; place-items: center; }
+.rail-more.up { top: 0; background: linear-gradient(var(--bg), transparent); }
+.rail-more.down { bottom: 0; background: linear-gradient(transparent, var(--bg)); }
+.rail-note { position: absolute; left: calc(100% + .4rem); top: 0; width: 13rem; z-index: 9; padding: .5rem .6rem; background: var(--surface); border: 1.5px solid var(--control-line); border-radius: var(--radius); font-size: .85rem; box-shadow: 0 8px 24px #0009; }
+.stage { position: absolute; inset: 0; pointer-events: none; z-index: 7; }
+.stage > * { pointer-events: auto; }
+.stage .solve-card { position: absolute; max-height: 100%; }
+.stage .solve-card.pcard-left { left: .25rem; right: auto; bottom: .25rem; }
+.stage .solve-card.pcard-right { right: .25rem; bottom: .25rem; }
+.solve-head { cursor: grab; touch-action: none; gap: .4rem; } .solve-head:active { cursor: grabbing; }
+.solve-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.grip { color: var(--muted); letter-spacing: -.15em; font-size: .9rem; }
+.solve-fold { min-width: 40px; min-height: 40px; padding: 0; flex: none; }
+.solve-stop { min-height: 40px; padding: 0 .7rem; flex: none; }
+.solve-card.collapsed { width: auto; max-width: calc(100% - .5rem); padding-bottom: 0; }
+.solve-card.compact { padding: 0 .5rem .5rem; width: min(15rem, calc(100% - .5rem)); }
+.solve-card.compact.pcard-right { width: min(18rem, calc(100% - .5rem)); }
+.solve-card.compact .hint-text:not(.gate-why) { display: none; }
+.solve-card.compact .pad > * { min-height: 44px; }
+.solve-card.compact .pad { gap: .3rem; }
+.solve-card.compact .pad-foot { margin: .35rem 0 0; }
+.solve-card.compact .goto-rows { margin: .2rem 0 .4rem; font-size: .85rem; }
+.solve-card.compact .solve-head { padding: .25rem 0; }
+.focus-pos { display: block; margin: .3rem 0; }
+.quick > .quick-rec { flex: 1 1 0; min-width: 0; overflow: hidden; }
+.quick-rec .qr-text { flex: 1 1 0; min-width: 0; overflow: hidden; }

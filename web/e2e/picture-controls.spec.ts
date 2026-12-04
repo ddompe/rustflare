@@ -51,7 +51,7 @@ test.describe('Controls on the picture', () => {
     await expect(page.getByRole('dialog', { name: 'Slew pad' })).toBeHidden()
   })
 
-  test('a Go to shows its card with where it goes and how far is left; Close keeps a chip; STOP ends it', async ({ page }) => {
+  test('a Go to shows its card with where it goes and how far is left; Close keeps the rail icon with its distance; STOP ends it', async ({ page }) => {
     test.setTimeout(60_000)
     expect((await page.request.put('/api/site', { data: noonSite() })).ok()).toBe(true)
     await page.goto('/')
@@ -66,7 +66,8 @@ test.describe('Controls on the picture', () => {
     await expect(card).toBeHidden()
     expect((await status(page)).goto).not.toBeNull()
     const chip = page.getByTestId('goto-open')
-    await expect(chip).toContainText('Going to the Sun')
+    await expect(chip).toHaveAttribute('aria-pressed', 'false')
+    await expect(chip.locator('.rail-badge')).toBeVisible()
     await chip.click()
     await expect(card).toBeVisible()
     await card.getByRole('button', { name: 'STOP' }).click()
@@ -86,5 +87,68 @@ test.describe('Controls on the picture', () => {
     await expect(mode).toBeVisible()
     await mode.getByRole('radio', { name: 'Video' }).click()
     await expect(page.getByRole('button', { name: 'Snap', exact: true })).toBeVisible()
+  })
+
+  test('the rail is left of the picture on every tab; Go to and Focus are always there and grey out, with their reason, without a mount or a focuser', async ({ page }, info) => {
+    await page.request.post('/api/mount/disconnect')
+    await page.goto('/')
+    const rail = page.getByRole('navigation', { name: 'Picture panels and tools' })
+    await expect(rail).toBeVisible()
+    const live = (await page.locator('.live').boundingBox())!
+    expect((await rail.boundingBox())!.x + (await rail.boundingBox())!.width, 'the rail is outside the picture').toBeLessThanOrEqual(live.x + 1)
+    const goto = page.getByTestId('goto-open')
+    // the rail scrolls when it is taller than its room (a phone in portrait): an arrow says so
+    if (info.project.name === 'phone') {
+      await expect(rail.getByRole('button', { name: /More below/ })).toBeVisible()
+      await rail.getByRole('button', { name: /More below/ }).click()
+      await expect(rail.getByRole('button', { name: /More above/ })).toBeVisible({ timeout: 3000 })
+    }
+    await goto.scrollIntoViewIfNeeded()
+    await expect(goto).toHaveAttribute('aria-disabled', 'true')
+    await goto.click({ force: true })
+    await expect(rail.getByRole('status')).toContainText('Connect the mount')
+    const focus = page.getByTestId('focus-open')
+    await focus.scrollIntoViewIfNeeded()
+    await expect(focus).toHaveAttribute('aria-disabled', 'true')
+    await focus.click({ force: true })
+    await expect(rail.getByRole('status')).toContainText('No focuser')
+    for (const t of ['Aim', 'Track', 'Record', 'More']) {
+      await page.getByRole('tab', { name: new RegExp('^' + t) }).click()
+      await expect(rail).toBeVisible()
+    }
+  })
+
+  test('a card can be dragged over the stage, outside the picture box, never over the panel or the tab bar, and is kept after a reload', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/')
+    await page.evaluate(() => localStorage.removeItem('rf.cardpos.slew'))
+    await page.reload()
+    await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
+    const card = page.getByRole('dialog', { name: 'Slew pad' })
+    await expect(card).toBeVisible()
+    const stage = (await page.locator('.stage').boundingBox())!
+    const live = (await page.locator('.live').boundingBox())!
+    const head = (await card.locator('.solve-head').boundingBox())!
+    // far past the stage's left edge and top: it is stopped at the edge of the stage
+    await page.mouse.move(head.x + 40, head.y + head.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(stage.x - 400, stage.y - 400, { steps: 8 })
+    await page.mouse.up()
+    const box = (await card.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(stage.x - 1)
+    expect(box.y).toBeGreaterThanOrEqual(stage.y - 1)
+    expect(box.x, 'the stage is at least as wide as the picture box').toBeLessThanOrEqual(live.x + 1)
+    const panel = (await page.locator('.panel').boundingBox())!
+    const tabs = (await page.locator('.tabs').boundingBox())!
+    const hit = (r: { x: number; y: number; width: number; height: number }) => box.x < r.x + r.width && box.x + box.width > r.x && box.y < r.y + r.height && box.y + box.height > r.y
+    expect(hit(panel), 'the card does not cover the panel').toBe(false)
+    expect(hit(tabs), 'the card does not cover the tab bar').toBe(false)
+    // the panel and the tab bar are drawn above anything on the stage
+    const top = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.panel, .tabs') != null, { x: panel.x + 20, y: panel.y + 20 })
+    expect(top).toBe(true)
+    await page.reload()
+    await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
+    const again = (await page.getByRole('dialog', { name: 'Slew pad' }).boundingBox())!
+    expect(Math.abs(again.x - box.x)).toBeLessThan(2)
   })
 })

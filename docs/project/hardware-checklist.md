@@ -5,7 +5,8 @@ Everything below was built and tested on the simulators; each item needs the rea
 ## Controls on the picture ([ADR 0028](../adr/0028-controls-on-the-picture.md))
 
 - [ ] **Slew** pad on a real mount (HAE69C, AM3, OnStep): hold N, S, E, W on a phone, release stops each move; closing the pad while held stops it; STOP; the speed list is the mount's; the arrow keys on a computer
-- [ ] **Go to card**: a real Go to shows From, Now, To and Left shrinking (the iOptron reads its position every 30 s, so it updates that slowly); STOP cancels; Close keeps the chip; *Off by* at the end is believable
+- [ ] **Go to card**: a real Go to shows From, Now, To and Left shrinking (the iOptron reads its position every 30 s, so it updates that slowly); STOP cancels; Close keeps the rail icon with its distance; *Off by* at the end is believable
+- [ ] **Rail and cards** on a phone and a computer: the rail's icons (Slew, Solve, Go to, Focus, Zoom, Stretch, Tools) are all reachable (the rail scrolls, an arrow says so), a card drags anywhere on the stage and never over the panel, Go to and Focus grey out with a reason until the mount and the EAF are connected, the EAF card moves a real EAF in and out
 - [ ] **Record control**: the ring fills during a sequence and during a long exposure on the real camera; Stop on the ring stops it; the mode switch and Snap behave on a phone held in sunlight
 
 ## Binning

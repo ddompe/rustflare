@@ -125,3 +125,13 @@ The **Focus** tab also holds the electronic focuser when one is connected (it is
 - *Focuser settings* holds the maximum position, backlash, direction, the beep and *Set the present position as zero*.
 - **Autofocus** moves the focuser through nine positions either side of where it is (choose ±200 to ±1600 steps), scores the picture at each with the focus assist, fits the peak and goes there, always arriving from below so the backlash does not matter. A small graph shows the score at each position with the chosen one marked. Have the Sun (or planet) in view, tracking, the cap off and the exposure right, and start close to focus: if the sharpest point is at the end of the range, it says so and you run it again from there. It stops if a recording starts. It takes about a minute. When the top of the curve is flat (the best points are within each other's error bars, which happens on a planet in poor seeing), press **Finer pass**: it sweeps ±100 around the result with six scores averaged at each point instead of two.
 - The focuser does not move while a recording runs, because the focus would change under the frames: the controls are greyed with the reason, and the server refuses too.
+
+## The rail beside the picture
+
+At the left of the picture, on every tab, a rail of icons (with a word under each when there is room):
+
+- **Slew**, **Solve** (Moon, Planet and Other profiles), **Go to** and **Focus** open a card. The cards float: drag one by its header anywhere on the area beside the rail, collapse it to its header, close it with **Close ✕**, Escape or its icon. A card never covers the controls below the picture, the tab bar or the status line. The rail remembers where you put each card.
+- **Zoom +**, **Zoom −** and **Stretch** act at once. **Tools** opens the rest (Prominence, Widgets, Display, Region).
+- An icon that does not apply stays, greyed: **Go to** and **Slew** until a mount is connected, **Focus** until a ZWO EAF is, **Zoom −** while the picture is not zoomed. Touch it and it says why.
+- On a small screen the rail scrolls; an arrow at its top or bottom says there is more.
+- The **Focus** card moves the EAF in and out by 10 to 1000 steps and stops it; autofocus and the saved position are on the Focus tab.
