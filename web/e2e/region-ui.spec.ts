@@ -203,6 +203,30 @@ test.describe('selection mode', () => {
     await expect(page.getByTestId('size-label')).toHaveText('1280×960')
   })
 
+  test('with 2x2 or 4x4 binning the selection is drawn, Apply reads the region (the frame is a half or a quarter of it) and Full frame goes back', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    for (const bin of [2, 4]) {
+      await put(page, '/camera/roi', { fraction: 1 })
+      await put(page, '/camera/binning', { bin })
+      await expect.poll(async () => (await status(page)).camera.width, { timeout: 10_000 }).toBe(SW / bin)
+      await enter(page)
+      // the selection is on the picture and the panel is ready (it used to wait for a picture of the whole sensor, which a binned one never is)
+      await expect(page.getByTestId('region-select')).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Apply region' })).toBeEnabled({ timeout: 10_000 })
+      const f = fields(page)
+      for (const [k, v] of [['w', '400'], ['h', '320'], ['x', '200'], ['y', '160']] as const) { await f[k].fill(v); await f[k].blur() }
+      const want = await rect(page)
+      await page.getByRole('button', { name: 'Apply region' }).click()
+      await expect(page.getByTestId('region-panel')).toHaveCount(0)
+      await expect.poll(async () => { const s = await status(page); return [s.roi.width, s.roi.height, s.camera.width, s.camera.height] }, { timeout: 10_000 }).toEqual([want.w, want.h, Math.floor(want.w / bin), Math.floor(want.h / bin)])
+      // the whole sensor again, still binned
+      await page.getByTestId('region-done').getByRole('button', { name: 'Full frame' }).click()
+      await expect.poll(async () => (await status(page)).camera.width, { timeout: 10_000 }).toBe(SW / bin)
+      await expect(page.getByTestId('size-label')).toContainText(`${SW / bin}×${SH / bin}`)
+    }
+    await put(page, '/camera/binning', { bin: 1 })
+  })
+
   test('the API refuses a region outside the sensor or too small, with a reason; the presets still work', async ({ page }) => {
     for (const body of [{ x: 1000, y: 0, width: 400, height: 400 }, { x: 0, y: 0, width: 16, height: 16 }, { x: 0, y: 0, width: 5000, height: 400 }, { x: 0, y: 0 }]) {
       const r = await put(page, '/camera/roi', body)
