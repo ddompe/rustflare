@@ -176,4 +176,24 @@ test.describe('Controls on the picture', () => {
     const bad = await page.evaluate(() => [...document.querySelectorAll('.rail-label')].filter((e) => (e as HTMLElement).scrollWidth > (e as HTMLElement).clientWidth + 0.5).map((e) => e.textContent))
     expect(bad).toEqual([])
   })
+
+  test('a chip can be discarded, and comes back when its condition ends and happens again', async ({ page }) => {
+    await page.request.put('/api/mount/auto-site-time', { data: { enabled: false } })
+    await page.goto('/')
+    await page.evaluate(() => sessionStorage.removeItem('rf.chipsGone'))
+    await page.request.post('/api/debug/sim-mount-clock', { data: { time_offset_s: 600, latitude_deg: 40, longitude_east_deg: -105 } })
+    const chip = page.locator('.chip.notes')
+    await expect(chip).toBeVisible()
+    await page.getByRole('button', { name: 'Hide the notes chip' }).click()
+    await expect(chip).toHaveCount(0)
+    await page.reload()
+    await expect(page.locator('.chips-wrap .chip.notes')).toHaveCount(0) // still discarded after a reload
+    // the condition ends and happens again: the chip is back
+    await page.request.post('/api/mount/sync-site-time')
+    await expect.poll(async () => page.evaluate(() => sessionStorage.getItem('rf.chipsGone')), { timeout: 15_000 }).toBe('[]')
+    await page.request.post('/api/debug/sim-mount-clock', { data: { time_offset_s: 600, latitude_deg: 40, longitude_east_deg: -105 } })
+    await expect(page.locator('.chip.notes')).toBeVisible({ timeout: 15_000 })
+    await page.request.post('/api/mount/sync-site-time')
+    await page.request.put('/api/mount/auto-site-time', { data: { enabled: true } })
+  })
 })

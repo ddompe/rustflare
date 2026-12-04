@@ -105,7 +105,20 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
     ...notesFor(status),
     ...(saved ? [{ key: 'saved', text: `Saved ${saved.name}${saved.size != null ? ` · ${sizeText(saved.size)}` : ''}${saved.early ? ' · stopped early' : ''}.`, short: `Saved ${saved.name}`, word: 'saved', level: 'info' as const, saved: true } as NoteSpec] : []),
   ].filter((x) => !hide.includes(x.key))
+  // a chip can be discarded; it comes back when its condition has ended and happens again, or (the notes chip) when a different note arrives
+  const [gone, setGone] = useState<string[]>(() => { try { return JSON.parse(sessionStorage.getItem('rf.chipsGone') ?? '[]') } catch { return [] } })
+  const noteSig = 'notes:' + notes.map((n) => n.key).sort().join(',')
+  const live = [...chips.map((x) => x.key), ...(notes.length ? [noteSig] : [])]
+  useEffect(() => {
+    // forget what no longer shows, so it can be seen again next time
+    if (!status) return
+    const keep = gone.filter((g) => live.includes(g))
+    if (keep.length !== gone.length) { setGone(keep); sessionStorage.setItem('rf.chipsGone', JSON.stringify(keep)) }
+  }, [live.join('|'), !!status]) // eslint-disable-line react-hooks/exhaustive-deps
+  const discard = (key: string) => { const next = [...gone, key]; setGone(next); sessionStorage.setItem('rf.chipsGone', JSON.stringify(next)); setSheet(false) }
   const [sheet, setSheet] = useState(false)
+  const shownChips = chips.filter((x) => !gone.includes(x.key))
+  const showNotes = notes.length > 0 && !gone.includes(noteSig)
   const box = useRef<HTMLElement>(null)
   const noteBtn = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -116,7 +129,7 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
     document.addEventListener('keydown', esc)
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc) }
   }, [sheet])
-  useEffect(() => { if (sheet && notes.length === 0) setSheet(false) }, [sheet, notes.length])
+  useEffect(() => { if (sheet && !showNotes) setSheet(false) }, [sheet, showNotes])
   const [sending, setSending] = useState(false)
   const c = status?.capture
   const recording = !!c && c.state !== 'idle' && !hideRec
@@ -130,25 +143,27 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
   return (
     <div className="strip">
       <span className="sr-only" role="status" aria-live="polite">{alerts}</span>
-      {!!status?.camera && (chips.length > 0 || notes.length > 0 || !!setup) && (
+      {!!status?.camera && (shownChips.length > 0 || showNotes || !!setup) && (
         <div className="chips-wrap">
           <ul className="chips" aria-label="Warnings and notes">
             {!!setup && <li>{setup}</li>}
-            {chips.map((x) => (
-              <li key={x.key}>
+            {shownChips.map((x) => (
+              <li key={x.key} className="chip-item">
                 <button type="button" className={`chip ${x.tone} ${x.key}`} title={x.title} onClick={() => goto(x.tab)}>
                   <ToneIcon tone={x.tone} />
                   {x.value && <span className="cv">{x.value}</span>}
                   <span className="cl">{x.label}</span>
                 </button>
+                <button type="button" className="chip-x" aria-label={`Hide the ${x.key.replace(/_/g, ' ')} chip`} title="Discard this (it comes back if it happens again)" onClick={() => discard(x.key)}>×</button>
               </li>
             ))}
-            {notes.length > 0 && (
-              <li ref={box as React.RefObject<HTMLLIElement>}>
+            {showNotes && (
+              <li ref={box as React.RefObject<HTMLLIElement>} className="chip-item">
                 <button ref={noteBtn} type="button" className={`chip ${noteLevel} notes`} aria-expanded={sheet} aria-controls="notes-sheet" onClick={() => setSheet(!sheet)}>
                   <ToneIcon tone={noteLevel} />
                   <span className="cl">{noteLabel}</span>
                 </button>
+                <button type="button" className="chip-x" aria-label="Hide the notes chip" title="Discard (a new note brings it back)" onClick={() => discard(noteSig)}>×</button>
                 {sheet && notes.length > 0 && (
             <div className="notes-sheet" id="notes-sheet" role="region" aria-label="Notes">
               <ul>

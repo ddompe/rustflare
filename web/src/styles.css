@@ -1305,3 +1305,8 @@ button.rec-stop { cursor: pointer; }
 .stage.stage-full { position: fixed; inset: 0 0 calc(45px + env(safe-area-inset-bottom)) 0; z-index: 20; }
 
 .rail-label { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; letter-spacing: -.01em; font-size: .62rem; }
+
+.chip-item { display: inline-flex; align-items: center; position: relative; }
+.chip-item > .chip { padding-right: .4rem; }
+.chip-x { min-width: 44px; min-height: 44px; padding: 0; margin-left: -.15rem; border: 0; border-radius: 50%; background: none; color: var(--fg); font-size: 1.25rem; line-height: 1; opacity: .85; flex: none; }
+.chip-x:hover:not(:disabled) { opacity: 1; background: #fff2; border: 0; }
