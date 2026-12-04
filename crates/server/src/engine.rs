@@ -6542,7 +6542,9 @@ mod roi_tests {
     use super::*;
 
     fn engine() -> (Handle, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("rustflare-roi-test-{}", std::process::id()));
+        // one folder per call: the tests run side by side and each removes its own at the end
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("rustflare-roi-test-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
         std::fs::create_dir_all(&dir).unwrap();
         let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
         let (h, _jh) = spawn(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()));
