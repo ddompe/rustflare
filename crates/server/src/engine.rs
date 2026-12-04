@@ -1792,8 +1792,8 @@ impl Engine {
         self.refresh_optics();
         self.refresh_solver_status(false);
         self.refresh_ntp(false);
-        let (manual, exposing) = (self.manual_exposure, self.expose_pending);
-        if let Some(c) = self.status.camera.as_mut() { c.manual_exposure = manual; c.exposing = exposing; }
+        let (manual, exposing, ready) = (self.manual_exposure, self.expose_pending, self.last_frame.is_some());
+        if let Some(c) = self.status.camera.as_mut() { c.manual_exposure = manual; c.exposing = exposing; c.picture_ready = ready; }
         {
             let (dark_name, flat_name) = { let s = self.flat.lock().unwrap(); (s.dark_name.clone(), s.name.clone()) };
             let now = self.cal_key();
@@ -4655,7 +4655,7 @@ impl Engine {
             }
             self.log_session(&frame, now);
             let t_cl = Instant::now();
-            if self.last_frame.is_none() || self.last_frame_saved.elapsed() >= Duration::from_millis(500) {
+            if self.last_frame.is_none() || self.manual_exposure || self.last_frame_saved.elapsed() >= Duration::from_millis(500) { // every exposure in Still mode: Save and Plate solve use the last one
                 self.last_frame = Some(frame.clone());
                 self.last_frame_saved = Instant::now();
             }
