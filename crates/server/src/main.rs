@@ -2,7 +2,9 @@
 
 mod api;
 mod openapi;
+mod platesolve;
 mod power;
+mod solverdata;
 mod sampling;
 #[cfg(test)]
 mod bench;

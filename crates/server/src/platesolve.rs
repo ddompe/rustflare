@@ -1,0 +1,274 @@
+//! Plate solving: where does the picture say the telescope points? The program is astrometry.net's `solve-field` (BSD licensed, in Debian and
+//! Ubuntu as the package `astrometry.net`), with index files that `solverdata.rs` downloads. This module writes a frame as FITS, runs
+//! `solve-field` with the mount's position as the hint, and reads the answer. The solver works in J2000; the mount and the ephemerides in the
+//! equinox of date, so the precession lives here too.
+//!
+//! Nothing here touches the mount or the camera: the engine decides when to solve and what to do with the answer.
+
+use rustflare_core::{Frame, PixelFormat};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// What a solve gives back: the centre of the picture, in J2000.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Solution {
+    pub ra_j2000_hours: f64,
+    pub dec_j2000_deg: f64,
+    /// Arcseconds per pixel of the solved image, the solver's own measurement.
+    pub scale_arcsec_px: Option<f64>,
+    /// The image's twist: degrees east of north that "up" points.
+    pub rotation_deg: Option<f64>,
+    /// How many stars the solver found in the picture.
+    pub stars: Option<u32>,
+    /// The index file that solved it (names the scale).
+    pub index: Option<String>,
+}
+
+/// The `solve-field` program on this computer.
+pub fn find_solver(configured: Option<&str>) -> Option<PathBuf> {
+    let mut c: Vec<PathBuf> = Vec::new();
+    if let Some(p) = configured.filter(|p| !p.is_empty()) { c.push(PathBuf::from(p)); }
+    for d in std::env::var("PATH").unwrap_or_default().split(':').filter(|d| !d.is_empty()) { c.push(Path::new(d).join("solve-field")); }
+    for p in ["/usr/bin/solve-field", "/usr/local/astrometry/bin/solve-field", "/usr/local/bin/solve-field"] { c.push(PathBuf::from(p)); }
+    c.into_iter().find(|p| p.is_file())
+}
+
+// ---- precession (IAU 1976, Meeus chapter 21) ----
+
+fn julian_centuries_from_j2000(unix_secs: f64) -> f64 {
+    ((unix_secs / 86400.0 + 2440587.5) - 2451545.0) / 36525.0
+}
+
+fn precession_matrix(t: f64) -> [[f64; 3]; 3] {
+    let a = std::f64::consts::PI / (180.0 * 3600.0);
+    let zeta = (2306.2181 * t + 0.30188 * t * t + 0.017998 * t * t * t) * a;
+    let z = (2306.2181 * t + 1.09468 * t * t + 0.018203 * t * t * t) * a;
+    let theta = (2004.3109 * t - 0.42665 * t * t - 0.041833 * t * t * t) * a;
+    let (cz, sz, cx, sx, ct, st) = (z.cos(), z.sin(), zeta.cos(), zeta.sin(), theta.cos(), theta.sin());
+    [
+        [cx * ct * cz - sx * sz, -sx * ct * cz - cx * sz, -st * cz],
+        [cx * ct * sz + sx * cz, -sx * ct * sz + cx * cz, -st * sz],
+        [cx * st, -sx * st, ct],
+    ]
+}
+
+fn to_vec(ra_h: f64, dec: f64) -> [f64; 3] {
+    let (a, d) = ((ra_h * 15.0).to_radians(), dec.to_radians());
+    [d.cos() * a.cos(), d.cos() * a.sin(), d.sin()]
+}
+
+fn from_vec(v: [f64; 3]) -> (f64, f64) {
+    let ra = v[1].atan2(v[0]).to_degrees().rem_euclid(360.0) / 15.0;
+    (ra, v[2].clamp(-1.0, 1.0).asin().to_degrees())
+}
+
+/// J2000 coordinates (RA hours, Dec degrees) to the equinox of date at `unix_secs`.
+pub fn j2000_to_date(ra_h: f64, dec: f64, unix_secs: f64) -> (f64, f64) {
+    let m = precession_matrix(julian_centuries_from_j2000(unix_secs));
+    let v = to_vec(ra_h, dec);
+    from_vec([0, 1, 2].map(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2]))
+}
+
+/// The equinox of date at `unix_secs` back to J2000.
+pub fn date_to_j2000(ra_h: f64, dec: f64, unix_secs: f64) -> (f64, f64) {
+    let m = precession_matrix(julian_centuries_from_j2000(unix_secs));
+    let v = to_vec(ra_h, dec);
+    from_vec([0, 1, 2].map(|i| m[0][i] * v[0] + m[1][i] * v[1] + m[2][i] * v[2]))
+}
+
+// ---- the picture ----
+
+/// What the solver is given: a one-shot-colour mosaic is added up in 2x2 blocks (a monochrome picture of half the size, with the colours
+/// averaged out: stars are the same in every colour and four pixels together are four times the signal); a monochrome frame goes as it is.
+pub fn mono_for_solving(f: &Frame) -> Frame {
+    if f.bayer.is_none() || f.width < 2 || f.height < 2 {
+        return Frame { width: f.width, height: f.height, format: f.format, data: f.data.clone(), captured_at: f.captured_at, bayer: None };
+    }
+    let (w, h) = ((f.width / 2) as usize, (f.height / 2) as usize);
+    let (full, bpp, fw) = (f.format.full_scale() as u32, f.format.bytes_per_pixel(), f.width as usize);
+    let px = |x: usize, y: usize| -> u32 { let i = (y * fw + x) * bpp; if bpp == 2 { u16::from_le_bytes([f.data[i], f.data[i + 1]]) as u32 } else { f.data[i] as u32 } };
+    let mut out = Vec::with_capacity(w * h * 2);
+    for y in 0..h {
+        for x in 0..w {
+            // the sum of four, scaled back to the full range of a 16-bit picture
+            let sum = px(2 * x, 2 * y) + px(2 * x + 1, 2 * y) + px(2 * x, 2 * y + 1) + px(2 * x + 1, 2 * y + 1);
+            let v = (sum as f64 / (4.0 * full as f64) * 65535.0).round().clamp(0.0, 65535.0) as u16;
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    Frame { width: w as u32, height: h as u32, format: PixelFormat::Mono16, data: out, captured_at: f.captured_at, bayer: None }
+}
+
+// ---- the answer ----
+
+fn after<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines().find_map(|l| l.trim().strip_prefix(key))
+}
+
+/// Reads what `solve-field` prints: `Field center: (RA,Dec) = (190.000219, 10.000075) deg.`, `Field rotation angle: up is -179.93 degrees E of N`,
+/// `simplexy: found 18 sources.`, `Field 1: solved with index index-4204-27.fits.`
+pub fn parse_output(text: &str) -> Result<Solution, String> {
+    let centre = after(text, "Field center: (RA,Dec) = (");
+    let Some(centre) = centre else {
+        let found = after(text, "simplexy: found ").and_then(|t| t.split_whitespace().next()).and_then(|n| n.parse::<u32>().ok());
+        return Err(match found {
+            Some(n) if n < 6 => format!("only {n} stars were found in the picture: lengthen the exposure, raise the gain or point at a richer part of the sky"),
+            Some(n) => format!("the {n} stars found did not match the star catalogue: check the focal length (the scale), the mount's position and that the index files for this field size are installed"),
+            None => "the solver found no stars in the picture".into(),
+        });
+    };
+    let mut it = centre.split(')').next().unwrap_or("").split(',').map(|v| v.trim().parse::<f64>());
+    let (Some(Ok(ra)), Some(Ok(dec))) = (it.next(), it.next()) else { return Err("the solver's answer could not be read".into()) };
+    let rotation = after(text, "Field rotation angle: up is ").and_then(|t| t.split_whitespace().next()).and_then(|n| n.parse::<f64>().ok());
+    let stars = after(text, "simplexy: found ").and_then(|t| t.split_whitespace().next()).and_then(|n| n.parse::<u32>().ok());
+    let index = after(text, "Field 1: solved with index ").map(|t| t.trim_end_matches('.').to_string());
+    let scale = text.lines().find_map(|l| l.split("pixel scale ").nth(1)).and_then(|t| t.split_whitespace().next()).and_then(|n| n.parse::<f64>().ok());
+    Ok(Solution { ra_j2000_hours: ra / 15.0, dec_j2000_deg: dec, scale_arcsec_px: scale, rotation_deg: rotation, stars, index })
+}
+
+/// What to give the solver besides the picture.
+#[derive(Clone, Debug)]
+pub struct Request {
+    /// Where the mount says it points, J2000 (RA hours, Dec degrees): the search starts here.
+    pub hint: Option<(f64, f64)>,
+    /// The scale of the picture handed to the solver (arcseconds per pixel, after any binning of the colour mosaic): the search is limited to 12 percent either way.
+    pub scale_arcsec_px: Option<f64>,
+    /// How far from the hint to look, degrees.
+    pub radius_deg: f64,
+    pub timeout: Duration,
+    /// The solver's configuration file (the folders of index files); None: the system's.
+    pub config: Option<PathBuf>,
+}
+
+/// What the simulators answer: the sky position (equinox of date) the "telescope" really points at, or None for "the mount's own reading".
+static SIM_SKY: Mutex<Option<(f64, f64)>> = Mutex::new(None);
+
+/// For tests and the simulated camera: where the picture says the telescope points (RA hours, Dec degrees, equinox of date). None: where the mount
+/// says (a perfect model).
+pub fn set_sim_sky(position: Option<(f64, f64)>) {
+    *SIM_SKY.lock().unwrap_or_else(|e| e.into_inner()) = position;
+}
+
+pub fn sim_sky() -> Option<(f64, f64)> {
+    *SIM_SKY.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Runs `solve-field` on `frame`. Blocks for up to `req.timeout`: call it from a thread of its own. `workdir` is a folder for the small files it writes.
+pub fn solve(solver: &Path, frame: &Frame, req: &Request, workdir: &Path) -> Result<Solution, String> {
+    std::fs::create_dir_all(workdir).map_err(|e| format!("cannot write the picture for the solver: {e}"))?;
+    let mono = mono_for_solving(frame);
+    let fits = workdir.join("solve.fits");
+    for ext in ["axy", "solved", "wcs", "match", "rdls", "corr"] { let _ = std::fs::remove_file(workdir.join(format!("solve.{ext}"))); }
+    rustflare_capture::fits::write_fits(&fits, &mono, &rustflare_capture::fits::FitsMeta::default()).map_err(|e| format!("cannot write the picture for the solver: {e}"))?;
+    let mut cmd = Command::new(solver);
+    cmd.args(["--no-plots", "--overwrite", "-N", "none", "--new-fits", "none", "--corr", "none", "--match", "none", "--rdls", "none", "--index-xyls", "none"])
+        .arg("--cpulimit").arg(format!("{}", req.timeout.as_secs().saturating_sub(2).max(5)))
+        .arg("-D").arg(workdir);
+    if let Some(c) = &req.config { cmd.arg("--config").arg(c); }
+    if let Some(sc) = req.scale_arcsec_px.filter(|s| *s > 0.0) {
+        cmd.args(["--scale-units", "arcsecperpix"]).arg("--scale-low").arg(format!("{:.4}", sc * 0.88)).arg("--scale-high").arg(format!("{:.4}", sc * 1.12));
+    }
+    if let Some((ra, dec)) = req.hint {
+        cmd.arg("--ra").arg(format!("{:.5}", ra * 15.0)).arg("--dec").arg(format!("{dec:.5}")).arg("--radius").arg(format!("{:.1}", req.radius_deg.clamp(0.2, 30.0)));
+    }
+    cmd.arg(&fits).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("cannot run the solver {}: {e}", solver.display()))?;
+    // read the output on threads of their own so a full pipe cannot stop the solver
+    let mut out = child.stdout.take();
+    let mut err = child.stderr.take();
+    let t_out = std::thread::spawn(move || { let mut s = String::new(); if let Some(o) = out.as_mut() { let _ = std::io::Read::read_to_string(o, &mut s); } s });
+    let t_err = std::thread::spawn(move || { let mut s = String::new(); if let Some(o) = err.as_mut() { let _ = std::io::Read::read_to_string(o, &mut s); } s });
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() > req.timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("the solver gave no answer in {} seconds (check the mount's position and the focal length)", req.timeout.as_secs()));
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+            Err(e) => return Err(format!("the solver did not finish: {e}")),
+        }
+    }
+    let (o, e) = (t_out.join().unwrap_or_default(), t_err.join().unwrap_or_default());
+    parse_output(&o).map_err(|m| if o.is_empty() && !e.trim().is_empty() { format!("the solver failed: {}", e.trim().lines().last().unwrap_or("")) } else { m })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OUT: &str = "Extracting sources...\nsimplexy: found 18 sources.\nSolving...\nField 1: solved with index index-4204-27.fits.\nField: x.fits\nField center: (RA,Dec) = (190.000219, 10.000075) deg.\nField size: 12.0149 x 12.0031 arcminutes\nField rotation angle: up is -179.93 degrees E of N\n  RA,Dec = (190,10.0002), pixel scale 0.553995 arcsec/pix.\n";
+
+    #[test]
+    fn precession_goes_there_and_back_and_has_the_right_size() {
+        // 2026-12-03: about 26.9 years after J2000. The general rates: 46.1 arcsec/yr in right ascension on the equator (m + n sin a tan d), 20.04 arcsec/yr in declination (n cos a)
+        let unix = 1_796_300_000.0;
+        let (ra, dec) = j2000_to_date(10.139528, 11.967222, unix);
+        let t = julian_centuries_from_j2000(unix);
+        let a = (10.139528f64 * 15.0).to_radians();
+        let d = 11.967222f64.to_radians();
+        let dra_arcsec = (3.07496 + 1.33621 * a.sin() * d.tan()) * 15.0 * t * 100.0;
+        let ddec_arcsec = 20.0431 * a.cos() * t * 100.0;
+        assert!((((ra - 10.139528) * 15.0 * 3600.0) - dra_arcsec).abs() < 5.0, "{ra}");
+        assert!((((dec - 11.967222) * 3600.0) - ddec_arcsec).abs() < 5.0, "{dec}");
+        let (r2, d2) = date_to_j2000(ra, dec, unix);
+        assert!((r2 - 10.139528).abs() < 1e-9 && (d2 - 11.967222).abs() < 1e-9);
+        // the whole difference is about 22 arcminutes today, the number that matters for a mount that reads the wrong epoch
+        let sep = rustflare_tracking::solar::angular_separation_deg(10.139528, 11.967222, ra, dec) * 60.0;
+        assert!((20.0..24.0).contains(&sep), "{sep}");
+    }
+
+    #[test]
+    fn the_solvers_output_is_read() {
+        let s = parse_output(OUT).unwrap();
+        assert!((s.ra_j2000_hours - 190.000219 / 15.0).abs() < 1e-9 && (s.dec_j2000_deg - 10.000075).abs() < 1e-9);
+        assert_eq!((s.stars, s.rotation_deg, s.scale_arcsec_px), (Some(18), Some(-179.93), Some(0.553995)));
+        assert_eq!(s.index.as_deref(), Some("index-4204-27.fits"));
+        assert!(parse_output("simplexy: found 3 sources.\nDid not solve").unwrap_err().contains("only 3 stars"));
+        assert!(parse_output("simplexy: found 40 sources.\nDid not solve").unwrap_err().contains("did not match"));
+        assert!(parse_output("").unwrap_err().contains("no stars"));
+    }
+
+    #[test]
+    fn a_colour_mosaic_is_added_up_in_blocks() {
+        let mut f = Frame::new(4, 2, PixelFormat::Mono16, [100u16, 200, 300, 400, 100, 200, 300, 400].iter().flat_map(|v| v.to_le_bytes()).collect());
+        f.bayer = Some(rustflare_core::BayerPattern::Rggb);
+        let m = mono_for_solving(&f);
+        assert_eq!((m.width, m.height, m.bayer), (2, 1, None));
+        let v: Vec<u16> = m.data.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        assert_eq!(v, vec![150, 350]);
+        let mono = Frame::new(2, 1, PixelFormat::Mono8, vec![1, 2]);
+        assert_eq!(mono_for_solving(&mono).data, vec![1, 2]);
+    }
+
+    #[test]
+    fn a_solver_that_answers_is_run_with_the_hint_and_one_that_hangs_is_stopped() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rustflare-solve-run-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // a stand-in for solve-field: prints the answer, and records the command line it was given
+        let script = dir.join("solve-field");
+        std::fs::write(&script, format!("#!/bin/sh\necho \"$@\" > \"{}/args\"\ncat <<'X'\n{}X\n", dir.display(), OUT)).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let frame = Frame::new(4, 4, PixelFormat::Mono16, vec![0; 32]);
+        let work = dir.join("work");
+        let req = Request { hint: Some((12.6667, 10.0)), scale_arcsec_px: Some(0.554), radius_deg: 3.0, timeout: Duration::from_secs(10), config: Some(dir.join("cfg")) };
+        let s = solve(&script, &frame, &req, &work).unwrap();
+        assert_eq!(s.stars, Some(18));
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert!(args.contains("--scale-low 0.4875") && args.contains("--scale-high 0.6205") && args.contains("--ra 190.00050") && args.contains("--dec 10.00000") && args.contains("--radius 3.0") && args.contains("--config") && args.contains("--no-plots"), "{args}");
+        // one that never answers
+        std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
+        let e = solve(&script, &frame, &Request { timeout: Duration::from_millis(600), ..req.clone() }, &work).unwrap_err();
+        assert!(e.contains("no answer"), "{e}");
+        // one that finds too few stars
+        std::fs::write(&script, "#!/bin/sh\necho 'simplexy: found 2 sources.'\n").unwrap();
+        let e = solve(&script, &frame, &Request { timeout: Duration::from_secs(10), ..req }, &work).unwrap_err();
+        assert!(e.contains("only 2 stars"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
