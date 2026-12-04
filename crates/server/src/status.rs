@@ -239,6 +239,11 @@ pub struct OpticsStatus {
     pub measured_radius_px: Option<f64>,
     pub suggested_effective_focal_mm: Option<f64>,
     pub suggested_multiplier: Option<f64>,
+    /// What the suggestion above is made from: `stars` (a plate solve measured the picture's scale; preferred, it needs no disc) or `disc` (the size of
+    /// the Sun, Moon or planet in the picture). None when there is no suggestion.
+    pub measured_source: Option<&'static str>,
+    /// The picture's scale in arcseconds per pixel as the plate solve measured it (at the binning now), when that is the source.
+    pub measured_scale_arcsec_px: Option<f64>,
     /// The named optical setup in use, and whether the optics or the profile were changed after it was saved.
     pub setup: SetupStatus,
 }

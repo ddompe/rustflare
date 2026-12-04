@@ -1698,6 +1698,21 @@
               "null"
             ]
           },
+          "measured_scale_arcsec_px": {
+            "description": "The picture's scale in arcseconds per pixel as the plate solve measured it (at the binning now), when that is the source.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "measured_source": {
+            "description": "What the suggestion above is made from: `stars` (a plate solve measured the picture's scale; preferred, it needs no disc) or `disc` (the size of the Sun, Moon or planet in the picture). None when there is no suggestion.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "pixel_size_override_um": {
             "description": "Manual pixel-size override (µm); `None` = use the camera's.",
             "format": "double",
@@ -3149,7 +3164,7 @@
   "info": {
     "description": "The recorder, mount, tracker and guider of a RustFlare Pi. JSON over HTTP; errors are 400 {\"error\": \"...\"}. The web page uses only this API. This is an access-controlled LAN service, not an internet service: set a password (and HTTPS) before giving anything outside your network access to it. Every operation carries a safety tag (`x-safety`, the first of its `tags`): an agent can be allowed `read` and `debug` freely and asked to confirm the rest. The state an agent reads most is `GET /api/status` (schema `Status`).",
     "title": "RustFlare API",
-    "version": "0.15.0"
+    "version": "0.16.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -4728,6 +4743,48 @@
           }
         },
         "summary": "Test hook (simulated camera only): what the power readings say.",
+        "tags": [
+          "test"
+        ],
+        "x-safety": "test"
+      }
+    },
+    "/api/debug/sim-solve-scale": {
+      "put": {
+        "description": "Body `{\"scale_arcsec_px\": 0.5}`, or null for the optical setup's own. Simulated camera only.",
+        "operationId": "put_api_debug_sim_solve_scale",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Test hook: the scale (arcseconds per pixel) the simulated plate solve answers.",
         "tags": [
           "test"
         ],
@@ -7091,7 +7148,7 @@
     },
     "/api/solve": {
       "post": {
-        "description": "Plate solve: solves the current picture with astrometry.net's `solve-field` (the mount's position is the hint, the optical setup the scale) and says where the picture points and how far the mount is from it. The answer is `status.solve` (`phase` solving, solved or failed, `offset_arcmin`, `stars`, `rotation_deg`); the program and the index files must be installed (`status.solver.ready`, `status.solver.reason`). A picture needs several seconds of exposure to show enough stars. Logs a `plate_solve` event with the offset read both as of-date and as J2000, which tells the mount's epoch",
+        "description": "Plate solve: solves the current picture with astrometry.net's `solve-field` (the mount's position is the hint, the optical setup the scale) and says where the picture points and how far the mount is from it. The answer is `status.solve` (`phase` solving, solved or failed, `offset_arcmin`, `stars`, `rotation_deg`); the program and the index files must be installed (`status.solver.ready`, `status.solver.reason`). A picture needs several seconds of exposure to show enough stars. Logs a `plate_solve` event with the offset read both as of-date and as J2000, which tells the mount's epoch Optional body `{\"blind\": true}`: solve without the optical setup's scale (the focal length is unknown or wrong); it takes longer and only picture sizes the installed index files cover will solve. The measured scale then feeds `status.optics.suggested_effective_focal_mm`, the same suggestion the size of a disc gives (`status.optics.measured_source` says which).",
         "operationId": "post_api_solve",
         "requestBody": {
           "content": {

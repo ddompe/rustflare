@@ -221,7 +221,7 @@
   "path": "/api/solve",
   "tag": "session",
   "summary": "Plate solves the picture on the screen in the background; moves nothing.",
-  "description": "Plate solve: solves the current picture with astrometry.net's `solve-field` (the mount's position is the hint, the optical setup the scale) and says where the picture points and how far the mount is from it. The answer is `status.solve` (`phase` solving, solved or failed, `offset_arcmin`, `stars`, `rotation_deg`); the program and the index files must be installed (`status.solver.ready`, `status.solver.reason`). A picture needs several seconds of exposure to show enough stars. Logs a `plate_solve` event with the offset read both as of-date and as J2000, which tells the mount's epoch"
+  "description": "Plate solve: solves the current picture with astrometry.net's `solve-field` (the mount's position is the hint, the optical setup the scale) and says where the picture points and how far the mount is from it. The answer is `status.solve` (`phase` solving, solved or failed, `offset_arcmin`, `stars`, `rotation_deg`); the program and the index files must be installed (`status.solver.ready`, `status.solver.reason`). A picture needs several seconds of exposure to show enough stars. Logs a `plate_solve` event with the offset read both as of-date and as J2000, which tells the mount's epoch Optional body `{\"blind\": true}`: solve without the optical setup's scale (the focal length is unknown or wrong); it takes longer and only picture sizes the installed index files cover will solve. The measured scale then feeds `status.optics.suggested_effective_focal_mm`, the same suggestion the size of a disc gives (`status.optics.measured_source` says which)."
  },
  {
   "method": "POST",
@@ -327,6 +327,13 @@
   "tag": "test",
   "summary": "Test hook, simulated mount only: {\"time_offset_s\"?, \"latitude_deg\"?, \"longitude_east_deg\"?} sets what the simulated mount holds and re-reads it, to...",
   "description": "test hook, simulated mount only: `{\"time_offset_s\"?, \"latitude_deg\"?, \"longitude_east_deg\"?}` sets what the simulated mount holds and re-reads it, to exercise a mismatch"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/debug/sim-solve-scale",
+  "tag": "test",
+  "summary": "Test hook: the scale (arcseconds per pixel) the simulated plate solve answers.",
+  "description": "Body `{\"scale_arcsec_px\": 0.5}`, or null for the optical setup's own. Simulated camera only."
  },
  {
   "method": "POST",

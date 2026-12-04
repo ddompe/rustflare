@@ -180,6 +180,11 @@ pub fn set_sim_sky(position: Option<(f64, f64)>) {
     *SIM_SKY.lock().unwrap_or_else(|e| e.into_inner()) = position;
 }
 
+/// The scale (arcseconds per pixel of the full picture) the simulated solve answers: None, the optical setup's own. For tests and the demo.
+static SIM_SCALE: Mutex<Option<f64>> = Mutex::new(None);
+pub fn set_sim_scale(scale: Option<f64>) { *SIM_SCALE.lock().unwrap_or_else(|e| e.into_inner()) = scale; }
+pub fn sim_scale() -> Option<f64> { *SIM_SCALE.lock().unwrap_or_else(|e| e.into_inner()) }
+
 pub fn sim_sky() -> Option<(f64, f64)> {
     *SIM_SKY.lock().unwrap_or_else(|e| e.into_inner())
 }

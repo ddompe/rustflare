@@ -54,6 +54,35 @@ test.describe('Plate solve on the picture', () => {
     expect((await status(page)).solve?.synced).toBe(true)
   })
 
+  test('the stars say the scale: the same Use measured offer as the Sun and Moon give, blind or not, and it fixes the optics', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.request.put('/api/optics', { data: { focal_length_mm: 2800, focal_multiplier: 1, pixel_size_um: 3.76, binning: 1 } })
+    // the stars say 0.5 arcsec per pixel: 1551 mm with these pixels, a factor of 0.55 on the 2800 mm entered
+    await page.request.put('/api/debug/sim-solve-scale', { data: { scale_arcsec_px: 0.5 } })
+    try {
+      await page.goto('/')
+      await page.getByTestId('solve-open').click()
+      const card = page.getByRole('dialog', { name: 'Plate solve' })
+      await card.getByRole('checkbox', { name: /Solve without the focal length/ }).check()
+      const solve = card.getByRole('button', { name: /^Solve( again)?$/ })
+      await expect(solve).toBeEnabled({ timeout: 15_000 })
+      await solve.click()
+      await expect(card).toContainText('0.500″ per pixel', { timeout: 15_000 })
+      await expect(card).toContainText('the stars say this picture is 0.500″ per pixel')
+      await card.getByRole('button', { name: /^Use measured 0\.55/ }).click()
+      await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { optics: { focal_multiplier: number } }).optics.focal_multiplier, { timeout: 10_000 }).toBeCloseTo(0.554, 2)
+      await expect(card).toContainText('matches the stars in the plate solve')
+      // the same offer, the same words, in More, Optics
+      await card.getByRole('button', { name: 'Close' }).click()
+      await page.getByRole('tab', { name: /^More/ }).click()
+      await page.getByText('Optical setup').first().click().catch(() => {})
+      await expect(page.getByText('matches the stars in the plate solve').first()).toBeVisible({ timeout: 10_000 })
+    } finally {
+      await page.request.put('/api/debug/sim-solve-scale', { data: { scale_arcsec_px: null } })
+      await page.request.put('/api/optics', { data: { focal_length_mm: 2800, focal_multiplier: 1, pixel_size_um: 3.76, binning: 1 } })
+    }
+  })
+
   test('Sync and go to says that it MOVES the mount, and the Sun profiles have no button', async ({ page }) => {
     test.setTimeout(60_000)
     await page.goto('/')
