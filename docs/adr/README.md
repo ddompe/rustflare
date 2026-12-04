@@ -33,3 +33,4 @@ an accepted record: supersede it with a new one and link both ways.
 | [0025](0025-focuser-and-the-focus-tab.md) | A focuser trait, a Focus tab, a position per optical setup, no moves while recording, a sweep autofocus | Accepted (simulators only) |
 | [0026](0026-eclipse-mode-and-the-trace.md) | Eclipse mode (auto, off, force), a start rule, the ephemeris as a gate and a prior, and a debug trace collected by itself | Accepted (simulators only)
 | [0027](0027-api-description-and-agents.md) | The Pi serves an OpenAPI description with a safety tag on every operation, and an MCP server built on it offers read and debug by default | Accepted (tried on the Pi read-only; no real MCP client yet) |
+| [0028](0028-controls-on-the-picture.md) | Mode switch, record control, slew pad and Go to card sit on the picture; every card closes the same way and only one is open | Accepted for trial (not yet tried on a phone at the telescope or on a real mount) |

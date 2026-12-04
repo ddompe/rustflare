@@ -477,11 +477,20 @@ pub struct SolveStatus {
     pub simulated: bool,
 }
 
-#[derive(Clone, Serialize, schemars::JsonSchema)]
+#[derive(Clone, Debug, Serialize, schemars::JsonSchema)]
 pub struct GotoStatus {
     pub target: &'static str,
     /// "starting" until the mount reports motion, then "slewing".
     pub phase: &'static str,
+    /// Where it is sent (of date) and where the mount pointed when it was sent.
+    pub ra_hours: f64,
+    pub dec_deg: f64,
+    pub from_ra_hours: Option<f64>,
+    pub from_dec_deg: Option<f64>,
+    /// How far the mount's own reading is from the target now (None until it has been read).
+    pub distance_deg: Option<f64>,
+    /// 0 for the first move; 1 and up after the mount was sent again to correct a miss (the second step).
+    pub attempt: u8,
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]

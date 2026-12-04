@@ -44,7 +44,7 @@ The limit is the **stars in the picture**, not the program. Tested on the Pi wit
 
 ## Using it
 
-1. Point near the target, choose **Long exposure** on the Camera tab (5 to 30 seconds), and wait for a picture with stars.
+1. Point near the target, choose **Long** beside the record button (5 to 30 seconds), and wait for a picture with stars.
 2. Tap **Plate solve** on the picture. Choose **Solve**. After a few seconds the card says where the picture points and how far the mount is from that.
 3. **Sync** tells the mount where it really is (a confirmation says by how much its model changes; it moves nothing). **Sync and go to the Moon** (or a planet, chosen in the list) does that, then a Go to: the mount **moves**, and the confirmation says so.
 

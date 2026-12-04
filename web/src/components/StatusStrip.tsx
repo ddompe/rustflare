@@ -6,6 +6,9 @@ import { clipping, isSun, noun, profileOf } from '../profile'
 import { AFTER_MODE_NAME } from '../vocab'
 import { clockNote, clockShort, sendReason } from '../mountclock'
 import { Saved, sizeText } from '../saved'
+import { RecordGlyph } from './RecordButton'
+import { ModeSwitch, useExposureFraction } from './LongExposure'
+import { useExposureMode } from '../exposureMode'
 
 export type TabId = 'camera' | 'focus' | 'aim' | 'track' | 'record' | 'more'
 
@@ -88,6 +91,8 @@ function keepText(status: Status): { text: string; warn: boolean } {
 
 /** The one Start button: always visible when the camera is open and idle, and says what one tap will do. */
 export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpen, noQuick, setup, saved, onSavedOpen, onSavedDismiss }: { status: Status | null; goto: (t: TabId, focus?: string) => void; onStop: () => void; hideRec?: boolean; hide?: string[]; /** the Mount time and place section on Aim is open: it has the Send control */ clockOpen?: boolean; noQuick?: boolean; /** the collapsed set-up chip, shown with the other chips */ setup?: React.ReactNode; /** what the last recording saved: a note for a few minutes, with the way to it */ saved?: Saved | null; onSavedOpen?: () => void; onSavedDismiss?: () => void }) {
+  const [mode] = useExposureMode()
+  const expFraction = useExposureFraction(status)
   const quick = !!status?.camera && status.capture.state === 'idle' && !status.capture.paused && !noQuick
   const [qerr, setQerr] = useState('')
   const quickCall = (path: string, body?: unknown) => { setQerr(''); api('POST', path, body).catch((e: Error) => setQerr(e.message)) }
@@ -168,11 +173,15 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
       {qerr && <div className="err" role="alert">{qerr}</div>}
       {quick && keep && (
         <div className="quick" role="group" aria-label="Quick capture">
-          <button type="button" className={`quick-rec ${keep.warn && !calibrating ? 'warn' : ''}`} disabled={calibrating} aria-describedby={calibrating ? 'start-why' : undefined} onClick={startQuick}>
-            <span className="qr-main"><svg className="qr-play" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 1.5v9l8-4.5z" fill="currentColor" /></svg>Start <span className="muted">{recipeLabel(savedRecipe())}{quickSize(savedRecipe())}</span></span>
-            <span className="qr-keep" id={calibrating ? 'start-why' : undefined}>{calibrating ? 'Calibrating: the mount is moving the picture' : keep.text}</span>
+          <ModeSwitch status={status} />
+          <button type="button" title={`Start ${recipeLabel(savedRecipe())}${quickSize(savedRecipe())}. ${keep.text}`} className={`quick-rec ${keep.warn && !calibrating ? 'warn' : ''}`} disabled={calibrating} aria-describedby={calibrating ? 'start-why' : undefined} onClick={startQuick}>
+            <RecordGlyph fraction={expFraction} />
+            <span className="qr-text">
+              <span className="qr-main">Start <span className="muted">{recipeLabel(savedRecipe())}{quickSize(savedRecipe())}</span></span>
+              <span className="qr-keep" id={calibrating ? 'start-why' : undefined}>{calibrating ? 'Calibrating: the mount is moving the picture' : keep.text}</span>
+            </span>
           </button>
-          <button type="button" onClick={() => quickCall('/capture/single', {})}>Snap</button>
+          {mode === 'video' && <button type="button" onClick={() => quickCall('/capture/single', {})}>Snap</button>}
         </div>
       )}
       {!recording && c?.paused && !hideRec && (
@@ -184,8 +193,10 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
       )}
       {recording && c && (
         <div className="recbar">
+          {['single', 'sequence', 'bursts', 'flats'].includes(c.state)
+            ? <button type="button" className="rec-stop" aria-label="Stop" onClick={onStop}><RecordGlyph stop fraction={c.total ? c.done / c.total : null} pulse /></button>
+            : <span className="rec-stop" aria-hidden="true"><RecordGlyph stop fraction={c.total ? c.done / c.total : null} pulse /></span>}
           <div className="rec-text">
-            <span className="rec-dot" aria-hidden="true" />
             <b>{c.state === 'flushing' ? 'Saving' : c.state === 'flats' ? 'Flats' : 'Recording'}</b>
             <span className="cv">{c.done}{c.total != null ? `/${c.total}` : ''}</span><span className="cl">frames</span>
             <span className="muted rec-sub">
@@ -194,7 +205,6 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
             {c.total != null && c.state !== 'flushing' && <progress max={c.total} value={c.done} aria-label="Frames captured" />}
           </div>
           {['sequence', 'bursts'].includes(c.state) && <button type="button" onClick={() => api('POST', '/capture/pause').catch((e) => reportError(e, 'Pause'))}>Pause</button>}
-          {['single', 'sequence', 'bursts', 'flats'].includes(c.state) && <button type="button" className="danger" onClick={onStop}>Stop</button>}
         </div>
       )}
     </div>

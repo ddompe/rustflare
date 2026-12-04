@@ -654,6 +654,36 @@ async fn a_go_to_the_moon_that_stops_short_is_sent_again_and_the_residual_is_log
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The Go to card on the picture needs where it goes, where the mount was and how far is left; the mount sent again says it is on its second step.
+#[tokio::test]
+async fn a_go_to_says_where_it_goes_where_it_was_and_how_far_is_left() {
+    let _turn = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, _sky, dir) = start().await;
+    h.call(Command::SetSite { latitude: 20.0, longitude: 10.0 }).await.unwrap();
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    rustflare_mount::simulator::set_sim_goto_shortfall(0.05, 0.0);
+    h.call(Command::MountGoto { target: "moon".into(), allow_unsynced_clock: true, allow_below_horizon: true }).await.unwrap();
+    wait_for(&h, 10.0, "the Go to is reported with its target", |s| s.goto.as_ref().is_some_and(|g| g.distance_deg.is_some())).await;
+    let g = h.status.borrow().goto.clone().unwrap();
+    assert_eq!(g.target, "moon");
+    assert!((0.0..24.0).contains(&g.ra_hours) && (-90.0..=90.0).contains(&g.dec_deg), "{g:?}");
+    assert!(g.from_ra_hours.is_some() && g.from_dec_deg.is_some(), "where the mount was: {g:?}");
+    assert!(g.distance_deg.unwrap() >= 0.0 && g.attempt == 0, "{g:?}");
+    // the mount stops 45 arcminutes short, is sent again, and the card says it is the second step
+    let t0 = Instant::now();
+    let mut most = 0u8;
+    while t0.elapsed().as_secs_f64() < 40.0 {
+        match h.status.borrow().goto.as_ref() {
+            Some(g) => most = most.max(g.attempt),
+            None => break,
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    assert!(h.status.borrow().goto.is_none(), "the Go to ends");
+    assert_eq!(most, 1, "the card saw the second step");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// A mount that lands right is not sent again, and a reading that is far from the target (not comparable) is not chased; the Sun is never looked at twice.
 #[tokio::test]
 async fn a_go_to_that_lands_right_or_is_nonsense_is_not_sent_again_and_the_sun_is_left_alone() {

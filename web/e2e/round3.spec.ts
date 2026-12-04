@@ -77,14 +77,13 @@ test.describe('P1a: the header never covers the tab bar', () => {
 
 test.describe('P1b: the Aim picture keeps its size', () => {
   for (const v of [{ w: 390, h: 844 }, { w: 375, h: 667 }]) for (const wide of [false, true]) {
-    test(`${v.w}x${v.h}${wide ? ' wide font' : ''}: constant while notes come and go, as big as the width allows, the whole pad on screen`, async ({ page }) => {
+    test(`${v.w}x${v.h}${wide ? ' wide font' : ''}: constant while notes come and go, as big as the width allows, the whole pad on the picture`, async ({ page }) => {
       await put(page, '/mount/auto-site-time', { enabled: false })
       await page.setViewportSize({ width: v.w, height: v.h })
       await page.goto('/')
       if (wide) await page.addStyleTag({ content: WIDE })
       await tab(page, 'Aim')
       await expect(page.locator('.live')).toBeVisible()
-      await expect(page.locator('.pad')).toBeVisible()
       const live = async () => (await page.locator('.live').boundingBox())!
       const before = await live()
       const s = await status(page)
@@ -100,13 +99,16 @@ test.describe('P1b: the Aim picture keeps its size', () => {
       await expect(page.locator('.chip.notes')).toHaveCount(0)
       const after = await live()
       expect(after.height, 'picture height after the note clears').toBeCloseTo(before.height, 0)
-      // the five pad buttons are inside the visible panel, no scrolling
-      const panel = (await page.locator('.panel').boundingBox())!
+      // the five pad buttons are on the picture (Slew opens the pad over it), no scrolling
+      await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
+      const pic = (await page.locator('.live').boundingBox())!
       for (const b of await page.locator('.pad button').all()) {
         const r = (await b.boundingBox())!
-        expect(r.y, 'pad button top').toBeGreaterThanOrEqual(panel.y - 0.5)
-        expect(r.y + r.height, 'pad button bottom').toBeLessThanOrEqual(panel.y + panel.height + 0.5)
+        expect(r.y, 'pad button top').toBeGreaterThanOrEqual(pic.y - 0.5)
+        expect(r.y + r.height, 'pad button bottom').toBeLessThanOrEqual(pic.y + pic.height + 0.5)
       }
+      await page.keyboard.press('Escape')
+      expect((await live()).height, 'picture height with the pad open and closed').toBeCloseTo(before.height, 0)
       await put(page, '/mount/auto-site-time', { enabled: true })
     })
   }

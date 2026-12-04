@@ -111,6 +111,9 @@ struct GotoState {
     /// The Moon or planet it goes to (None for the Sun, which does not move enough to matter), and how many times it has been sent again.
     body: Option<rustflare_tracking::bodies::Body>,
     attempt: u8,
+    /// Where the mount pointed when it was sent, and where it was sent (the target's place then): for the card on the picture.
+    from: Option<(f64, f64)>,
+    to: (f64, f64),
 }
 
 /// After a Go to to the Moon or a planet: how far (arcseconds) the mount's own reading may be from where the target is now before it is sent again,
@@ -1356,6 +1359,7 @@ impl Engine {
         }
         if st.slewing == Some(false) && (moved || started.elapsed() > Duration::from_secs(8)) {
             if self.goto_second_look() {
+                self.publish(); // the card on the picture shows the second step
                 return;
             }
             let Some(m) = self.mount.as_mut() else { self.goto = None; return };
@@ -1392,6 +1396,7 @@ impl Engine {
             self.mount_tracking = false;
             if let Some(g) = self.goto.as_mut() {
                 g.attempt += 1;
+                g.to = (ra, dec);
                 g.moved = false;
                 g.started = Instant::now();
                 g.last_check = Instant::now();
@@ -1854,7 +1859,16 @@ impl Engine {
                 SkyTarget { id: b.id(), name: b.name(), altitude_deg: alt, azimuth_deg: az, ra_hours: ra, dec_deg: dec }
             }).collect()
         }).unwrap_or_default();
-        self.status.goto = self.goto.as_ref().map(|g| GotoStatus { target: g.target, phase: if g.moved { "slewing" } else { "starting" } });
+        self.status.goto = self.goto.as_ref().map(|g| GotoStatus {
+            target: g.target,
+            phase: if g.moved { "slewing" } else { "starting" },
+            ra_hours: g.to.0,
+            dec_deg: g.to.1,
+            from_ra_hours: g.from.map(|f| f.0),
+            from_dec_deg: g.from.map(|f| f.1),
+            distance_deg: self.mount_pointing.map(|((ra, dec), _)| rustflare_tracking::solar::angular_separation_deg(ra, dec, g.to.0, g.to.1)),
+            attempt: g.attempt,
+        });
         self.status.startup = StartupStatus {
             enabled: self.startup.enabled,
             camera: self.startup.camera.as_ref().map(|(d, id)| format!("{d} {id}")),
@@ -2751,6 +2765,10 @@ impl Engine {
                 self.stop_guiding_quietly();
                 let st = SiteTime { latitude_deg: site.latitude, longitude_east_deg: site.longitude, unix_secs: now as i64, utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60 };
                 let m = self.mount.as_mut().ok_or("no mount connected")?;
+                let from = match self.mount_pointing {
+                    Some((p, at)) if at.elapsed() < Duration::from_secs(10) => Some(p),
+                    _ => m.equatorial().ok().flatten(),
+                };
                 m.set_site_time(&st).map_err(s)?;
                 m.goto_equatorial(ra, dec).map_err(s)?;
                 self.mount_tracking = false; // the mount stops for the slew; tracking is switched on at arrival
@@ -2758,7 +2776,7 @@ impl Engine {
                     self.planet_target = Some(b); // the planet profile's flip follows this one
                     let _ = crate::config::set(self.storage.config_file(), "planet_target", json!(b.id()));
                 }
-                self.goto = Some(GotoState { started: Instant::now(), moved: false, last_check: Instant::now(), target: id, rate, body, attempt: 0 });
+                self.goto = Some(GotoState { started: Instant::now(), moved: false, last_check: Instant::now(), target: id, rate, body, attempt: 0, from, to: (ra, dec) });
                 self.sync_ha_ref = Some(hour_angle_wrapped(rustflare_tracking::solar::local_sidereal_hours(now, site.longitude), ra)); // the side the mount takes for this target
                 self.event("goto", json!({ "target": id, "ra_hours": ra, "dec_deg": dec, "altitude_deg": alt }));
                 Ok(json!({ "target": id, "ra_hours": ra, "dec_deg": dec, "altitude_deg": alt }))

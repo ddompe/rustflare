@@ -65,7 +65,7 @@ test('Go to Sun: needs a site, asks for confirmation, ends with solar tracking o
   const dialog = page.getByRole('alertdialog', { name: 'Go to the Sun' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Go to Sun' }).click()
-  await expect(page.getByText(/Going to the Sun/)).toBeVisible()
+  await expect(page.getByText(/Going to the Sun/).first()).toBeVisible()
   await expect.poll(async () => (await (await page.request.get('/api/status')).json()).mount.tracking, { timeout: 15_000 }).toBe(true)
 })
 

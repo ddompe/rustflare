@@ -1262,16 +1262,56 @@
       },
       "GotoStatus": {
         "properties": {
+          "attempt": {
+            "description": "0 for the first move; 1 and up after the mount was sent again to correct a miss (the second step).",
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "dec_deg": {
+            "format": "double",
+            "type": "number"
+          },
+          "distance_deg": {
+            "description": "How far the mount's own reading is from the target now (None until it has been read).",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "from_dec_deg": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "from_ra_hours": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "phase": {
             "description": "\"starting\" until the mount reports motion, then \"slewing\".",
             "type": "string"
+          },
+          "ra_hours": {
+            "description": "Where it is sent (of date) and where the mount pointed when it was sent.",
+            "format": "double",
+            "type": "number"
           },
           "target": {
             "type": "string"
           }
         },
         "required": [
+          "attempt",
+          "dec_deg",
           "phase",
+          "ra_hours",
           "target"
         ],
         "type": "object"

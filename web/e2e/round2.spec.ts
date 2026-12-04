@@ -106,13 +106,17 @@ test.describe('phone landscape and every size: nothing important is clipped (P3a
         await toggle.click()
         const picShare = (live.width * live.height)
         expect(picShare, 'the picture is not tiny').toBeGreaterThan(150 * 110)
-        // all four directions of the pad are on screen at once (without scrolling the page)
-        await tab(page, 'Aim')
+        // all four directions of the pad are on the picture at once, inside the screen, when the Slew pad is opened
+        await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
+        const picture = (await page.locator('.live').boundingBox())!
         for (const n of ['North', 'South', 'East', 'West']) {
           const box = await page.getByRole('button', { name: new RegExp(`^${n}: hold`) }).boundingBox()
           expect(box, n).not.toBeNull()
           expect(box!.y + box!.height, `${n} inside the screen`).toBeLessThanOrEqual(v.height + 1)
+          expect(box!.y + box!.height, `${n} inside the picture`).toBeLessThanOrEqual(picture.y + picture.height + 1)
+          expect(box!.y, `${n} inside the picture (top)`).toBeGreaterThanOrEqual(picture.y - 1)
         }
+        await page.keyboard.press('Escape')
       }
     })
   }

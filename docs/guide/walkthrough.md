@@ -45,7 +45,7 @@ Connect a mount, send it the time and place, go to the target and keep it in vie
 4. **Telescope.** Enter the focal length and any barlow or reducer, so the app knows how large the target should look.
 5. **Go to.** Pick the Sun, Moon or a planet. The mount slews there and starts tracking.
 6. **Where is it pointing?.** This overlay on the picture shows the mount's own coordinates, with altitude and azimuth once your site is saved, and the time until it crosses the meridian: that is when the flip comes. Tap it to open or minimise, drag it anywhere.
-7. **Nudge.** The slew pad moves the mount by hand. Hold a direction, release to stop.
+7. **Nudge.** The Slew button on the picture, bottom left, opens the slew pad on any tab. Hold a direction to move the mount, release to stop. STOP is always on the pad, and the arrow keys work too.
 
 ## 4. Hands-off
 
@@ -107,7 +107,7 @@ What changes for the Moon and for planets. Needs level 3.
 
 See stars with a long exposure, give the camera more light with binning, and let the stars tell you where the telescope really points. Needs level 3.
 
-1. **Long exposure.** Choose Long exposure to see stars: one picture every few seconds (5 to 30 s), stretched so faint things show. A bar on the picture shows how far into the exposure you are.
+1. **Long exposure.** The switch beside the record button chooses Video or Long exposure, on every tab. Long shows stars: one picture every few seconds (5 to 30 s), stretched so faint things show. The ring around the record button fills as the picture is exposed.
 2. **Binning.** Open Frame size: binning adds up neighbouring pixels in the camera, so each one collects more light. Useful for faint stars at a long focal length; a colour camera loses its colour.
 3. **Plate solving setup.** Tell it your longest focal length and the storage you can spare. The star index files download in the background, continue after a restart and pause while you record.
 4. **Plate solve.** For the Moon, Planet and Other profiles this button on the picture solves a long-exposure star picture. It says how far the mount is from where it really points, then offers Sync, and Sync and go to: nothing moves until you confirm.

@@ -11,6 +11,8 @@ import { RegionApi, regionWhy } from './RegionPanel'
 import { regionLabel } from '../region'
 import { SolveOverlay } from './SolveOverlay'
 import { ExposureProgress } from './LongExposure'
+import { GotoCard } from './GotoCard'
+import { SlewPad } from './SlewPad'
 
 /** Live image (MJPEG) with display filters, zoom/pan and a measurement overlay in frame-pixel coordinates. */
 export function LiveView({ status, display, setDisplay, anchorPick, onPicked, onDisplay, region }: { status: Status | null; display: Display; setDisplay: (p: Partial<Display>) => void; anchorPick: boolean; onPicked: () => void; onDisplay: () => void; region: RegionApi }) {
@@ -62,7 +64,7 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
     try { await api('POST', '/tracking/start', { mode: 'anchor', x, y }) } catch (err) { reportError(err, 'Tracking the feature') }
   }
 
-  if (!cam) return <div className="placeholder"><div><b>No camera open</b><br />Open a camera to see the {noun(profileOf(status))}.</div></div>
+  if (!cam) return <div className="placeholder"><div><b>No camera open</b><br />Open a camera to see the {noun(profileOf(status))}.</div><GotoCard status={status} /><SlewPad status={status} /></div>
   const W = cam.width, H = cam.height
   const stroke = Math.max(1.5, W / 500) / d.zoom
   const cx = W / 2, cy = H / 2
@@ -131,6 +133,8 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
       </div>
       {!selecting && <HudLayer status={status} api={hud} previewFps={d.fps} />}
       {!selecting && <SolveOverlay status={status} />}
+      {!selecting && <GotoCard status={status} />}
+      {!selecting && <SlewPad status={status} />}
       {!selecting && <ExposureProgress status={status} />}
       {selecting && region.ready && region.sel && region.limits && region.sensor && (
         <RegionSelect rect={region.sel.rect} limits={region.limits} sensor={region.sensor} ratio={region.sel.ratio} onChange={region.update} onConfirm={region.apply} onCancel={region.cancel} />

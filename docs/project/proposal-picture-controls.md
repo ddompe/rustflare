@@ -1,6 +1,6 @@
 # Proposal: controls on the picture (mode, record, slew, Go to)
 
-Status: proposed, for review with the owner before any code. Date: 2026-12-04. Follows [ADR 0022](../adr/0022-fixed-view-and-overlay-chips.md) (fixed view, chips on the picture).
+Status: built on the branch `picture-controls` after the owner's answers (the slew pad replaces the Aim tab pad; the mode switch is beside the record control; one ring for the whole sequence; Snap only in Video mode); decision in [ADR 0028](../adr/0028-controls-on-the-picture.md). Date: 2026-12-04. Follows [ADR 0022](../adr/0022-fixed-view-and-overlay-chips.md) (fixed view, chips on the picture).
 
 ## Why
 
@@ -115,9 +115,9 @@ While a Go to runs (`status.goto`), a card on the picture, bottom right (where t
 4. Slew pad overlay (simulators first, then the owner on the HAE69C).
 5. ADR "Controls on the picture", guide and tour updates (new steps pointing at the mode switch, record control, slew pad), browser tests for each state on phone and desktop viewports.
 
-## Open questions for the owner
+## Answers (2026-12-04)
 
-- Should the slew pad replace the Aim tab pad once tried, or stay in both?
-- Is the mode switch at the top left right, or should it sit beside the record control under the picture?
-- A sequence ring: is the outer percent of the whole sequence enough, or do you also want the current frame's ring at the same time (two rings)?
-- Keep *Snap* beside the record control, or move it to the Tools sheet?
+- The slew pad replaces the Aim tab pad (the tab was crowded).
+- The mode switch sits beside the record control.
+- A sequence ring is the whole sequence.
+- Snap sits next to the record control and appears only in Video mode.

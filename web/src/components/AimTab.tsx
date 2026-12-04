@@ -1,18 +1,14 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { api, Status, reportError } from '../api'
 import { Disclosure, ErrorLine, Section, Switch, useAction } from './ui'
 import { useSetting } from '../settings'
+import { openCard } from '../pictureCard'
 import { DeviceCard } from './DeviceCard'
 import { useDatasheet } from '../datasheet'
 import { isSun, noun, profileForTarget, profileOf, PROFILES } from '../profile'
 import { locate, SiteChoices } from './SiteHelp'
 import { SyncPanel } from './SyncPanel'
 import { clockSummary, placeText, sendReason, spanWords, timeText } from '../mountclock'
-
-// Speeds the ZWO AM3/AM5 supports, as multiples of the sidereal rate.
-const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 20, 60, 720, 1440]
-
-type Axis = 'primary' | 'secondary'
 
 type Port = { path: string; label: string; driver?: string; model?: string }
 
@@ -179,94 +175,6 @@ function Offset({ status }: { status: Status }) {
       <div className="hint-text offset-info">
         {sun ? <>{noun(profileOf(status))[0].toUpperCase() + noun(profileOf(status)).slice(1)} centre {sun.pos.x.toFixed(0)}, {sun.pos.y.toFixed(0)} · radius {sun.radius.toFixed(0)} px{sun.partial ? ' (partial, fitted)' : ''} · {((dist / sun.radius) * 100).toFixed(0)}% of radius</> : '\u00a0'}
       </div>
-    </div>
-  )
-}
-
-/** The hold-to-move slew pad: pointer down starts the slew, pointer up (or cancel, or leaving the tab) stops it. */
-function Pad({ status, locked }: { status: Status; locked: boolean }) {
-  const [saved, setSpeed] = useSetting('mount.slew_speed', 8)
-  // the speeds come from the mount's driver (mounts differ); the saved choice snaps to the nearest one this mount has
-  const speeds = status.mount?.slew_speeds?.length ? status.mount.slew_speeds : SPEEDS
-  const speed = speeds.reduce((best, s) => (Math.abs(Math.log(s / saved)) < Math.abs(Math.log(best / saved)) ? s : best), speeds[0])
-  const [err, setErr] = useState<string | null>(null)
-  const [active, setActive] = useState<string | null>(null)
-  const held = useRef(new Map<string, Axis>())
-  const speedRef = useRef(speed)
-  speedRef.current = speed
-  const m = status.mount
-
-  const send = (axis: Axis, s: number) => api('POST', '/mount/slew', { axis, speed: s }).then(() => setErr(null)).catch((e: Error) => setErr(e.message))
-  const start = (key: string, axis: Axis, dir: 1 | -1) => {
-    if (held.current.has(key)) return
-    held.current.set(key, axis)
-    setActive(key)
-    send(axis, dir * speedRef.current)
-  }
-  const stop = (key: string) => {
-    const axis = held.current.get(key)
-    if (!axis) return
-    held.current.delete(key)
-    setActive((a) => (a === key ? null : a))
-    send(axis, 0)
-  }
-  const stopAll = () => { for (const k of Array.from(held.current.keys())) stop(k) }
-
-  useEffect(() => {
-    const keys: Record<string, [Axis, 1 | -1]> = { ArrowUp: ['secondary', 1], ArrowDown: ['secondary', -1], ArrowLeft: ['primary', -1], ArrowRight: ['primary', 1] }
-    const typing = (t: EventTarget | null) => t instanceof HTMLElement && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || !!t.closest('[role=tablist]'))
-    const down = (e: KeyboardEvent) => { const k = keys[e.key]; if (!k || e.repeat || typing(e.target) || e.altKey || e.ctrlKey || e.metaKey) return; e.preventDefault(); start(e.key, k[0], k[1]) }
-    const up = (e: KeyboardEvent) => { if (keys[e.key]) stop(e.key) }
-    window.addEventListener('keydown', down)
-    window.addEventListener('keyup', up)
-    window.addEventListener('blur', stopAll)
-    document.addEventListener('visibilitychange', stopAll)
-    window.addEventListener('pagehide', stopAll)
-    return () => {
-      window.removeEventListener('keydown', down)
-      window.removeEventListener('keyup', up)
-      window.removeEventListener('blur', stopAll)
-      document.removeEventListener('visibilitychange', stopAll)
-      window.removeEventListener('pagehide', stopAll)
-      stopAll() // never leave the mount running when this tab is left
-    }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps
-
-  const btn = (key: string, label: string, name: string, axis: Axis, dir: 1 | -1) => (
-    <button
-      type="button"
-      className={`pad-btn pad-${name[0].toLowerCase()} ${active === key ? 'held' : ''}`}
-      disabled={locked}
-      aria-label={`${name}: hold to move`}
-      aria-pressed={active === key}
-      onPointerDown={(e) => { e.preventDefault(); try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId) } catch { /* synthetic pointer */ } start(key, axis, dir) }}
-      onPointerUp={() => stop(key)}
-      onPointerCancel={() => stop(key)}
-      onLostPointerCapture={() => stop(key)}
-      onContextMenu={(e) => e.preventDefault()}
-      onKeyDown={(e) => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) { e.preventDefault(); start(key, axis, dir) } }}
-      onKeyUp={(e) => { if (e.key === ' ' || e.key === 'Enter') stop(key) }}
-      onBlur={() => stop(key)}
-    >{label}</button>
-  )
-
-  return (
-    <div>
-      <div className="pad" role="group" aria-label="Slew pad. Hold a direction to move, release to stop.">
-        <span className="pad-gap" />{btn('ArrowUp', 'N', 'North', 'secondary', 1)}<span className="pad-gap" />
-        {btn('ArrowLeft', 'W', 'West', 'primary', -1)}
-        <button type="button" className="pad-stop" onClick={() => { stopAll(); api('POST', '/mount/stop').catch((e: Error) => setErr(e.message)) }}>STOP</button>
-        {btn('ArrowRight', 'E', 'East', 'primary', 1)}
-        <span className="pad-gap" />{btn('ArrowDown', 'S', 'South', 'secondary', -1)}<span className="pad-gap" />
-      </div>
-      <div className="pad-foot">
-        <label htmlFor="slew-speed">Slew speed</label>
-        <select id="slew-speed" value={speed} onChange={(e) => setSpeed(parseFloat(e.target.value))} disabled={!m}>
-          {speeds.map((s) => <option key={s} value={s}>{s}× sidereal</option>)}
-        </select>
-      </div>
-      <div className="hint-text">Hold a direction to move, release to stop.</div>
-      <ErrorLine error={err} />
     </div>
   )
 }
@@ -505,7 +413,10 @@ export function AimTab({ status, next, openMore, focus, onClockOpen }: { status:
     <>
       {parked && <div className="warn" role="alert">{m.park === 'parking' ? 'The mount is parking: motion is disabled.' : 'Parked on the mount: motion is disabled.'}</div>}
       <Offset status={status} />
-      <Pad status={status} locked={parked} />
+      <div className="pad-moved">
+        <button type="button" className="wide" onClick={() => openCard('slew')} aria-describedby="pad-moved-note">Open the slew pad</button>
+        <p className="hint-text" id="pad-moved-note">The slew pad is on the picture, bottom left, on every tab: hold a direction to move, STOP always on it. The arrow keys work too.</p>
+      </div>
       <GoToSun status={status} disabled={parked || !!status.goto} openMore={openMore} />
       <SyncPanel status={status} disabled={parked || !!status.goto} />
       <MountClock status={status} openMore={openMore} focus={focus} onOpen={onClockOpen} />

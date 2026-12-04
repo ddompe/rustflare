@@ -2,6 +2,12 @@
 
 Everything below was built and tested on the simulators; each item needs the real device. The version on the Pi is shown at the right of the status bar (or `dpkg -s rustflare`); the software at the time of writing is `0.8.2`. Tick off an item, then close its GitHub issue.
 
+## Controls on the picture ([ADR 0028](../adr/0028-controls-on-the-picture.md))
+
+- [ ] **Slew** pad on a real mount (HAE69C, AM3, OnStep): hold N, S, E, W on a phone, release stops each move; closing the pad while held stops it; STOP; the speed list is the mount's; the arrow keys on a computer
+- [ ] **Go to card**: a real Go to shows From, Now, To and Left shrinking (the iOptron reads its position every 30 s, so it updates that slowly); STOP cancels; Close keeps the chip; *Off by* at the end is believable
+- [ ] **Record control**: the ring fills during a sequence and during a long exposure on the real camera; Stop on the ring stops it; the mode switch and Snap behave on a phone held in sunlight
+
 ## Binning
 
 - [ ] Player One Apollo-M MINI and ZWO ASI533MC: *Camera, Frame size, Binning* 2×2 (and the others the camera lists): the picture halves, the scale in the optical setup doubles, a region still means sensor pixels, the colour camera becomes monochrome, back to *None* restores everything
