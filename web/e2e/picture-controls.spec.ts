@@ -81,7 +81,7 @@ test.describe('Controls on the picture', () => {
     const mode = page.getByRole('radiogroup', { name: 'Exposure mode' })
     await expect(mode).toBeVisible()
     await expect(page.getByRole('button', { name: 'Snap', exact: true })).toBeVisible()
-    await mode.getByRole('radio', { name: 'Long exposure' }).click()
+    await mode.getByRole('radio', { name: 'Still' }).click()
     await expect(page.getByRole('button', { name: 'Snap', exact: true })).toHaveCount(0)
     await page.getByRole('tab', { name: /^Aim/ }).click()
     await expect(mode).toBeVisible()
@@ -152,9 +152,9 @@ test.describe('Controls on the picture', () => {
     expect(Math.abs(again.x - box.x)).toBeLessThan(2)
   })
 
-  test('the record button is still while nothing records (also in Long mode), and Region steps out of Hide controls', async ({ page }) => {
+  test('the record button is still while nothing records (also in Still mode), and Region steps out of Hide controls', async ({ page }) => {
     await page.goto('/')
-    await page.getByRole('radio', { name: 'Long exposure' }).click()
+    await page.getByRole('radio', { name: 'Still' }).click()
     await page.waitForTimeout(2500)
     const glyph = page.locator('.quick-rec .rec-glyph')
     await expect(glyph).toBeVisible()

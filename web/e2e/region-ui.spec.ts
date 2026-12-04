@@ -213,15 +213,25 @@ test.describe('selection mode', () => {
       // the selection is on the picture and the panel is ready (it used to wait for a picture of the whole sensor, which a binned one never is)
       await expect(page.getByTestId('region-select')).toBeVisible()
       await expect(page.getByRole('button', { name: 'Apply region' })).toBeEnabled({ timeout: 10_000 })
+      // the fields are in PICTURE pixels (the whole picture is SW / bin wide), not sensor pixels
+      const whole = await rect(page)
       const f = fields(page)
-      for (const [k, v] of [['w', '400'], ['h', '320'], ['x', '200'], ['y', '160']] as const) { await f[k].fill(v); await f[k].blur() }
+      for (const [k, v] of [['w', '200'], ['h', '160'], ['x', '100'], ['y', '80']] as const) { await f[k].fill(v); await f[k].blur() }
       const want = await rect(page)
+      expect(whole.w).toBeLessThanOrEqual(SW / bin)
       await page.getByRole('button', { name: 'Apply region' }).click()
       await expect(page.getByTestId('region-panel')).toHaveCount(0)
-      await expect.poll(async () => { const s = await status(page); return [s.roi.width, s.roi.height, s.camera.width, s.camera.height] }, { timeout: 10_000 }).toEqual([want.w, want.h, Math.floor(want.w / bin), Math.floor(want.h / bin)])
+      await expect.poll(async () => { const s = await status(page); return [s.roi.width, s.roi.height, s.camera.width, s.camera.height] }, { timeout: 10_000 }).toEqual([want.w * bin, want.h * bin, want.w, want.h])
       // the whole sensor again, still binned
       await page.getByTestId('region-done').getByRole('button', { name: 'Full frame' }).click()
       await expect.poll(async () => (await status(page)).camera.width, { timeout: 10_000 }).toBe(SW / bin)
+      // Full frame inside the panel is the whole PICTURE too
+      await enter(page)
+      await page.getByRole('button', { name: 'Full frame' }).click()
+      const full = await rect(page)
+      expect([full.x, full.y]).toEqual([0, 0])
+      expect(full.w).toBe(SW / bin)
+      await page.getByRole('button', { name: 'Cancel' }).click()
       await expect(page.getByTestId('size-label')).toContainText(`${SW / bin}×${SH / bin}`)
     }
     await put(page, '/camera/binning', { bin: 1 })

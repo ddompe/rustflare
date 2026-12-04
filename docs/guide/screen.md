@@ -24,7 +24,7 @@ Overlays (widgets) and the cards opened from the rail (Slew, Solve, Go to, Focus
 - **Recording** and **RAM buffer and storage**: appear while recording.
 - **Guiding error**: the average error and a one-minute graph while guiding.
 - **Histogram**.
-- **Long exposure progress**: how far into the picture being exposed, in Long mode.
+- **Still exposure progress**: how far into the picture being exposed, in Still mode.
 - **Prominence mask size**: with the Prominence view on, a slider for the size of the black disc (90 to 120 % of the Sun's radius). It starts over the middle of the picture, which the mask blacks out anyway; drag it elsewhere if you like. The same size is used for a prominence lane that records with the coronagraph.
 - **Focus score**: with Focus assist on, the score, the best so far and a short history. On a phone it starts as one line; tap it for the graph.
 - **Mount position**: where the mount says it points (right ascension and declination, with altitude and azimuth once the site is saved) and how long until it crosses the meridian, which is when the flip comes. It is on every tab and with the controls hidden, starts as a one-line countdown on a phone (tap it for the rest) and turns to the warning colour when the meridian is under 10 minutes away, or passed with no automatic flip armed.

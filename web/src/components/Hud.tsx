@@ -32,7 +32,7 @@ export const HUD_ITEMS: { id: HudId; label: string; short: string; when: string 
   { id: 'focus', label: 'Focus score', short: 'Focus score', when: 'shows with focus assist' },
   { id: 'flip', label: 'Meridian flip', short: 'Meridian flip', when: 'shows when a flip is near or running' },
   { id: 'mount', label: 'Mount position and meridian', short: 'Mount position', when: 'shows while a mount reports where it points' },
-  { id: 'exposure', label: 'Long exposure progress', short: 'Exposure', when: 'shows in Long mode' },
+  { id: 'exposure', label: 'Still exposure progress', short: 'Exposure', when: 'shows in Still mode' },
 ]
 
 /** Corners and edges, so nothing sits over the middle of the picture by default. Phones start with none. */
