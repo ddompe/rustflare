@@ -145,10 +145,21 @@ impl Camera for PoaCam {
             self.cam.start_exposure().map_err(err)?; // continuous mode: arm once, then just fetch frames
             self.streaming = true;
         }
-        let mut buf = self.cam.create_image_buffer();
-        if let Err(e) = self.cam.get_image_data(&mut buf, Some(timeout.as_millis() as i32)) {
+        // Ask whether a picture is ready instead of making the SDK wait: its own wait ends with "operation failed" (not a timeout) when it runs out
+        // in the middle of an exposure or of a transfer. Only when the picture is ready is the (blocking) transfer asked for, with a generous limit.
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match self.cam.is_image_ready() {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(e) => { self.stop_stream(); return Err(err(e)); } // re-arm on the next call
+            }
             // the exposure is still running (a long one outlasts the wait): not a failure, the camera keeps exposing
-            if matches!(e, playerone_sdk::Error::Timeout) { return Err(Error::Timeout); }
+            if std::time::Instant::now() >= deadline { return Err(Error::Timeout); }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let mut buf = self.cam.create_image_buffer();
+        if let Err(e) = self.cam.get_image_data(&mut buf, Some(10_000)) {
             self.stop_stream(); // re-arm on the next call
             return Err(err(e));
         }
