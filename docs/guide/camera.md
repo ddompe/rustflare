@@ -19,6 +19,18 @@ With the **Planet** profile the histogram is drawn for the planet only: a planet
 
 Under the gain slider, **HCG** and **Unity** marks show where the camera's high conversion gain switches on and where one electron equals one count, when the [device catalog](../reference/hardware.md) knows them for your camera (the ZWO ASI533MC Pro: both at gain 100). Gain at or above the HCG mark gives much lower read noise, which suits short exposures of the Sun, Moon and planets. The mark's tooltip says where the number comes from.
 
+### Long exposure
+
+Under the exposure and gain, **Exposure mode** switches between **Video** (the live view as always: short exposures, many pictures a second) and **Long exposure**, for stars: one picture every few seconds, shown stretched so faint stars are visible.
+
+- Choosing **Long exposure** sets the exposure to what you used last time in that mode (10 s the first time) and turns the auto-stretch on; choosing **Video** puts the video exposure and the stretch back. The presets are 2, 5, 10, 20, 30 and 60 seconds; the exposure slider covers longer.
+- A **bar on the picture** shows how far into the exposure you are, and *Waiting for the picture* when it should be arriving. The picture updates after each exposure.
+- **Keep the next picture (FITS)** saves one picture as a FITS file with the camera's settings in its header.
+- The program stays responsive during a long exposure: a mount STOP, a change of settings, or leaving the mode acts at once (the camera is asked for the picture in short slices). A camera counts as failed only when no picture has come for twice the exposure plus ten seconds.
+- The exposure is not tracked or guided: for a long exposure the mount has to track well, and a longer exposure shows fainter stars but trails if it drifts.
+
+The mode is a screen choice, remembered in this browser. Used with **Plate solve** (Aim and the Moon, Planet and Other profiles): see [Plate solving](plate-solving.md).
+
 ## Cooler (cooled cameras)
 
 A camera with a thermoelectric cooler (for example the ZWO ASI533MC Pro) gets a **Cooler** section. It has:

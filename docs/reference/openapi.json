@@ -270,6 +270,12 @@
             "format": "double",
             "type": "number"
           },
+          "frames": {
+            "description": "Pictures received since the camera was opened: a screen that shows a long exposure counts from the change.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
           "height": {
             "format": "uint32",
             "minimum": 0.0,
@@ -365,6 +371,7 @@
           "cooler",
           "driver",
           "fps",
+          "frames",
           "height",
           "histogram",
           "id",

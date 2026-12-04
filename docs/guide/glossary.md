@@ -11,7 +11,7 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 :   A lens that lengthens the focal length, for example 2x. The real factor grows with the distance behind it to the camera.
 
 **Binning**
-:   Combining neighbouring pixels into one: less detail, but brighter and faster. Avoid it on colour cameras.
+:   The camera adds up neighbouring pixels (2×2, 4×4) into one: a smaller picture, more light in each pixel, a higher frame rate. A colour camera loses its colour; darks and flats must be retaken.
 
 **Burst**
 :   A short recording repeated on a schedule, for example 100 frames every 30 seconds. Each burst is another chance at good seeing.
@@ -85,8 +85,14 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 **Image scale**
 :   How much sky each pixel covers, in arcseconds. It follows from the focal length, any Barlow and the pixel size.
 
+**Index files**
+:   The star patterns plate solving matches against. A longer focal length sees less sky and needs bigger files, so you choose your longest focal length and the storage to spare, and they download in the background.
+
 **Limb**
 :   The edge of the Sun, Moon or a planet's disc.
+
+**Long exposure**
+:   One picture every few seconds instead of many a second: it shows faint stars, which plate solving needs. The picture on the screen is stretched so they are visible.
 
 **Lucky imaging**
 :   Recording thousands of frames and keeping only the sharpest few percent, which the seeing happened to hold still. They are aligned and added together.
@@ -105,6 +111,9 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 
 **Pixel size**
 :   The size of one sensor pixel in micrometres. With the focal length it gives the image scale.
+
+**Plate solving**
+:   Finding where the telescope points by recognising the stars in a picture. RustFlare then says how far the mount is from that, and you can sync the mount to the real position.
 
 **Profile**
 :   What you are imaging: the Sun, the Moon, a planet or something else. It changes the words, the target the tracker looks for and the file names.

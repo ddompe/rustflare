@@ -104,3 +104,11 @@ The Pi describes its own API (OpenAPI 3.1) and an MCP server lets an agent monit
 `simulator` camera and mount are always available. The simulated Sun drifts, responds to mount motion, and has a *Sim scene* control (0 = Sun, 1 = vignetted flat field for testing flats, 2 = Moon with a phase (*Sim Moon phase*, 0 new, 0.5 full), 3 = a 25 px planet with two small moons and *Sim seeing jitter*). Scenes 2 and 3 start at the frame centre and move with the mount like the Sun; on the colour simulator the Moon is nearly neutral and the planet orange.
 
 To add a driver for another camera or mount, see the [development guide](../project/development.md#adding-a-camera-or-mount).
+
+## Coordinate epoch (J2000 or of date)
+
+The app sends and reads equatorial coordinates of the **equinox of date** (what the ephemerides and the sky list give). The difference to J2000 is about 22 arcminutes today, which would show as a constant offset in every Go to. What the documents say:
+
+- **ZWO AM3 family** (protocol v2.1) and **iOptron** (v3.10): the documents do not say which epoch the coordinates are. A Go to that worked after a sync on the Sun does not prove it, because a sync absorbs a constant offset.
+- **OnStep / OnStepX**: the source computes with the local apparent sidereal time, which makes the coordinates of date. This is read from the code, not tried on a mount.
+- **How to find out for a real mount:** with a reasonable polar alignment, take two or three [plate solves](../guide/plate-solving.md) at different places and read the `plate_solve` events: `offset_arcmin` (the mount's reading against the solved centre, as of date) and `offset_arcmin_if_mount_is_j2000` (the same, if it reads J2000). The small one names the mount's epoch; the other is about 22 arcminutes.

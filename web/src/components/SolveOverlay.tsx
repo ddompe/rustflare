@@ -37,7 +37,7 @@ export function SolveOverlay({ status }: { status: Status | null }) {
   return (
     <>
       {!open && (
-        <button type="button" className="solve-chip" data-testid="solve-open" onClick={() => setOpen(true)} aria-label="Plate solve">
+        <button type="button" className="solve-chip" data-testid="solve-open" data-tour="solve" onClick={() => setOpen(true)} aria-label="Plate solve">
           Plate solve{solve?.phase === 'solved' && !solve.synced ? ' · solved' : solving ? '…' : ''}
         </button>
       )}

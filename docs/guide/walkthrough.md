@@ -9,8 +9,9 @@ The **?** button in the header opens the guides: short tours that light up the c
 - **Just record a video**: Capture a video
 - **Record and follow with a mount**: Capture a video, Point and follow, Hands-off
 - **Many recordings and stacking**: Capture a video, Many recordings, Calibrated data
+- **Stars and plate solving**: Capture a video, Point and follow, Stars and plate solving
 - **An eclipse**: Capture a video, Point and follow, Hands-off, An eclipse
-- **Show me everything**: Capture a video, A sharper, cleaner picture, Point and follow, Hands-off, Many recordings, Calibrated data, Optics in depth, HDR and prominences, Moon and planets, An eclipse
+- **Show me everything**: Capture a video, A sharper, cleaner picture, Point and follow, Hands-off, Many recordings, Calibrated data, Optics in depth, HDR and prominences, Moon and planets, Stars and plate solving, An eclipse
 
 ## 1. Capture a video
 
@@ -102,7 +103,16 @@ What changes for the Moon and for planets. Needs level 3.
 2. **A small region.** A planet is a few hundred pixels across: use a small region (roi) for a high frame rate.
 3. **Focus on a planet.** Focus assist scores the planet's edge and bands. Keep it from clipping: a white planet scores lower than it should.
 
-## 10. An eclipse
+## 10. Stars and plate solving
+
+See stars with a long exposure, give the camera more light with binning, and let the stars tell you where the telescope really points. Needs level 3.
+
+1. **Long exposure.** Choose Long exposure to see stars: one picture every few seconds (5 to 30 s), stretched so faint things show. A bar on the picture shows how far into the exposure you are.
+2. **Binning.** Open Frame size: binning adds up neighbouring pixels in the camera, so each one collects more light. Useful for faint stars at a long focal length; a colour camera loses its colour.
+3. **Plate solving setup.** Tell it your longest focal length and the storage you can spare. The star index files download in the background, continue after a restart and pause while you record.
+4. **Plate solve.** For the Moon, Planet and Other profiles this button on the picture solves a long-exposure star picture. It says how far the mount is from where it really points, then offers Sync, and Sync and go to: nothing moves until you confirm.
+
+## 11. An eclipse
 
 How the app handles an eclipse of the Sun, and the trace to keep for afterwards. Needs undefined.
 

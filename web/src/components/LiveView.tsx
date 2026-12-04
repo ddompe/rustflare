@@ -10,6 +10,7 @@ import { RegionSelect } from './RegionSelect'
 import { RegionApi, regionWhy } from './RegionPanel'
 import { regionLabel } from '../region'
 import { SolveOverlay } from './SolveOverlay'
+import { ExposureProgress } from './LongExposure'
 
 /** Live image (MJPEG) with display filters, zoom/pan and a measurement overlay in frame-pixel coordinates. */
 export function LiveView({ status, display, setDisplay, anchorPick, onPicked, onDisplay, region }: { status: Status | null; display: Display; setDisplay: (p: Partial<Display>) => void; anchorPick: boolean; onPicked: () => void; onDisplay: () => void; region: RegionApi }) {
@@ -130,6 +131,7 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
       </div>
       {!selecting && <HudLayer status={status} api={hud} previewFps={d.fps} />}
       {!selecting && <SolveOverlay status={status} />}
+      {!selecting && <ExposureProgress status={status} />}
       {selecting && region.ready && region.sel && region.limits && region.sensor && (
         <RegionSelect rect={region.sel.rect} limits={region.limits} sensor={region.sensor} ratio={region.sel.ratio} onChange={region.update} onConfirm={region.apply} onCancel={region.cancel} />
       )}

@@ -147,6 +147,8 @@ impl Camera for PoaCam {
         }
         let mut buf = self.cam.create_image_buffer();
         if let Err(e) = self.cam.get_image_data(&mut buf, Some(timeout.as_millis() as i32)) {
+            // the exposure is still running (a long one outlasts the wait): not a failure, the camera keeps exposing
+            if matches!(e, playerone_sdk::Error::Timeout) { return Err(Error::Timeout); }
             self.stop_stream(); // re-arm on the next call
             return Err(err(e));
         }

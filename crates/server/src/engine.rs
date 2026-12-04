@@ -801,6 +801,8 @@ pub struct Engine {
     last_analysis: Instant,
     last_mean: f64,
     last_frame: Option<Frame>,
+    /// When the last frame came (or the camera was opened): a camera that sends none for twice the exposure and ten seconds has failed.
+    frame_wait: Instant,
     /// When `last_frame` was taken: it is refreshed at most twice a second (a 5.7 MB copy), which is plenty for snapshots and flats.
     last_frame_saved: Instant,
     /// Counts analyses, to run the Sun detector now and then while the tracker is on.
@@ -1029,6 +1031,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_analysis: Instant::now() - Duration::from_secs(1),
         last_mean: 0.0,
         last_frame: None,
+        frame_wait: Instant::now(),
         last_frame_saved: Instant::now(),
         analysis_n: 0,
         optics: rustflare_config_optics(&storage),
@@ -1161,8 +1164,12 @@ impl Engine {
                 }
                 continue;
             }
-            match self.camera.as_mut().unwrap().capture(Duration::from_secs(10)) {
+            // Wait for a frame in short slices, so commands (a mount STOP, a new exposure) are served while a long exposure runs; the camera only
+            // counts as failed when no frame has come for twice the exposure and ten seconds.
+            match self.camera.as_mut().unwrap().capture(Duration::from_millis(250)) {
+                Err(Error::Timeout) if self.frame_wait.elapsed() < Duration::from_secs_f64((self.exposure() / 1e6) * 2.0 + 10.0) => {}
                 Ok(mut frame) => {
+                    self.frame_wait = Instant::now();
                     frame.bayer = self.camera.as_ref().and_then(|c| c.bayer());
                     if let Some(c) = self.status.camera.as_mut() {
                         c.bayer = frame.bayer.map(|b| b.name());
@@ -3466,6 +3473,7 @@ impl Engine {
             }
         }
         self.camera_pixel_um = cam.pixel_size_um();
+        self.frame_wait = Instant::now();
         let bayer = cam.bayer().map(|b| b.name());
         let (binning, binning_modes) = (cam.binning(), cam.binning_modes());
         self.status.camera = Some(CameraStatus { driver: info.driver, id: info.id, name: info.name, controls, bayer, binning, binning_modes, ..Default::default() });
@@ -4437,6 +4445,7 @@ impl Engine {
             if let Some(c) = self.status.camera.as_mut() {
                 c.width = frame.width;
                 c.height = frame.height;
+                c.frames += 1;
                 c.bits = (frame.format.bytes_per_pixel() * 8) as u32;
                 c.mean = mean;
                 c.saturated = fs.channels.as_ref().map_or(fs.saturated, |ch| ch.saturated.iter().cloned().fold(fs.saturated, f64::max));

@@ -65,6 +65,8 @@ test.describe('Plate solve on the picture', () => {
   })
 
   test('More has the plate solving settings: the longest focal length and the storage give a plan', async ({ page }) => {
+    // the field size comes from the open camera's real sensor when there is one: the plan below is for the default sensor (11.3 mm), so no camera
+    await page.request.post('/api/camera/close', { data: {} })
     await page.goto('/')
     await page.getByRole('tab', { name: /^More/ }).click()
     const sum = page.locator('details.disc > summary', { has: page.locator('.disc-title', { hasText: /^Plate solving$/ }) })
@@ -96,5 +98,39 @@ test.describe('Binning', () => {
     expect(st.roi.width).toBe(st.roi.sensor_width) // regions stay in sensor pixels
     await bin.getByText('None').click()
     await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { width: number } }).camera.width, { timeout: 10_000 }).toBe(1280)
+  })
+})
+
+test.describe('Long exposure', () => {
+  test.beforeEach(async ({ page }) => {
+    await resetSimulators(page)
+    await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } })
+    await page.request.put('/api/camera/control', { data: { id: 'exposure_us', value: 5000 } })
+    await page.request.put('/api/preview', { data: { stretch: false } })
+  })
+  test.afterEach(async ({ page }) => {
+    await page.request.put('/api/camera/control', { data: { id: 'exposure_us', value: 5000 } })
+    await page.request.put('/api/preview', { data: { stretch: false } })
+    await page.request.put('/api/ui', { data: { key: 'ui.tab', value: 'camera' } })
+  })
+
+  test('the long exposure mode sets a long exposure and the stretch, shows progress on the picture, and video puts both back', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.goto('/')
+    await page.evaluate(() => localStorage.removeItem('rf.exposureMode'))
+    await page.reload()
+    const mode = page.getByRole('radiogroup', { name: 'Exposure mode' })
+    await expect(mode).toBeVisible()
+    await mode.getByText('Long exposure').click()
+    // the simulated camera exposes up to 2 s: the exposure is a long one, the stretch is on, and the picture says how far it is
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { controls: { id: string; value: number }[] } }).camera.controls.find((c) => c.id === 'exposure_us')?.value, { timeout: 10_000 }).toBeGreaterThanOrEqual(1_000_000)
+    expect(((await (await page.request.get('/api/preview')).json()) as { stretch: boolean }).stretch).toBe(true)
+    await expect(page.getByTestId('exposure-progress')).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('radiogroup', { name: 'Long exposure time' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Keep the next picture/ })).toBeEnabled()
+    await mode.getByText('Video').click()
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { controls: { id: string; value: number }[] } }).camera.controls.find((c) => c.id === 'exposure_us')?.value, { timeout: 10_000 }).toBe(5000)
+    expect(((await (await page.request.get('/api/preview')).json()) as { stretch: boolean }).stretch).toBe(false)
+    await expect(page.getByTestId('exposure-progress')).toHaveCount(0)
   })
 })

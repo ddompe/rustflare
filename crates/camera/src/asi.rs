@@ -558,10 +558,10 @@ impl Camera for AsiCam {
                 f.bayer = self.bayer_pattern();
                 Ok(f)
             }
+            // the exposure is still running (a long one outlasts the wait): not a failure, the stream stays armed
+            Err(c) if c == ASI_ERROR_TIMEOUT => Err(Error::Timeout),
             Err(c) => {
-                if c != ASI_ERROR_TIMEOUT {
-                    self.stop_stream(); // re-arm on the next call
-                }
+                self.stop_stream(); // re-arm on the next call
                 Err(err("get video data", c))
             }
         }
@@ -814,7 +814,7 @@ mod tests {
         let f = Arc::new(Fake::default());
         let mut c = cam(&f);
         f.state.lock().unwrap().fail_data = Some(ASI_ERROR_TIMEOUT);
-        assert!(c.capture(Duration::from_millis(1)).is_err());
+        assert!(matches!(c.capture(Duration::from_millis(1)), Err(Error::Timeout)), "a timeout is the exposure still running");
         assert!(f.state.lock().unwrap().streaming);
         f.state.lock().unwrap().fail_data = Some(5);
         assert!(c.capture(Duration::from_millis(1)).is_err());

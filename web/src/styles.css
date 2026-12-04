@@ -1197,3 +1197,9 @@ progress.buf { height: .5rem; }
 .solver-fields { display: grid; gap: .6rem; grid-template-columns: 1fr 1fr; margin-top: .5rem; }
 .solver-fields label { display: grid; gap: .2rem; font-size: .88rem; color: var(--muted); }
 .solver-fields input { width: 100%; }
+
+/* long exposure: the progress bar on the picture */
+.exp-progress { position: absolute; left: .5rem; bottom: .5rem; z-index: 5; display: grid; gap: .25rem; min-width: 11rem; max-width: 45%; padding: .35rem .6rem; background: #000c; border: 1px solid var(--line); border-radius: 8px; font-size: .85rem; pointer-events: none; }
+.exp-bar { height: 5px; background: var(--raised); border-radius: 3px; overflow: hidden; }
+.exp-bar > div { height: 100%; background: var(--accent); transition: width .25s linear; }
+.longexp { margin: .5rem 0; }
