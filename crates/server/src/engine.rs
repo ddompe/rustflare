@@ -100,6 +100,9 @@ struct FocusState {
 /// Length of a focus burst: long enough to hold some frames of good seeing, short enough to follow the focuser.
 const FOCUS_BURST: Duration = Duration::from_millis(2500);
 
+/// Bins of the histogram sent to the screen: 256 is a bin per level of an 8-bit picture and a fine curve for a 16-bit one, small enough for the status stream.
+const HIST_BINS: usize = 256;
+
 struct GotoState {
     started: Instant,
     /// The mount has been seen slewing.
@@ -4523,7 +4526,7 @@ impl Engine {
             self.last_analysis = now;
             let t_an = Instant::now();
             let t_st = Instant::now();
-            let fs = frame.stats(64);
+            let fs = frame.stats(HIST_BINS);
             self.status.perf.stats_ms = ema(self.status.perf.stats_ms, t_st.elapsed().as_secs_f64() * 1000.0);
             mean = fs.mean;
             self.last_mean = mean;

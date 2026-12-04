@@ -215,10 +215,15 @@ export const isCentred = (r: Rect, s: Sensor, l?: Limits) => {
   return Math.abs(r.x - (s.w - r.w) / 2) <= sx && Math.abs(r.y - (s.h - r.h) / 2) <= sy
 }
 
-/** "1504 x 1504 at 752, 752" for the size label (the offset only when it is not centred), or just the size. */
-export function regionLabel(r: Rect, s: Sensor, l?: Limits): string {
-  if (isFull(r, s, l)) return `${r.w}×${r.h}`
-  return isCentred(r, s, l) ? `${r.w}×${r.h}` : `${r.w}×${r.h} at ${r.x}, ${r.y}`
+/**
+ * "1504 x 1504 at 752, 752" for the size label (the offset only when it is not centred), or just the size. A region is in sensor pixels; the picture
+ * the camera gives is the region divided by the binning, and that is the size named here (the offset stays in sensor pixels and says so).
+ */
+export function regionLabel(r: Rect, s: Sensor, l?: Limits, bin = 1): string {
+  const b = Math.max(1, bin)
+  const size = `${Math.floor(r.w / b)}×${Math.floor(r.h / b)}`
+  if (isFull(r, s, l) || isCentred(r, s, l)) return size
+  return `${size} at ${r.x}, ${r.y}${b > 1 ? ' (sensor px)' : ''}`
 }
 
 /** How much less data a frame carries than a full frame, as words: "about 4× less data per frame". */

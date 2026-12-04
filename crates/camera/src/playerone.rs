@@ -175,7 +175,7 @@ impl Camera for PoaCam {
         Some((p.max_width, p.max_height))
     }
 
-    fn roi_limits(&self) -> RoiLimits { let b = self.bin.max(1); RoiLimits { step_x: 2 * b, step_y: 2 * b, step_w: 4 * b, step_h: 2 * b, min_w: 64 * b, min_h: 64 * b } }
+    fn roi_limits(&self) -> RoiLimits { let b = self.bin.max(1); RoiLimits { step_x: 2 * b, step_y: 2 * b, step_w: 4 * b, step_h: 4 * b, min_w: 64 * b, min_h: 64 * b } }
 
     fn binning_modes(&self) -> Vec<u32> {
         let b = &self.cam.properties().bins;
@@ -193,7 +193,7 @@ impl Camera for PoaCam {
         self.cam.set_image_start_pos(0, 0).map_err(err)?;
         self.cam.set_bin(bin).map_err(err)?;
         let p = self.cam.properties();
-        let (w, h) = (p.max_width / bin / 4 * 4, p.max_height / bin / 2 * 2);
+        let (w, h) = (p.max_width / bin / 4 * 4, p.max_height / bin / 4 * 4); // both on the same step: a square sensor stays square
         self.cam.set_image_size(w, h).map_err(err)?;
         self.cam.set_image_start_pos(0, 0).map_err(err)?;
         self.bin = bin;

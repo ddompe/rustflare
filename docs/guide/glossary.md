@@ -11,7 +11,7 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 :   A lens that lengthens the focal length, for example 2x. The real factor grows with the distance behind it to the camera.
 
 **Binning**
-:   The camera adds up neighbouring pixels (2×2, 4×4) into one: a smaller picture, more light in each pixel, a higher frame rate. A colour camera loses its colour; darks and flats must be retaken.
+:   The camera adds up neighbouring pixels (2×2, 4×4) into one: a smaller picture, more light in each pixel, a higher frame rate. A ZWO colour camera keeps its colour (it bins pixels of the same colour); darks and flats must be retaken.
 
 **Burst**
 :   A short recording repeated on a schedule, for example 100 frames every 30 seconds. Each burst is another chance at good seeing.

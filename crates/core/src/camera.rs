@@ -145,7 +145,7 @@ pub trait Camera: Send {
     /// The binning now. Regions stay in sensor pixels whatever the binning is; a frame is the region divided by the binning on each side.
     fn binning(&self) -> u32 { 1 }
     /// Sets the binning and reads out the whole sensor again (a region chosen at another binning would not mean the same). A binned frame of a
-    /// one-shot-colour camera has no colour pattern left: `bayer()` then answers None.
+    /// one-shot-colour camera keeps its colour pattern if the camera bins pixels of the same colour (the ZWO cameras do) and then `bayer()` still answers; one that mixes the colours has none left and `bayer()` answers None.
     fn set_binning(&mut self, _bin: u32) -> Result<()> {
         Err(crate::Error::Unsupported("binning on this camera".into()))
     }

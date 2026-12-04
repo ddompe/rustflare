@@ -285,7 +285,7 @@
             "type": "integer"
           },
           "histogram": {
-            "description": "64-bin normalised histogram over full scale.",
+            "description": "256-bin normalised histogram over full scale (a 16-bit picture is binned into it).",
             "items": {
               "format": "float",
               "type": "number"
@@ -293,7 +293,7 @@
             "type": "array"
           },
           "histogram_rgb": {
-            "description": "Colour (Bayer) cameras only: normalised R, G and B histograms of the raw mosaic, `[r, g, b]`, 64 bins each. Absent for mono.",
+            "description": "Colour (Bayer) cameras only: normalised R, G and B histograms of the raw mosaic, `[r, g, b]`, 256 bins each. Absent for mono.",
             "items": {
               "items": {
                 "format": "float",
@@ -3150,7 +3150,7 @@
   "paths": {
     "/api/camera/binning": {
       "put": {
-        "description": "Camera binning. Body `{\"bin\": 2}`: the camera sums or averages bin x bin pixels (smaller pictures, more signal per pixel, a one-shot-colour camera loses its colour pattern). Reads out the whole sensor again, so a region of interest is reset and tracking, darks and flats start over; refused while recording or capturing flats, and for a binning the camera does not list (`status.camera.binning_modes`). The picture scale follows (`status.optics.scale_arcsec_per_px`). Regions of interest stay in sensor pixels",
+        "description": "Camera binning. Body `{\"bin\": 2}`: the camera sums or averages bin x bin pixels (smaller pictures, more signal per pixel, a ZWO colour camera keeps its colour pattern because it bins pixels of the same colour; a camera that mixes the colours gives a monochrome picture, `status.camera.bayer` says which). Reads out the whole sensor again, so a region of interest is reset and tracking, darks and flats start over; refused while recording or capturing flats, and for a binning the camera does not list (`status.camera.binning_modes`). The picture scale follows (`status.optics.scale_arcsec_per_px`). Regions of interest stay in sensor pixels",
         "operationId": "put_api_camera_binning",
         "requestBody": {
           "content": {

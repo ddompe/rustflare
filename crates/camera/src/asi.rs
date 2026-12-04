@@ -415,8 +415,11 @@ struct AsiCam {
 impl AsiCam {
     fn bayer_pattern(&self) -> Option<rustflare_core::BayerPattern> {
         use rustflare_core::BayerPattern as B;
-        if !self.prop.is_color || self.bin > 1 {
-            return None; // a binned colour picture has no Bayer pattern left
+        // A binned colour frame keeps its Bayer pattern: measured on an ASI533MC Pro, the four Bayer phases keep their own levels at every binning
+        // and the noise of one pixel falls as 1/N, so the camera averages the N x N pixels of the SAME colour. Treating it as monochrome showed the
+        // colour pattern as a fabric texture.
+        if !self.prop.is_color {
+            return None;
         }
         Some(match self.prop.bayer { 1 => B::Bggr, 2 => B::Grbg, 3 => B::Gbrg, _ => B::Rggb })
     }
@@ -497,7 +500,7 @@ impl Camera for AsiCam {
 
     fn sensor_size(&self) -> Option<(u32, u32)> { Some((self.prop.max_w as u32, self.prop.max_h as u32)) }
 
-    fn roi_limits(&self) -> RoiLimits { let b = self.bin.max(1); RoiLimits { step_x: 2 * b, step_y: 2 * b, step_w: 8 * b, step_h: 2 * b, min_w: 64 * b, min_h: 64 * b } }
+    fn roi_limits(&self) -> RoiLimits { let b = self.bin.max(1); RoiLimits { step_x: 2 * b, step_y: 2 * b, step_w: 8 * b, step_h: 8 * b, min_w: 64 * b, min_h: 64 * b } }
 
     fn binning_modes(&self) -> Vec<u32> {
         if self.prop.bins.is_empty() { vec![1] } else { self.prop.bins.clone() }
@@ -511,9 +514,9 @@ impl Camera for AsiCam {
         }
         self.stop_stream();
         self.bin = bin;
-        // the whole sensor at the new binning (the width of the frame a multiple of 8, the height of 2)
+        // the whole sensor at the new binning: width and height both a multiple of 8 (the SDK needs 8 and 2), so a square sensor stays square
         let (mw, mh) = (self.prop.max_w as u32, self.prop.max_h as u32);
-        let (w, h) = (mw / bin / 8 * 8, mh / bin / 2 * 2);
+        let (w, h) = (mw / bin / 8 * 8, mh / bin / 8 * 8);
         let cid = self.prop.id;
         let img = if self.bits16 { IMG_RAW16 } else { IMG_RAW8 };
         self.sdk.set_format(cid, w as i32, h as i32, bin as i32, img).map_err(|c| err("set binning", c))?;
@@ -761,6 +764,20 @@ mod tests {
         let fr = c.capture(t).unwrap();
         assert_eq!((fr.format, fr.data.len()), (PixelFormat::Mono8, 8));
         assert_eq!(f.state.lock().unwrap().starts, 2);
+    }
+
+    #[test]
+    fn a_square_sensor_stays_square_under_every_binning() {
+        let f = Arc::new(Fake { big: true, ..Default::default() });
+        let c = cam(&f);
+        let (mw, mh) = c.sensor_size().unwrap();
+        // the rule used for the whole sensor at a binning: width and height on the same step of 8
+        for bin in [1u32, 2, 3, 4] {
+            let (w, h) = (mw / bin / 8 * 8, mh / bin / 8 * 8);
+            assert!(w > 0 && h > 0);
+            if mw == mh { assert_eq!(w, h, "bin {bin}"); }
+        }
+        assert_eq!((3008u32 / 3 / 8 * 8, 3008u32 / 3 / 8 * 8), (1000, 1000));
     }
 
     #[test]

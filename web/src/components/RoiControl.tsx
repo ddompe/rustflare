@@ -24,7 +24,7 @@ export function RoiControl({ status, region }: { status: Status | null; region: 
           <div className="sub-h" aria-hidden="true">Binning</div>
           <Segmented label="Binning" value={String(bin)} onChange={(v) => { if (idle && !busy) run(() => api('PUT', '/camera/binning', { bin: parseInt(v, 10) })) }} disabled={!idle}
             options={modes.map((m) => ({ id: String(m), label: m === 1 ? 'None' : `${m}×${m}` }))} />
-          <div className="hint-text">The camera adds up {bin > 1 ? `${bin}×${bin}` : 'neighbouring'} pixels: smaller pictures, more signal in each pixel, a higher frame rate. A colour camera loses its colour when binned. Changing it reads the whole sensor again, restarts tracking, and darks and flats must be retaken. The picture scale in the optical setup follows.{!idle ? ' Not while recording.' : ''}</div>
+          <div className="hint-text">The camera adds up {bin > 1 ? `${bin}×${bin}` : 'neighbouring'} pixels: smaller pictures, more signal in each pixel, a higher frame rate. A ZWO colour camera keeps its colour when binned. Changing it reads the whole sensor again, restarts tracking, and darks and flats must be retaken. The picture scale in the optical setup follows.{!idle ? ' Not while recording.' : ''}</div>
         </>
       )}
       <div className="sub-h" aria-hidden="true">Region size</div>
@@ -34,7 +34,7 @@ export function RoiControl({ status, region }: { status: Status | null; region: 
         <button type="button" className="grow" disabled={!!why} aria-describedby={why ? 'why-region-cam' : undefined} onClick={region.start}>Region…</button>
       </div>
       {why && <div className="gate-why hint-text" id="why-region-cam" role="note"><b>Region…</b> is off: {why}</div>}
-      <div className="hint-text">Now {r.width}×{r.height}{isFull(rect, sensor, r.limits) ? '' : centred ? ', centred' : ` at ${r.x}, ${r.y}`} of {r.sensor_width}×{r.sensor_height}. The presets are centred. Region… lets you drag any window over the whole sensor, with a size, an offset and an aspect lock. A smaller region reads out faster (higher fps over the same USB link) and makes smaller files. Changing it restarts tracking, and flats and darks must be retaken for the new size.{!idle ? ' Not while recording.' : ''}</div>
+      <div className="hint-text">{bin > 1 ? <>The picture is {Math.floor(r.width / bin)}×{Math.floor(r.height / bin)} pixels ({bin}×{bin} binned). The region is in sensor pixels: </> : null}Now {r.width}×{r.height}{isFull(rect, sensor, r.limits) ? '' : centred ? ', centred' : ` at ${r.x}, ${r.y}`} of {r.sensor_width}×{r.sensor_height}. The presets are centred. Region… lets you drag any window over the whole sensor, with a size, an offset and an aspect lock. A smaller region reads out faster (higher fps over the same USB link) and makes smaller files. Changing it restarts tracking, and flats and darks must be retaken for the new size.{!idle ? ' Not while recording.' : ''}</div>
       <ErrorLine error={err} />
     </div>
   )

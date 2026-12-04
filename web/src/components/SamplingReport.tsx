@@ -58,6 +58,13 @@ export function SamplingReport({ status }: { status: Status | null }) {
           <p className="sampling-head"><ToneIcon tone={v.tone} size={14} /> <b>{r.headline}</b></p>
           <p className="hint-text">Image scale <b>{r.scale_arcsec_per_px}″ per pixel</b>{r.f_ratio ? <>, f/<b>{r.f_ratio}</b></> : null}; {r.pixels_across_detail} pixels across the smallest detail ({r.detail_arcsec}″).{r.field_of_view_arcmin ? <> Field of view {r.field_of_view_arcmin[0]}′ by {r.field_of_view_arcmin[1]}′.</> : null}</p>
           {r.details?.map((d, i) => <p key={i} className="hint-text">{d}</p>)}
+          {(!r.suggestions || r.suggestions.length === 0) && !r.details?.some((d) => /Nothing to change/.test(d)) && (
+            <p className="hint-text sampling-none" role="note">
+              <ToneIcon tone={r.verdict === 'good' ? 'ok' : 'info'} size={14} /> {r.verdict === 'good' && r.target?.fits !== false
+                ? <b>Nothing to change: this combination is about right for what you are imaging and the seeing.</b>
+                : <b>No option we know of would improve this with the equipment listed here: it is the best this setup can do.</b>}
+            </p>
+          )}
           {r.suggestions && r.suggestions.length > 0 && (
             <>
               <p className="hint-text"><b>Options that would change it</b> (suggestions, nothing is changed for you):</p>

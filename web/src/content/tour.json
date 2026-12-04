@@ -485,7 +485,7 @@
         {
           "id": "binning",
           "title": "Binning",
-          "text": "Open Frame size: [[binning]] adds up neighbouring pixels in the camera, so each one collects more light. Useful for faint stars at a long focal length; a colour camera loses its colour.",
+          "text": "Open Frame size: [[binning]] adds up neighbouring pixels in the camera, so each one collects more light. Useful for faint stars at a long focal length; a ZWO colour camera keeps its colour.",
           "target": "[data-tour='frame-size']",
           "tab": "camera",
           "needs": "a camera that can bin"
