@@ -39,7 +39,9 @@ fn sep_arcmin(a: (f64, f64), b: (f64, f64)) -> f64 {
 impl Engine {
     /// Where the index files go: next to the settings file, on the computer's own disk.
     fn solver_dir(&self) -> PathBuf {
-        self.storage.config_file().parent().map(|p| p.join("astrometry")).unwrap_or_else(|| PathBuf::from("astrometry"))
+        // next to the settings file; a bare file name has no folder, which means the working directory (made absolute so a log line or a status says where)
+        let base = self.storage.config_file().parent().filter(|p| !p.as_os_str().is_empty()).map(|p| p.to_path_buf()).unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        base.join("astrometry")
     }
 
     fn solver_dirs(&self) -> Vec<PathBuf> {
@@ -148,7 +150,7 @@ impl Engine {
                 let dir = self.solver_dir();
                 platesolve_config(&dir, &solverdata::system_dirs())?;
                 if self.solver_program.is_none() { return Err("the solver is not installed: sudo apt install astrometry.net".into()); }
-                self.solver_dl.start(&dir, &plan.series, solverdata::BASE_URL);
+                self.solver_dl.start(&dir, &plan.series, solverdata::BASE_URL, &solverdata::system_dirs());
                 let _ = crate::config::set(self.storage.config_file(), "solver_download", json!(true));
                 self.event("solver_data", json!({ "started": true, "series": plan.series, "bytes": plan.bytes }));
             }

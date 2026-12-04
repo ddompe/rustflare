@@ -228,8 +228,8 @@ impl Downloader {
     }
 
     /// Starts (or restarts) the download of the planned bands into `dir`, from `base` (an https URL, or a file:// folder in tests). A download already
-    /// running is left alone. Files already there are skipped; partial ones continue.
-    pub fn start(&mut self, dir: &Path, series: &[u16], base: &str) {
+    /// running is left alone. Files already there (or in one of `also_in`, such as Debian's own index folders) are skipped; partial ones continue.
+    pub fn start(&mut self, dir: &Path, series: &[u16], base: &str, also_in: &[PathBuf]) {
         if self.running() { return; }
         if let Some(t) = self.thread.take() { let _ = t.join(); }
         self.stop.store(false, Ordering::SeqCst);
@@ -240,8 +240,8 @@ impl Downloader {
             *s = DownloadState { running: true, files_total: files.len() as u32, bytes_total: files.iter().map(|f| f.1).sum(), ..Default::default() };
         }
         let (state, stop, pause) = (self.state.clone(), self.stop.clone(), self.pause.clone());
-        let (dir, base) = (dir.to_path_buf(), base.trim_end_matches('/').to_string());
-        self.thread = std::thread::Builder::new().name("solver-data".into()).spawn(move || run(dir, base, files, state, stop, pause)).ok();
+        let (dir, base, also_in) = (dir.to_path_buf(), base.trim_end_matches('/').to_string(), also_in.to_vec());
+        self.thread = std::thread::Builder::new().name("solver-data".into()).spawn(move || run(dir, also_in, base, files, state, stop, pause)).ok();
     }
 }
 
@@ -249,7 +249,7 @@ fn set(state: &Arc<Mutex<DownloadState>>, f: impl FnOnce(&mut DownloadState)) {
     f(&mut state.lock().unwrap_or_else(|e| e.into_inner()));
 }
 
-fn run(dir: PathBuf, base: String, files: Vec<(String, u64)>, state: Arc<Mutex<DownloadState>>, stop: Arc<AtomicBool>, pause: Arc<AtomicBool>) {
+fn run(dir: PathBuf, also_in: Vec<PathBuf>, base: String, files: Vec<(String, u64)>, state: Arc<Mutex<DownloadState>>, stop: Arc<AtomicBool>, pause: Arc<AtomicBool>) {
     if let Err(e) = std::fs::create_dir_all(&dir) {
         set(&state, |s| { s.running = false; s.error = Some(format!("cannot create {}: {e}", dir.display())); });
         return;
@@ -258,7 +258,7 @@ fn run(dir: PathBuf, base: String, files: Vec<(String, u64)>, state: Arc<Mutex<D
     for (name, approx) in &files {
         if stop.load(Ordering::SeqCst) { return; }
         let final_path = dir.join(name);
-        if std::fs::metadata(&final_path).map(|m| m.len() > 0).unwrap_or(false) {
+        if std::iter::once(&dir).chain(also_in.iter()).any(|d| std::fs::metadata(d.join(name)).map(|m| m.len() > 0).unwrap_or(false)) {
             done_files += 1;
             done_bytes += approx;
             set(&state, |s| { s.files_done = done_files; s.bytes_done = done_bytes; });
@@ -397,7 +397,7 @@ mod tests {
         std::fs::write(dir.join("index-4208.fits.part"), &body[..100_000]).unwrap();
         let mut d = Downloader::new();
         d.set_paused(true);
-        d.start(&dir, &[4208, 4209], &base);
+        d.start(&dir, &[4208, 4209], &base, &[]);
         wait_until(&d, "paused", |s| s.paused);
         assert!(!dir.join("index-4208.fits").exists());
         d.set_paused(false);
@@ -407,12 +407,17 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("index-4209.fits")).unwrap(), body);
         assert!(!dir.join("index-4208.fits.part").exists());
         // started again: nothing to do, and it says so at once
-        d.start(&dir, &[4208, 4209], &base);
+        d.start(&dir, &[4208, 4209], &base, &[]);
         let s = wait_until(&d, "finished again", |s| s.finished);
         assert_eq!(s.files_done, 2);
         // a file the server does not have is an error, not a hang
         let mut d2 = Downloader::new();
-        d2.start(&root.join("other"), &[4208], &format!("file://{}", root.join("nothing").display()));
+        d2.start(&root.join("other"), &[4208], &format!("file://{}", root.join("nothing").display()), &[]);
+        // a file that is in another folder already is not fetched again
+        let mut d3 = Downloader::new();
+        d3.start(&root.join("third"), &[4208], &format!("file://{}", root.join("nothing").display()), &[dir.clone()]);
+        let s = wait_until(&d3, "skipped", |s| s.finished);
+        assert_eq!(s.files_done, 1);
         let s = wait_until(&d2, "error", |s| s.error.is_some());
         assert!(!s.running && s.error.is_some(), "{s:?}");
         d.stop();
