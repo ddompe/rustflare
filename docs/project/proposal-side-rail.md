@@ -25,7 +25,7 @@ Always open, outside the picture box, at the left, same place on every tab. Icon
 
 Everything that is a chip on the picture now (Slew, Plate solve, Go to, Tools) moves to the rail. What stays on the picture is information: the size label, the fps, the warning and notes chips, the widgets, the exposure bar.
 
-## Where a panel opens (the real question)
+## Where a panel opens: first thought (superseded by the next section)
 
 A slew pad over the target is the wrong place: you move the mount to bring the target into the picture and need to see it. Two ways, and a recommendation:
 
@@ -35,6 +35,19 @@ A slew pad over the target is the wrong place: you move the mount to bring the t
 
 The rule would be: *a panel never covers the picture while something moves or is exposed.*
 
+## Floating cards, not limited to the picture box (the owner's clarification)
+
+The rail only holds the icons. The Slew, Plate solve and Go to cards **float**: they are not clipped by the picture box, can be dragged anywhere on the *stage*, and never cover the tab panel or the status bar. This is how the mount position widget already behaves (drag it anywhere), made general.
+
+- **The stage** is everything between the header and the tab panel, the whole width of the window, including the rail's column, the free margins at the sides of the picture and, on a desktop window, the empty space around it. The tab panel, the tab bar and the status line are never part of it and always draw above the cards, so a dragged card cannot hide a control that belongs to them.
+- **Dragging:** by the card's header (pointer events, so a finger works), kept inside the stage; the position of each card is remembered in this browser. A card opened for the first time goes where it covers the least of the picture: beside it when there is room (desktop, landscape, square frames), else at the picture's lower left.
+- **A card never has to be bigger than the stage.** On a phone in portrait the stage is only about as tall as the picture (about 250 px), and the slew card is about 270 px: so each card has a **compact form** (the slew pad as a 3×3 grid of 44 px buttons with the speed as one button that cycles, Plate solve as one line with Solve and the result, the Go to card as three lines and STOP) and a **collapsed form** (the header only: a small draggable handle that keeps STOP visible while a Go to runs). The full form is used when the stage has room.
+- **Several cards at once** become possible when they fit side by side (desktop); on a phone the one-card-at-a-time rule stays, because two do not fit.
+- **While something moves or is exposed** the card is still free to be dragged off the target; that is the point. The rail icon of an open card is highlighted, and tapping it again closes it (so there is always a way back even if the card was dragged to an edge).
+- **Safety:** a card dragged partly outside the stage is pulled back inside on release and when the window changes size or turns; Escape closes the focused card as now; STOP and the arrow keys never depend on where the card is.
+
+What this changes in the code: a `Stage` layer in the app shell (fixed position, `pointer-events: none` except on the cards, bounded by the header above and the panel below, which are measured and kept in CSS variables), `PictureCard` gains drag and the compact and collapsed forms, and the cards render into the stage instead of into the picture box. The one-open-card store stays and learns "fits side by side". Tests: dragging inside and out of bounds, resizing and rotating, the panel and the status bar staying on top (hit-testing), and the picture's size unchanged.
+
 ## What changes in the code
 
 - A `Rail` component beside `LiveView`'s picture box; `LiveView` no longer draws the Slew, Plate solve, Go to and Tools chips. `SolveOverlay`, `SlewPad`, `GotoCard` and the Tools sheet keep their logic and render in the docked panel or flyout through `PictureCard`; the one-open-panel store (`pictureCard.ts`) stays.
@@ -43,8 +56,8 @@ The rule would be: *a panel never covers the picture while something moves or is
 
 ## Open questions
 
-1. Is the rail text label under each icon right, or icons only with a tooltip? (Words are the rule so far; it costs about 14 px of height per icon: eight icons need about 440 px, more than a landscape phone has, so the rail would scroll or the less used ones (Display, Region, Widgets) stay behind **Tools**.)
-2. Dock (A) in portrait: is covering the tab panel while the pad is open fine? The tab controls come back on Close, and nothing stops running.
+1. Is the compact form of each card enough on a phone, or would you rather the stage were taller (a smaller tab panel while a card is open)?
+2. Is the rail text label under each icon right, or icons only with a tooltip? (Words are the rule so far; it costs about 14 px of height per icon: eight icons need about 440 px, more than a landscape phone has, so the rail would scroll or the less used ones (Display, Region, Widgets) stay behind **Tools**.)
 3. Should the Go to icon always be there (showing the last Go to), or only while one runs?
 4. Left or right? Left is the owner's choice; right-handed thumbs on a phone reach the right edge more easily, so the rail could be mirrored by a setting later.
 
