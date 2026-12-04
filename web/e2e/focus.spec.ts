@@ -72,12 +72,14 @@ test.describe('the Focus tab', () => {
     await expect.poll(async () => (await status(page)).focuser?.position, { timeout: 10_000 }).toBe(4050)
   })
 
-  // @quarantine: a real-time sweep of nine positions, 6 minutes when the machine is slow
-  test('autofocus sweeps, shows the curve and goes to the sharpest position @quarantine', async ({ page }) => {
-    test.setTimeout(150_000)
-    await page.request.post('/api/mount/tracking', { data: { enabled: true } }) // untracked, the simulated Sun drifts out of the scoring window
+  //: a real-time sweep of nine positions, 6 minutes when the machine is slow
+  // The sweep runs on the wall clock (1.2 s to settle and two bursts of 2.5 s at each point, 9 points: a minute and a half on a quiet machine, minutes on a busy
+  // runner). So the screen's own start is checked up to the first points and stopped, and the result (the curve, the best position, the finer pass) is checked on
+  // a short sweep started through the API: 5 points, one burst each.
+  test('autofocus starts from the screen, refuses a hand move meanwhile and stops', async ({ page }) => {
+    await page.request.post('/api/mount/tracking', { data: { enabled: true } })
     await page.request.post('/api/focuser/open', { data: { driver: 'simulator', id: 'sim_eaf' } })
-    await page.request.post('/api/focuser/move', { data: { to: 4250 } }) // the simulated telescope is in focus at 4300
+    await page.request.post('/api/focuser/move', { data: { to: 4250 } })
     await expect.poll(async () => (await status(page)).focuser?.moving, { timeout: 10_000 }).toBe(false)
     await open(page)
     await page.getByRole('radio', { name: '±200' }).check()
@@ -86,8 +88,22 @@ test.describe('the Focus tab', () => {
     await expect(page.getByRole('button', { name: 'Stop autofocus' })).toBeVisible()
     // moving by hand is refused meanwhile
     expect((await page.request.post('/api/focuser/move', { data: { by: 50 } })).status()).toBe(400)
+    await page.getByRole('button', { name: 'Stop autofocus' }).click()
+    await expect(page.getByText('Autofocus stopped')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByRole('button', { name: 'Start autofocus' })).toBeVisible()
+  })
+
+  test('autofocus sweeps, shows the curve and goes to the sharpest position', async ({ page }) => {
+    test.setTimeout(150_000)
+    await page.request.post('/api/mount/tracking', { data: { enabled: true } }) // untracked, the simulated Sun drifts out of the scoring window
+    await page.request.post('/api/focuser/open', { data: { driver: 'simulator', id: 'sim_eaf' } })
+    await page.request.post('/api/focuser/move', { data: { to: 4250 } }) // the simulated telescope is in focus at 4300
+    await expect.poll(async () => (await status(page)).focuser?.moving, { timeout: 10_000 }).toBe(false)
+    await open(page)
+    expect((await page.request.post('/api/focuser/autofocus', { data: { span: 200, points: 5, bursts: 1 } })).ok()).toBe(true)
+    await expect(page.getByText(/Autofocus, point \d of 5/)).toBeVisible()
     await expect(page.getByText('Autofocus done')).toBeVisible({ timeout: 120_000 })
-    await expect(page.getByRole('img', { name: /Sharpness score at 9 focuser positions, best at/ })).toBeVisible()
+    await expect(page.getByRole('img', { name: /Sharpness score at 5 focuser positions, best at/ })).toBeVisible()
     await expect(page.getByRole('button', { name: /^Finer pass/ })).toBeEnabled() // issue #152: a second pass, narrower and with more averaging
     await expect.poll(async () => Math.abs(((await status(page)).focuser?.position ?? 0) - 4300), { timeout: 10_000 }).toBeLessThanOrEqual(70)
   })

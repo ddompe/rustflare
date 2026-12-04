@@ -183,16 +183,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: app
-      - name: Rust tests in quarantine
-        continue-on-error: true
-        run: cargo test -p rustflare-server -- --ignored the_planet_tracker_and_the_model_hold_a_planet_in_the_seeing
+      # No Rust test is quarantined now. When one is, add a step here: cargo test -p <crate> -- --ignored <test name>
       - name: Browser tests in quarantine
         run: |
           chmod +x target/release/rustflare-server target/release/rustflare-stack
           cd web
           npm ci
           npx playwright install --with-deps chromium
-          npx playwright test --grep @quarantine
+          npx playwright test --grep @quarantine --pass-with-no-tests # passes while nothing is tagged
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

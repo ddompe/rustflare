@@ -15,8 +15,10 @@ test.beforeEach(async ({ page }) => {
   await put(page, '/power', { keep_awake: 'recording', low_battery_stop: true, low_battery_percent: 5, low_battery_poweroff: false, undervoltage_stop_s: 0 })
 })
 test.afterEach(async ({ page }) => {
-  await sim(page, { clear: true })
+  // the settings first: with the hook cleared while 'always' is still chosen, the engine would try the machine's real logind (which a CI runner may not
+  // have) and back off for 30 s, and the next test's simulated hold would wait for that
   await put(page, '/power', { keep_awake: 'recording', low_battery_stop: true, low_battery_percent: 5, low_battery_poweroff: false, undervoltage_stop_s: 0 })
+  await sim(page, { clear: true })
   await put(page, '/ui', { key: 'ui.tab', value: 'camera' })
   await stopCapture(page)
 })
@@ -36,8 +38,7 @@ test('a machine with no battery, no sleep and no Pi supply has no Power section'
   await expect(summaryOf(page, 'Power and computer')).toHaveCount(0)
 })
 
-// @quarantine: needs the machine's real power-management service for the keep-awake hold; fails on some CI machines (issue: flaky tests)
-test('a laptop on its battery: the battery and the choices, a chip when it is low, and the stop level is a setting @quarantine', async ({ page }) => {
+test('a laptop on its battery: the battery and the choices, a chip when it is low, and the stop level is a setting', async ({ page }) => {
   await sim(page, { battery_percent: 42, can_sleep: true, has_lid: true })
   await openPower(page)
   const region = page.getByRole('group', { name: 'Battery' })

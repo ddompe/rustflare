@@ -37,13 +37,17 @@ fn the_sun_detector_does_not_find_a_planet_and_the_planet_locator_does() {
 
 /// The planet tracker and the one model, with seeing: the tracker follows within a pixel or two, and the model fed by it with the
 /// planet profile's floor stays on the planet.
-// Quarantined: the centroid error was 8.01 px against a limit of 8 on a CI machine. Runs in the "Quarantined tests" job, not in the gate.
+///
+/// The seeing is seeded (the simulated camera's generator starts from a constant), so the jitter is the same on every run. What was not the same: the
+/// simulated sky drifts at 0.47 px/s even while tracking, in real time, and the test measured the error against the frame centre. Forty frames on a loaded
+/// machine took longer, drifted further, and the error grazed the limit (8.01 px against 8). The truth is where the sky really is at that frame (`sky.offset()`),
+/// so the error is compared with that and does not depend on how long the machine took. The model is fed the real time of each frame for the same reason: its
+/// speed estimate has to be in the same time as the drift it follows (a made-up 100 ms a frame made it chase a drift that ran on the wall clock).
 #[test]
-#[ignore = "quarantined: flaky on CI (jitter 8.01 px against 8); see the quarantine job"]
 fn the_planet_tracker_and_the_model_hold_a_planet_in_the_seeing() {
     let sky = SimSky::new();
     sky.set_tracking(true);
-    let mut cam = SimulatorDriver::new(sky).open("sim0").unwrap();
+    let mut cam = SimulatorDriver::new(sky.clone()).open("sim0").unwrap();
     cam.set_control("sim_scene", 3.0).unwrap();
     cam.set_control("sim_seeing", 3.0).unwrap();
     let first = cam.capture(Duration::from_secs(1)).unwrap();
@@ -51,15 +55,16 @@ fn the_planet_tracker_and_the_model_hold_a_planet_in_the_seeing() {
     assert_eq!(tracker.mode(), "planet");
     let mut model = crate::sunmodel::SunModel::default();
     model.set_gate_floor(8.0);
-    let t0 = Instant::now();
     let (mut worst, mut worst_model, mut accepted) = (0.0f64, 0.0f64, 0);
     for i in 0..40 {
         let f = cam.capture(Duration::from_secs(1)).unwrap();
         let p = tracker.update(&f).expect("the planet stays found under 3 px seeing");
-        worst = worst.max(((p.pos.x - 640.0).powi(2) + (p.pos.y - 480.0).powi(2)).sqrt());
+        let off = sky.offset(); // where the planet really is (the sky's drift in real time), not the jitter
+        let (tx, ty) = (640.0 + off.x, 480.0 + off.y);
+        worst = worst.max(((p.pos.x - tx).powi(2) + (p.pos.y - ty).powi(2)).sqrt());
         let meas = SunLocation { pos: p.pos, radius: p.radius.unwrap(), partial: true, radius_from_optics: None, fit_rms: None };
-        let e = model.update(Some(meas), t0 + Duration::from_millis(100 * i), (f.width, f.height), false, None).unwrap();
-        if i >= 10 { worst_model = worst_model.max(((e.sun.pos.x - 640.0).powi(2) + (e.sun.pos.y - 480.0).powi(2)).sqrt()); if !e.predicted { accepted += 1; } }
+        let e = model.update(Some(meas), Instant::now(), (f.width, f.height), false, None).unwrap();
+        if i >= 10 { worst_model = worst_model.max(((e.sun.pos.x - tx).powi(2) + (e.sun.pos.y - ty).powi(2)).sqrt()); if !e.predicted { accepted += 1; } }
     }
     // 3 px of seeing on each axis puts the planet up to 4.2 px from its centre, plus the centroid's own error of a pixel or two
     assert!(worst < 8.0, "the centroid follows the shaken planet within the jitter: {worst}");

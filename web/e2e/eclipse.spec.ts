@@ -196,8 +196,7 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     await expect(page.getByRole('list', { name: 'Eclipse checklist' }).getByRole('checkbox', { name: /Exposure and gain are decided/ })).not.toBeChecked()
   })
 
-  // @quarantine: times out under load (the rehearsal needs a minute of real time)
-  test('More, Eclipse: a rehearsal plays an eclipse on the simulated camera and can be stopped @quarantine', async ({ page }) => {
+  test('More, Eclipse: a rehearsal plays an eclipse on the simulated camera and can be stopped', async ({ page }) => {
     test.setTimeout(150_000)
     expect((await page.request.put('/api/optics', { data: { focal_length_mm: 242, focal_multiplier: 1, pixel_size_um: null, binning: 1 } })).ok()).toBe(true)
     await page.goto('/')
@@ -207,12 +206,14 @@ test.describe('an eclipse in the live view (simulated Moon crossing the simulate
     if (!(await sect.evaluate((el) => (el as HTMLDetailsElement).open))) await sect.locator('summary').click()
     await expect(page.getByRole('heading', { name: 'Rehearse an eclipse' })).toBeVisible()
     await page.getByRole('radio', { name: '1 min', exact: true }).click()
-    await page.getByRole('radio', { name: '60×', exact: true }).click()
+    await page.getByRole('radio', { name: '30×', exact: true }).click()
     await expect(page.getByText(/It takes about \d+ min at this speed/)).toBeVisible()
     await page.getByRole('button', { name: 'Start the rehearsal' }).click()
     await expect(page.getByText(/\d+:\d\d left/)).toBeVisible()
     // the chip says what is believed, as it would on the day (the Moon starts 20 s in and is drawn once three fits agree)
-    await expect(page.getByRole('button', { name: /Eclipse \d+% covered/ })).toBeVisible({ timeout: 60_000 })
+    // The rehearsal runs on the wall clock (20 s before first contact, then the Moon crosses in about 42 s at 30x): a machine under load sees fewer frames, so the
+    // chip is given the whole crossing and more, and a slower pace than 60x keeps the Moon on the Sun long enough for three fits to agree on a busy runner.
+    await expect(page.getByRole('button', { name: /Eclipse \d+% covered/ })).toBeVisible({ timeout: 100_000 })
     await page.getByRole('button', { name: 'Stop the rehearsal' }).click()
     await expect(page.getByRole('button', { name: 'Start the rehearsal' })).toBeVisible()
     // stopped: the Moon is gone from the simulated sky, and the eclipse is over
