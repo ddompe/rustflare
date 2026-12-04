@@ -32,9 +32,9 @@ pub struct CameraStatus {
     /// How bright the brightest part of the frame is: the 99.99th percentile of the sampled pixels, 0..1 of full scale. A planet covers
     /// a tenth of a percent of the frame, so `mean` and `saturated` cannot see it; the planet profile judges clipping by this.
     pub peak: f64,
-    /// 64-bin normalised histogram over full scale.
+    /// 256-bin normalised histogram over full scale (a 16-bit picture is binned into it).
     pub histogram: Vec<f32>,
-    /// Colour (Bayer) cameras only: normalised R, G and B histograms of the raw mosaic, `[r, g, b]`, 64 bins each. Absent for mono.
+    /// Colour (Bayer) cameras only: normalised R, G and B histograms of the raw mosaic, `[r, g, b]`, 256 bins each. Absent for mono.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub histogram_rgb: Option<[Vec<f32>; 3]>,
     /// Colour cameras only: fraction of each channel's photosites at full scale, `[r, g, b]`. `saturated` is the largest of them.

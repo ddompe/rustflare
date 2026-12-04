@@ -6,19 +6,42 @@ const CH = [
   { k: 'B', name: 'blue', fill: 'var(--hist-b)', dash: '1.5 4' },
 ] as const
 
-/** A step-area path over the 100 x 30 box for one channel (sqrt scale, so small populations stay visible). */
+/**
+ * A smooth curve over the 100 x 30 box for one channel: the counts are lightly averaged with their neighbours (the 256 bins of a 16-bit picture are
+ * noisy, and an 8-bit camera fills only its own 256 levels, which shows as teeth) and drawn through the bin centres as a Catmull-Rom spline. The first
+ * and the last bin (black and full scale) are not blended into their neighbours: a pile-up there is the news. Square-root scale, so small
+ * populations stay visible. A few hundred points: no measurable cost.
+ */
+function smoothed(bins: number[]): number[] {
+  if (bins.length < 4) return bins
+  const out = bins.slice()
+  for (let i = 1; i < bins.length - 1; i++) {
+    const a = i === 1 ? bins[i] : bins[i - 1], c = i === bins.length - 2 ? bins[i] : bins[i + 1]
+    out[i] = 0.25 * a + 0.5 * bins[i] + 0.25 * c
+  }
+  return out
+}
 function area(bins: number[], max: number, log = false): string {
-  const w = 100 / bins.length
-  let d = 'M0 30'
-  bins.forEach((b, i) => { const y = 30 - Math.min(1, (log ? logv(b) : Math.sqrt(b)) / max) * 30; d += `L${(i * w).toFixed(2)} ${y.toFixed(2)}L${((i + 1) * w).toFixed(2)} ${y.toFixed(2)}` })
-  return d + 'L100 30Z'
+  const v = smoothed(bins)
+  const w = 100 / v.length
+  const pt = (i: number): [number, number] => [(i + 0.5) * w, 30 - Math.min(1, (log ? logv(v[i]) : Math.sqrt(v[i])) / max) * 30]
+  const P = v.map((_, i) => pt(i))
+  let d = `M0 30L${P[0][0].toFixed(2)} ${P[0][1].toFixed(2)}`
+  for (let i = 0; i < P.length - 1; i++) {
+    const p0 = P[Math.max(0, i - 1)], p1 = P[i], p2 = P[i + 1], p3 = P[Math.min(P.length - 1, i + 2)]
+    // Catmull-Rom to a cubic Bezier, kept inside the box so the curve never leaves the plot
+    const c1: [number, number] = [p1[0] + (p2[0] - p0[0]) / 6, Math.min(30, Math.max(0, p1[1] + (p2[1] - p0[1]) / 6))]
+    const c2: [number, number] = [p2[0] - (p3[0] - p1[0]) / 6, Math.min(30, Math.max(0, p2[1] - (p3[1] - p1[1]) / 6))]
+    d += `C${c1[0].toFixed(2)} ${c1[1].toFixed(2)} ${c2[0].toFixed(2)} ${c2[1].toFixed(2)} ${p2[0].toFixed(2)} ${p2[1].toFixed(2)}`
+  }
+  return d + `L${P[P.length - 1][0].toFixed(2)} 30Z`
 }
 
 /**
  * What a planet's histogram needs. A planet is a tenth of a percent of the frame on black sky: the first bin holds nearly every pixel and everything
  * else is invisible on a square-root scale. So the sky bin is left out of the scaling (it is drawn at full height), the counts are on a log scale
  * (a fraction of 1e-6 is the floor, one subsampled pixel is about 2.5e-5) and the brightness axis is cut where the last pixels are (`shown` bins of
- * the 64, with a margin), so the planet's own brightness fills the plot.
+ * the 256, with a margin), so the planet's own brightness fills the plot.
  */
 const FLOOR = 1e-6
 const logv = (b: number) => Math.max(0, Math.log10(Math.max(b, FLOOR) / FLOOR))
@@ -26,7 +49,7 @@ function planetView(series: number[][]): { shown: number; max: number } {
   const n = series[0]?.length ?? 0
   let hi = 1
   for (const s of series) for (let i = n - 1; i >= 1; i--) if (s[i] > 1e-5) { hi = Math.max(hi, i); break }
-  const shown = Math.min(n, Math.max(8, Math.ceil(hi * 1.25) + 2))
+  const shown = Math.min(n, Math.max(Math.round(n / 8), Math.ceil(hi * 1.25) + 2))
   let max = 1e-6
   for (const s of series) for (let i = 1; i < shown; i++) max = Math.max(max, logv(s[i]))
   return { shown, max }
@@ -55,14 +78,10 @@ export function HistPlot({ bins, rgb, clipped, className, hidden, planet }: { bi
   const pv = planet ? planetView([bins]) : null
   const shownBins = pv ? bins.slice(0, pv.shown) : bins
   const max = pv ? pv.max : Math.max(...bins.map(Math.sqrt), 1e-6)
-  const w = 100 / shownBins.length
   return (
     <svg className={className} viewBox="0 0 100 30" preserveAspectRatio="none" {...a11y}>
-      {shownBins.map((b, i) => {
-        const h = Math.min(30, ((pv ? logv(b) : Math.sqrt(b)) / max) * 30)
-        const last = !pv && i === bins.length - 1
-        return <rect key={i} x={i * w} y={30 - h} width={w * 0.9} height={h} style={{ fill: last && clipped ? 'var(--bad)' : 'var(--hist-m)' }} />
-      })}
+      <path d={area(shownBins, max, !!pv)} style={{ fill: 'var(--hist-m)', stroke: 'var(--hist-m)', fillOpacity: 0.45 }} strokeWidth={1.5} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      {!pv && clipped && <rect x={98.6} y={0} width={1.4} height={30} style={{ fill: 'var(--bad)' }} />}
     </svg>
   )
 }

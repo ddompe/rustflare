@@ -1084,7 +1084,7 @@ test.describe('colour histogram', () => {
     await page.goto('/')
     await page.getByRole('tab', { name: /^Camera/ }).click()
     // mono (the default camera in these tests): one series, no per-channel fields
-    await expect.poll(async () => (await status(page)).histogram.length).toBe(64)
+    await expect.poll(async () => (await status(page)).histogram.length).toBe(256)
     expect((await status(page)).histogram_rgb).toBeUndefined()
     await expect(page.locator('.hist svg')).toBeVisible()
     await expect(page.getByTestId('hist-rgb')).toHaveCount(0)
@@ -1094,7 +1094,7 @@ test.describe('colour histogram', () => {
     await expect.poll(async () => (await status(page))?.histogram_rgb?.length, { timeout: 10_000 }).toBe(3)
     const c = await status(page)
     expect(c.bayer).toBe('RGGB')
-    for (const h of c.histogram_rgb) { expect(h.length).toBe(64); expect(h.reduce((a: number, b: number) => a + b, 0)).toBeCloseTo(1, 3) }
+    for (const h of c.histogram_rgb) { expect(h.length).toBe(256); expect(h.reduce((a: number, b: number) => a + b, 0)).toBeCloseTo(1, 3) }
     await expect(page.getByTestId('hist-rgb')).toBeVisible()
     await expect(page.getByTestId('hist-rgb').locator('path')).toHaveCount(3)
 
