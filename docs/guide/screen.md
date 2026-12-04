@@ -14,11 +14,11 @@ A mark on a tab shows whether that step is ready (a check), needs attention (a w
 The page itself never scrolls: the header, the picture and the tab bar stay where they are, and only the controls of the selected tab scroll. Nothing moves when a message appears.
 
 !!! note "Screenshots"
-    The pictures on the manual pages (`docs/img/manual/`) were taken on 2026-11-21 and are out of date: the Tools sheet, the notes chip, the *Set up N of 5* strip, the Start strip, the optical setup dropdown, the colour histogram and the cooler section are newer than they are. The text is current.
+    The pictures on the manual pages (`docs/img/manual/`) were taken on 2026-11-21 and are out of date: the old Tools sheet (now the rail), the notes chip, the *Set up N of 5* strip, the Start strip, the optical setup dropdown, the colour histogram and the cooler section are newer than they are. The text is current.
 
 ## Overlays
 
-Overlays (widgets) and the cards opened from the rail (Slew, Solve, Go to, Focus, Tools, Widgets) float on the **stage**, the area beside the rail, and can be dragged anywhere on it, even past the edge of the picture; they never cover the panel, the tab bar or the status line. Tap a widget to shrink it to one line. The **Widgets** icon in the rail switches each widget on or off; its **Overlay opacity** slider (also in Tools) sets the transparency of every widget and card at once.
+Overlays (widgets) and the cards opened from the rail (Slew, Solve, Go to, Focus, Widgets) float on the **stage**, the area beside the rail, and can be dragged anywhere on it, even past the edge of the picture; they never cover the panel, the tab bar or the status line. Tap a widget to shrink it to one line. The **Widgets** icon in the rail switches each widget on or off; its **Overlay opacity** slider sets the transparency of every widget and card at once.
 
 - **Status**: camera fps, screen fps (the preview rate your phone receives), disk MB/s while recording, exposure, gain, sensor temperature, mount state, and whether a flat or dark is applied.
 - **Recording** and **RAM buffer and storage**: appear while recording.
@@ -30,13 +30,13 @@ Overlays (widgets) and the cards opened from the rail (Slew, Solve, Go to, Focus
 - **Mount position**: where the mount says it points (right ascension and declination, with altitude and azimuth once the site is saved) and how long until it crosses the meridian, which is when the flip comes. It is on every tab and with the controls hidden, starts as a one-line countdown on a phone (tap it for the rest) and turns to the warning colour when the meridian is under 10 minutes away, or passed with no automatic flip armed.
 - **Meridian flip**: appears when the automatic flip is on and the Sun is within 15 minutes of the meridian, and while it flips. It says what is going on and whether a recording is paused.
 
-**Tools > Overlays** hides every drawn overlay (crosshair, rings, Sun marks) so you see the bare image. In display settings the Sun edge circle and the centre dot with its arrow are separate switches.
+**Overlays** (rail) hides every drawn overlay (crosshair, rings, Sun marks) so you see the bare image. In display settings the Sun edge circle and the centre dot with its arrow are separate switches.
 
-**Tools > Display** opens the display settings (More > Display): auto-stretch, brightness, contrast, gamma, colour tint and bullseye. These change only what you see, never what is recorded.
+**Display** (rail) opens the display settings (More > Display): auto-stretch, brightness, contrast, gamma, colour tint and bullseye. These change only what you see, never what is recorded.
 
 ## Prominence view
 
-**Tools > Prominence** (the Prominence view) blacks out the Sun's disc (display only). Raise exposure or gain and watch the faint structure at the limb appear, so you can judge the exposure you want for prominences. It does not stretch the image, so what you see is the real brightness. Turn on **Stretch** if you want it brightened: it is in the Tools sheet and has a switch in More > Display, and both show the same setting for everyone watching. [Record > + Prominence](record.md#what-to-record) then captures the disc and a longer exposure together.
+**Prominence** (rail) (the Prominence view) blacks out the Sun's disc (display only). Raise exposure or gain and watch the faint structure at the limb appear, so you can judge the exposure you want for prominences. It does not stretch the image, so what you see is the real brightness. Turn on **Stretch** if you want it brightened: it is in the Tools sheet and has a switch in More > Display, and both show the same setting for everyone watching. [Record > + Prominence](record.md#what-to-record) then captures the disc and a longer exposure together.
 
 ## Hide controls
 
@@ -60,7 +60,7 @@ On every tab, below the picture, while the camera is open and nothing is recordi
 
 - **Start** is always there with one line saying what it keeps (*Keep video*, *Video + stack*, *Stack only*, *Best frames + stack*, or *Stacker off, saves video*). It is greyed with its reason while the mount calibrates.
 - Warnings that matter stay as their own chips (clipping, No Sun found, Mount parked, Calibrating). Other things worth knowing (a planet not found yet, a mount clock that differs, what the last recording saved) are folded into one chip that leads with the key words (*Clock off 3 min*, or *2 notes: clock, sun*) and is drawn as a warning when any of its notes is one. The chips sit on the picture, top left, so they never change the picture's size when they come and go.
-- **Tools** (a button on the picture) opens a sheet with every picture tool named in words: *Zoom in*, *Zoom out*, *Prominence*, *Stretch*, *Overlays*, *Widgets*, *Display* and *Region...* ([choose the part of the sensor to read out](camera.md#choosing-a-region)). A tool that does not apply is greyed with its reason in the sheet. On a phone the sheet opens over the panel, not over the picture.
+- **The rail** (left of the picture, on every tab) has an icon for every picture tool: *Zoom in*, *Zoom out*, *Stretch*, *Prominence*, *Overlays*, *Region...* ([choose the part of the sensor to read out](camera.md#choosing-a-region)), *Display* and *Widgets*, and for the panels *Slew*, *Solve*, *Go to* and *Focus*. An icon that does not apply is greyed and says why when touched. See [The rail beside the picture](camera.md#the-rail-beside-the-picture).
 - **Set up 2 of 5**: the five first-session steps in order (open the camera, profile, optical setup, site, mount and its time). Only steps that are really done count: the profile counts once you have chosen it or pressed *Keep*, the mount counts when it is connected and its clock matches (or is sent by itself). On the Camera tab it is one line at the top with the steps still to do (the next one is orange); on the other tabs it is a chip that opens the same list. Hide it with the cross.
 - The mark on each tab says whether its job is done and, in its tooltip and for screen readers, why: Camera (open, no clipping), Aim (mount connected, tracking, clock matches; a warning for a parked mount, a lost link, a differing clock or tracking off), Track (a check while locked; a warning for off target, settling for more than a minute or a failed calibration; a problem when the target is lost).
 

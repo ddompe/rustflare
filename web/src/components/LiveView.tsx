@@ -3,9 +3,9 @@ import React, { useEffect, useRef, useState } from 'react'
 import { useStretch } from '../stretch'
 import { api, Status, reportError } from '../api'
 import { Display, cssFilter } from '../display'
-import { HudLayer, WidgetsPanel, TransparencySlider, useHudLayout } from './Hud'
+import { HudLayer, WidgetsPanel, useHudLayout } from './Hud'
 import { noun, profileOf, why } from '../profile'
-import { closeCard, openCard, useCard } from '../pictureCard'
+import { useCard } from '../pictureCard'
 import { PictureCard } from './PictureCard'
 import { RegionSelect } from './RegionSelect'
 import { RegionApi, regionWhy } from './RegionPanel'
@@ -24,7 +24,7 @@ function WidgetsCard({ hud }: { hud: ReturnType<typeof useHudLayout> }) {
   return <PictureCard id="widgets" title="Widgets" label="Overlay widgets" testId="widgets-card" home="right" onClose={closeIt}><WidgetsPanel api={hud} onClose={closeIt} /></PictureCard>
 }
 
-export function LiveView({ status, display, setDisplay, anchorPick, onPicked, onDisplay, region }: { status: Status | null; display: Display; setDisplay: (p: Partial<Display>) => void; anchorPick: boolean; onPicked: () => void; onDisplay: () => void; region: RegionApi }) {
+export function LiveView({ status, display, setDisplay, anchorPick, onPicked, onDisplay, region, full }: { full?: boolean; status: Status | null; display: Display; setDisplay: (p: Partial<Display>) => void; anchorPick: boolean; onPicked: () => void; onDisplay: () => void; region: RegionApi }) {
   const [stretch, setStretch] = useStretch()
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
@@ -38,9 +38,6 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
   const shape = sun && occ ? eclipseShape({ x: sun.pos.x, y: sun.pos.y, r: sun.radius }, occ) : ({ kind: 'none' } as const)
   const d = display
   const hud = useHudLayout()
-  const [toolsOpen] = useCard('tools')
-  const toolsButton = useRef<HTMLButtonElement>(null)
-  const tools = { open: toolsOpen, setOpen: (o: boolean) => (o ? openCard('tools') : closeCard('tools')), button: toolsButton }
   const selecting = region.active
   // choosing a region needs the picture as it is: no zoom or pan to move the sensor under the selection
   useEffect(() => { if (selecting) setDisplay({ zoom: 1, panX: 0, panY: 0 }) }, [selecting]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -75,44 +72,16 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
   }
 
   const rail = (
-    <Rail status={status} zoom={d.zoom} zoomIn={() => { const zoom = Math.min(8, d.zoom * 1.5); setDisplay({ zoom, ...(box.current ? clampPan(zoom, d.panX, d.panY) : {}) }) }} zoomOut={() => { const zoom = Math.max(1, d.zoom / 1.5); setDisplay({ zoom, ...(box.current ? clampPan(zoom, d.panX, d.panY) : {}) }) }} stretch={stretch} toggleStretch={() => setStretch(!stretch)} tools={tools} />
-  )
-  const toolsCard = toolsOpen && (
-    <PictureCard id="tools" title="Tools" label="Picture tools" testId="tools-card" home="right" onClose={() => closeCard('tools')}>
-  <div className="tools-sheet" id="tools-sheet" role="group" aria-label="Picture tools">
-    <button type="button" onClick={() => { const zoom = Math.min(8, d.zoom * 1.5); setDisplay({ zoom, ...clampPan(zoom, d.panX, d.panY) }) }}>
-      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg><span>Zoom in</span>
-    </button>
-    <button type="button" disabled={d.zoom <= 1} aria-describedby={d.zoom <= 1 ? 'why-zoomout' : undefined} onClick={() => { const zoom = Math.max(1, d.zoom / 1.5); setDisplay({ zoom, ...clampPan(zoom, d.panX, d.panY) }) }}>
-      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M4 10h12" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" /></svg><span>Zoom out</span>
-    </button>
-    <button type="button" aria-pressed={!!status?.coronagraph?.enabled} className={status?.coronagraph?.enabled ? 'tool-on' : ''} disabled={(!status?.sun && !status?.coronagraph?.enabled) || !!why(profileOf(status), 'corona')} aria-describedby={(!status?.sun && !status?.coronagraph?.enabled) || why(profileOf(status), 'corona') ? 'why-prom' : undefined} title={why(profileOf(status), 'corona') ?? "Black out the Sun's disc to judge the exposure for prominences"} onClick={() => api('PUT', '/coronagraph', { enabled: !status?.coronagraph?.enabled, scale: status?.coronagraph?.scale ?? 1.03 }).catch((e) => reportError(e, 'Prominence view'))}>
-      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="7.5" fill="none" stroke="currentColor" strokeWidth="2" /><circle cx="10" cy="10" r="4.5" fill="currentColor" /></svg><span>Prominence</span>
-    </button>
-    <button type="button" aria-pressed={stretch} className={stretch ? 'tool-on' : ''} title="Brighten a dim picture for everyone watching (the recording is not changed)" onClick={() => setStretch(!stretch)}>
-      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2 17L8 16 12 4 18 3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /><path d="M2 17.5h16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" opacity=".6" /></svg><span>Stretch</span>
-    </button>
-    <button type="button" aria-pressed={d.overlays} className={d.overlays ? 'tool-on' : ''} title="Crosshair, rings and Sun marks on the picture. Off shows the bare image." onClick={() => setDisplay({ overlays: !d.overlays })}>
-      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M1.5 10S5 4.5 10 4.5 18.5 10 18.5 10 15 15.5 10 15.5 1.5 10 1.5 10z" fill="none" stroke="currentColor" strokeWidth="2" /><circle cx="10" cy="10" r="2.5" fill="currentColor" />{!d.overlays && <path d="M3 17L17 3" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />}</svg><span>Overlays</span>
-    </button>
-    <button type="button" aria-haspopup="dialog" onClick={() => { closeCard('tools'); openCard('widgets') }}>
-      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><rect x="2.5" y="2.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" strokeWidth="2" /><rect x="11.5" y="2.5" width="6" height="7" rx="1.5" fill="currentColor" /><rect x="2.5" y="11.5" width="7" height="6" rx="1.5" fill="currentColor" /><rect x="11.5" y="11.5" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" strokeWidth="2" /></svg><span>Widgets</span>
-    </button>
-    <button type="button" onClick={() => { closeCard('tools'); onDisplay() }}>
-      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 5h8M15 5h2M3 10h2M9 10h8M3 15h8M15 15h2" stroke="currentColor" strokeWidth="2" strokeLinecap="round" fill="none" /><circle cx="13" cy="5" r="2" fill="currentColor" /><circle cx="7" cy="10" r="2" fill="currentColor" /><circle cx="13" cy="15" r="2" fill="currentColor" /></svg><span>Display</span>
-    </button>
-    <button type="button" disabled={!!regionWhy(status)} aria-describedby={regionWhy(status) ? 'why-region' : undefined} onClick={() => { closeCard('tools'); region.start() }}>
-      <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2.5 6V2.5H6M14 2.5h3.5V6M17.5 14v3.5H14M6 17.5H2.5V14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /><rect x="6.5" y="6.5" width="7" height="7" rx="1" fill="currentColor" /></svg><span>Region…</span>
-    </button>
-    {regionWhy(status) && <p className="gate-why hint-text tools-why" id="why-region">Region is off: {regionWhy(status)}</p>}
-    {d.zoom <= 1 && <p className="gate-why hint-text tools-why" id="why-zoomout">Zoom out is off: the picture is not zoomed in.</p>}
-    {!status?.sun && !status?.coronagraph?.enabled && <p className="gate-why hint-text tools-why" id="why-prom">Prominence is off: {why(profileOf(status), 'corona') ?? 'it needs the Sun in view.'}</p>}
-  </div>
-      <TransparencySlider api={hud} />
-    </PictureCard>
+    <Rail status={status} zoom={d.zoom}
+      zoomIn={() => { const zoom = Math.min(8, d.zoom * 1.5); setDisplay({ zoom, ...(box.current ? clampPan(zoom, d.panX, d.panY) : {}) }) }}
+      zoomOut={() => { const zoom = Math.max(1, d.zoom / 1.5); setDisplay({ zoom, ...(box.current ? clampPan(zoom, d.panX, d.panY) : {}) }) }}
+      stretch={stretch} toggleStretch={() => setStretch(!stretch)}
+      prominence={{ on: !!status?.coronagraph?.enabled, why: (!status?.sun && !status?.coronagraph?.enabled) ? (why(profileOf(status), 'corona') ?? 'It needs the Sun in view.') : why(profileOf(status), 'corona'), toggle: () => api('PUT', '/coronagraph', { enabled: !status?.coronagraph?.enabled, scale: status?.coronagraph?.scale ?? 1.03 }).catch((e) => reportError(e, 'Prominence view')) }}
+      overlays={d.overlays} toggleOverlays={() => setDisplay({ overlays: !d.overlays })}
+      region={{ why: regionWhy(status), start: region.start }} onDisplay={onDisplay} />
   )
   const widgetsCard = <WidgetsCard hud={hud} />
-  const cards = <Stage opacity={hud.opacity}>{!!cam && !selecting && <HudLayer status={status} api={hud} previewFps={d.fps} />}<SolveOverlay status={status} /><GotoCard status={status} /><SlewPad status={status} /><FocusCard status={status} />{toolsCard}{widgetsCard}</Stage>
+  const cards = <Stage opacity={hud.opacity} full={full}>{!!cam && !selecting && <HudLayer status={status} api={hud} previewFps={d.fps} />}<SolveOverlay status={status} /><GotoCard status={status} /><SlewPad status={status} /><FocusCard status={status} />{widgetsCard}</Stage>
   if (!cam) return <div className="live-row">{rail}<div className="live-main"><div className="placeholder"><div><b>No camera open</b><br />Open a camera to see the {noun(profileOf(status))}.</div></div>{cards}</div></div>
   const W = cam.width, H = cam.height
   const stroke = Math.max(1.5, W / 500) / d.zoom

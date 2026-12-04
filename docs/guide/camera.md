@@ -62,7 +62,7 @@ Tested on the simulators; the real cameras are in the [hardware checklist](../pr
 
 ### Choosing a region
 
-**Region...** (here, and in the picture's **Tools** sheet) lets you drag the window you want on the picture:
+**Region...** (here, and the **Region** icon in the rail) lets you drag the window you want on the picture:
 
 1. The camera switches to its whole sensor (the earlier region is remembered) and a box appears over the picture, starting where the earlier region was, or as the centred half.
 2. Drag the box to move it (the offset). Drag a corner or an edge handle to resize it; the handles have 44 px touch areas. The area outside is dimmed and a label gives the size and offset in sensor pixels. With a keyboard: arrows move the box by the camera's step, Shift+arrows resize it, Enter applies, Escape cancels.
@@ -128,10 +128,10 @@ The **Focus** tab also holds the electronic focuser when one is connected (it is
 
 ## The rail beside the picture
 
-At the left of the picture, on every tab, a rail of icons (with a word under each when there is room):
+At the left of the picture, on every tab, a rail of icons (with a word under each when there is room; there is no separate Tools menu):
 
 - **Slew**, **Solve** (Moon, Planet and Other profiles), **Go to** and **Focus** open a card. The cards float: drag one by its header anywhere on the area beside the rail, collapse it to its header, close it with **Close ✕**, Escape or its icon. A card never covers the controls below the picture, the tab bar or the status line. The rail remembers where you put each card.
-- **Zoom +**, **Zoom −** and **Stretch** act at once. **Widgets** opens the list of overlay widgets (the status, histogram, mount position and the others: see [the screen](screen.md)) with one **Overlay opacity** slider for every widget and card. **Tools** opens a card with the rest (Prominence, Overlays, Display, Region) and the same slider.
+- **Zoom +**, **Zoom −**, **Stretch**, **Prominence** (the Sun's disc blacked out, to judge the exposure for prominences), **Overlays** (crosshair, rings and Sun marks) act at once. **Region** starts choosing a part of the sensor; **Display** opens More, Display. **Widgets** opens the list of overlay widgets (the status, histogram, mount position and the others: see [the screen](screen.md)) with the one **Overlay opacity** slider for every widget and card.
 - An icon that does not apply stays, greyed: **Go to** and **Slew** until a mount is connected, **Focus** until a ZWO EAF is, **Zoom −** while the picture is not zoomed. Touch it and it says why.
 - On a small screen the rail scrolls; an arrow at its top or bottom says there is more.
 - The **Focus** card moves the EAF in and out by 10 to 1000 steps and stops it; autofocus and the saved position are on the Focus tab.

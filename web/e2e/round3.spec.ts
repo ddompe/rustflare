@@ -345,41 +345,39 @@ test.describe('P2d: tab marks and the notes chip agree with the content', () => 
 })
 
 test.describe('P3a: the picture tools say what they are', () => {
-  test('the Tools card names every tool, floats on the stage and never covers the panel', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
+  test('the rail names every tool (words where there is room, labels always), greyed ones say why', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/')
     await tab(page, 'Aim')
-    await page.getByRole('button', { name: 'Picture tools' }).click()
-    const sheet = page.getByRole('group', { name: 'Picture tools' })
-    for (const name of ['Zoom in', 'Zoom out', 'Prominence', 'Stretch', 'Overlays', 'Widgets', 'Display']) await expect(sheet.getByRole('button', { name })).toBeVisible()
-    // the label is visible text, not only a tooltip
-    for (const name of ['Zoom in', 'Stretch']) await expect(sheet.locator('button', { hasText: name })).toHaveText(name)
-    const card = (await page.getByRole('dialog', { name: 'Picture tools' }).boundingBox())!
-    const stage = (await page.locator('.stage').boundingBox())!
-    const panel = (await page.locator('.panel').boundingBox())!
-    expect(card.x, 'inside the stage (left)').toBeGreaterThanOrEqual(stage.x - 1)
-    expect(card.x + card.width, 'inside the stage (right)').toBeLessThanOrEqual(stage.x + stage.width + 1)
-    expect(card.y + card.height, 'inside the stage (bottom)').toBeLessThanOrEqual(stage.y + stage.height + 1)
-    expect(overlap(card, panel), 'the card does not cover the panel').toBe(0)
-    // the buttons that do not apply say why
-    const zoomOut = sheet.getByRole('button', { name: 'Zoom out' })
-    await expect(zoomOut).toBeDisabled()
-    await expect(zoomOut).toHaveAttribute('aria-describedby', 'why-zoomout')
-    await expect(page.locator('#why-zoomout')).toBeVisible()
-    await sheet.getByRole('button', { name: 'Zoom in' }).click()
-    await expect(zoomOut).toBeEnabled()
-    await sheet.getByRole('button', { name: 'Widgets' }).click()
+    const rail = page.getByRole('navigation', { name: 'Picture panels and tools' })
+    for (const name of ['Slew pad', 'Go to', 'Focus', 'Zoom in', 'Zoom out', 'Stretch', 'Prominence', 'Overlays', 'Region…', 'Display', 'Overlay widgets']) await expect(rail.getByRole('button', { name })).toBeVisible()
+    // the label is visible text where the slot is tall enough
+    for (const name of ['Zoom +', 'Stretch', 'Prominence']) await expect(rail.locator('button', { hasText: name })).toContainText(name)
+    // the buttons that do not apply say why when touched
+    const zoomOut = rail.getByRole('button', { name: 'Zoom out' })
+    await expect(zoomOut).toHaveAttribute('aria-disabled', 'true')
+    await zoomOut.click({ force: true })
+    await expect(rail.getByRole('status')).toContainText('not zoomed in')
+    await rail.getByRole('button', { name: 'Zoom in' }).click()
+    await expect(zoomOut).not.toHaveAttribute('aria-disabled', 'true')
+    await rail.getByRole('button', { name: 'Overlay widgets' }).click()
     await expect(page.getByRole('dialog', { name: 'Overlay widgets' })).toBeVisible()
+    await expect(page.getByRole('slider', { name: 'Overlay opacity' })).toBeVisible()
   })
 
-  for (const v of [{ w: 844, h: 390 }, { w: 1280, h: 800 }]) {
-    test(`${v.w}x${v.h}: the same sheet, labelled`, async ({ page }) => {
+  for (const v of [{ w: 390, h: 844 }, { w: 844, h: 390 }]) {
+    test(`${v.w}x${v.h}: every rail icon is reachable (the rail scrolls) and inside the screen`, async ({ page }) => {
       await page.setViewportSize({ width: v.w, height: v.h })
       await page.goto('/')
-      await page.getByRole('button', { name: 'Picture tools' }).click()
-      const sheet = page.getByRole('group', { name: 'Picture tools' })
-      for (const name of ['Zoom in', 'Zoom out', 'Prominence', 'Stretch', 'Overlays', 'Widgets', 'Display']) await expect(sheet.getByRole('button', { name })).toBeVisible()
-      const sb = (await page.getByRole('dialog', { name: 'Picture tools' }).boundingBox())!
+      const rail = page.getByRole('navigation', { name: 'Picture panels and tools' })
+      const box = (await rail.boundingBox())!
+      expect(box.x + box.width).toBeLessThanOrEqual(v.w + 0.5)
+      expect(box.y + box.height).toBeLessThanOrEqual(v.h + 0.5)
+      const last = rail.getByRole('button', { name: 'Overlay widgets' })
+      await last.scrollIntoViewIfNeeded()
+      await last.click()
+      await expect(page.getByRole('dialog', { name: 'Overlay widgets' })).toBeVisible()
+      const sb = (await page.getByRole('dialog', { name: 'Overlay widgets' }).boundingBox())!
       expect(sb.x + sb.width).toBeLessThanOrEqual(v.w + 0.5)
       expect(sb.y + sb.height).toBeLessThanOrEqual(v.h + 0.5)
     })

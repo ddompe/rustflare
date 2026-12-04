@@ -8,12 +8,13 @@ With chips, widgets, warnings and cards on it, the picture was crowded, and a ca
 
 ## Decision
 
-1. **A rail at the left of the picture, on every tab**, 56 px wide: Slew, Solve (Moon, Planet and Other profiles), Go to, Focus, Zoom in and out, Stretch, Tools. Words under the icons when the picture's slot is at least 440 px high, icons alone below that. An icon that does not apply stays, greyed (`aria-disabled`), and says why when touched: Go to without a mount, Focus without a focuser (ZWO EAF), Slew when parked. When the rail is taller than its room it scrolls, with an arrow at the edge.
+1. **A rail at the left of the picture, on every tab**, 56 px wide: Slew, Solve (Moon, Planet and Other profiles), Go to, Focus, Zoom in and out, Stretch, Prominence, Overlays, Region, Display, Widgets (there is no Tools menu). Words under the icons when the picture's slot is at least 440 px high, icons alone below that. An icon that does not apply stays, greyed (`aria-disabled`), and says why when touched: Go to without a mount, Focus without a focuser (ZWO EAF), Slew when parked. When the rail is taller than its room it scrolls, with an arrow at the edge.
 2. **Panels are cards on a stage.** The stage is the picture's slot beside the rail, larger than the picture whenever the frame's shape leaves room; the tab panel, the tab bar, the Start strip and the status line are outside it and never covered. A card is dragged by its header, kept inside the stage (and pulled back when the window changes), remembers its place, collapses to its header (which keeps STOP) and closes with Close, Escape or its rail icon.
 3. **A compact form** below 360 px of stage height (a phone in portrait): the explanations go, the buttons stay 44 px.
 4. One card at a time, as in 0028.
 5. The Slew, Plate solve and Go to chips are gone from the picture; the Go to icon shows the distance left as a badge.
-6. **Every overlay is on the stage**: the widgets (status, histogram, mount position, guiding, long exposure progress and the others) and the Tools and Widgets sheets, which are cards now. One **Overlay opacity** (25 to 100 %, default 80 %) applies to the widgets and to every card; it is set in the Widgets card and in Tools.
+6. **Every overlay is on the stage**: the widgets (status, histogram, mount position, guiding, long exposure progress and the others) and the Widgets list, which is a card now. One **Overlay opacity** (25 to 100 %, default 80 %) applies to the widgets and to every card; it is set in the Widgets card.
+7. **Hide controls frees the whole screen** above the status line for the cards and widgets (the stage is then the full window).
 
 ## Alternatives considered
 

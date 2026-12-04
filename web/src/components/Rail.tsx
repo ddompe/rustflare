@@ -13,17 +13,20 @@ const ICON = {
   zout: I(<><circle cx="11" cy="11" r="6.5" /><path d="M16 16l5 5M8 11h6" /></>),
   stretch: I(<><path d="M3 20L9 18 14 6 21 4" /><path d="M3 21h18" opacity=".6" /></>),
   widgets: I(<><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="8" rx="1.5" fill="currentColor" /><rect x="3" y="13" width="8" height="8" rx="1.5" fill="currentColor" /><rect x="13" y="13" width="8" height="8" rx="1.5" /></>),
-  tools: I(<><path d="M4 7h10M18 7h2M4 12h2M10 12h10M4 17h10M18 17h2" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="12" r="2" /><circle cx="16" cy="17" r="2" /></>),
+  prominence: I(<><circle cx="12" cy="12" r="8" /><circle cx="12" cy="12" r="4.6" fill="currentColor" /></>),
+  overlays: I(<><path d="M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12z" /><circle cx="12" cy="12" r="3" fill="currentColor" /></>),
+  region: I(<><path d="M3 8V3h5M16 3h5v5M21 16v5h-5M8 21H3v-5" /><rect x="8" y="8" width="8" height="8" rx="1" fill="currentColor" /></>),
+  display: I(<><path d="M4 7h10M18 7h2M4 12h2M10 12h10M4 17h10M18 17h2" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="12" r="2" /><circle cx="16" cy="17" r="2" /></>),
 }
 
-interface Item { key: string; label: string; icon: ReactNode; testId?: string; tour?: string; on?: boolean; why?: string | null; badge?: string | null; hidden?: boolean; press: () => void; expanded?: boolean }
+interface Item { key: string; label: string; name?: string; icon: ReactNode; testId?: string; tour?: string; on?: boolean; why?: string | null; badge?: string | null; hidden?: boolean; press: () => void }
 
 /**
  * The rail at the left of the picture: always there, one icon (and, where there is room, a word) for each panel and tool. A panel icon opens its
  * floating card or closes it again; Zoom and Stretch act at once. An icon that does not apply stays, greyed, and says why when it is touched.
  * When the rail is taller than its room it scrolls, and an arrow at the edge says that there is more.
  */
-export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, tools }: { status: Status | null; zoom: number; zoomIn: () => void; zoomOut: () => void; stretch: boolean; toggleStretch: () => void; tools: { open: boolean; setOpen: (o: boolean) => void; button: React.RefObject<HTMLButtonElement> } }) {
+export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, prominence, overlays, toggleOverlays, region, onDisplay }: { status: Status | null; zoom: number; zoomIn: () => void; zoomOut: () => void; stretch: boolean; toggleStretch: () => void; prominence: { on: boolean; why: string | null; toggle: () => void }; overlays: boolean; toggleOverlays: () => void; region: { why: string | null; start: () => void }; onDisplay: () => void }) {
   const [slewOpen] = useCard('slew'), [solveOpen] = useCard('solve'), [gotoOpen] = useCard('goto'), [focusOpen] = useCard('focus'), [widgetsOpen] = useCard('widgets')
   const [note, setNote] = useState<string | null>(null)
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(null), 5000); return () => clearTimeout(t) }, [note])
@@ -36,11 +39,14 @@ export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, to
     { key: 'solve', label: 'Solve', icon: ICON.solve, testId: 'solve-open', tour: 'solve', on: solveOpen, hidden: !solveApplies(status), badge: status?.solve?.phase === 'solved' && !status.solve.synced ? '✓' : status?.solve?.phase === 'solving' ? '…' : null, why: null, press: toggle('solve', solveOpen) },
     { key: 'goto', label: 'Go to', icon: ICON.goto, testId: 'goto-open', tour: 'goto-rail', on: gotoOpen, why: !m ? 'Connect the mount first (Aim tab).' : null, badge: g ? (g.distance_deg != null ? (g.distance_deg < 1 ? `${(g.distance_deg * 60).toFixed(0)}′` : `${g.distance_deg.toFixed(0)}°`) : '…') : null, press: toggle('goto', gotoOpen) },
     { key: 'focus', label: 'Focus', icon: ICON.focus, testId: 'focus-open', tour: 'focuser-rail', on: focusOpen, why: status?.focuser ? null : 'No focuser (ZWO EAF) is connected: Focus tab.', badge: status?.focuser?.moving ? '…' : null, press: toggle('focus', focusOpen) },
-    { key: 'zin', label: 'Zoom +', icon: ICON.zin, press: zoomIn },
-    { key: 'zout', label: 'Zoom −', icon: ICON.zout, why: zoom <= 1 ? 'The picture is not zoomed in.' : null, press: zoomOut },
+    { key: 'zin', label: 'Zoom +', name: 'Zoom in', icon: ICON.zin, press: zoomIn },
+    { key: 'zout', label: 'Zoom −', name: 'Zoom out', icon: ICON.zout, why: zoom <= 1 ? 'The picture is not zoomed in.' : null, press: zoomOut },
     { key: 'stretch', label: 'Stretch', icon: ICON.stretch, on: stretch, press: toggleStretch },
-    { key: 'widgets', label: 'Widgets', icon: ICON.widgets, testId: 'widgets-open', tour: 'widgets', on: widgetsOpen, press: toggle('widgets', widgetsOpen) },
-    { key: 'tools', label: 'Tools', icon: ICON.tools, tour: 'tools', on: tools.open, expanded: tools.open, press: () => tools.setOpen(!tools.open) },
+    { key: 'prominence', label: 'Prominence', icon: ICON.prominence, tour: 'prominence', on: prominence.on, why: prominence.why, press: prominence.toggle },
+    { key: 'overlays', label: 'Overlays', icon: ICON.overlays, on: overlays, press: toggleOverlays },
+    { key: 'region', label: 'Region', name: 'Region…', icon: ICON.region, why: region.why, press: region.start },
+    { key: 'display', label: 'Display', icon: ICON.display, press: onDisplay },
+    { key: 'widgets', label: 'Widgets', name: 'Overlay widgets', icon: ICON.widgets, testId: 'widgets-open', tour: 'widgets', on: widgetsOpen, press: toggle('widgets', widgetsOpen) },
   ]
   const box = useRef<HTMLDivElement>(null)
   const [more, setMore] = useState({ up: false, down: false })
@@ -61,18 +67,14 @@ export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, to
         {items.filter((i) => !i.hidden).map((i) => (
           <button
             key={i.key}
-            ref={i.key === 'tools' ? tools.button : undefined}
             type="button"
             className={`rail-btn${i.on ? ' on' : ''}${i.why ? ' off' : ''}`}
             data-testid={i.testId}
             data-tour={i.tour}
-            aria-label={i.key === 'widgets' ? 'Overlay widgets' : i.key === 'slew' ? 'Slew pad' : i.key === 'solve' ? 'Plate solve' : i.key === 'tools' ? 'Picture tools' : i.label}
-            aria-pressed={i.expanded === undefined && ['slew', 'solve', 'goto', 'focus', 'stretch', 'widgets'].includes(i.key) ? !!i.on : undefined}
-            aria-expanded={i.key === 'tools' ? !!i.on : undefined}
-            aria-controls={i.key === 'tools' ? 'tools-sheet' : undefined}
+            aria-label={i.key === 'slew' ? 'Slew pad' : i.key === 'solve' ? 'Plate solve' : (i.name ?? i.label)}
+            aria-pressed={['slew', 'solve', 'goto', 'focus', 'stretch', 'widgets', 'prominence', 'overlays'].includes(i.key) ? !!i.on : undefined}
             aria-disabled={i.why ? true : undefined}
             title={i.why ? `${i.label}: ${i.why}` : i.label}
-            onPointerDown={i.key === 'tools' ? (e) => e.stopPropagation() : undefined}
             onClick={() => (i.why ? setNote(`${i.label} is off: ${i.why}`) : i.press())}
           >
             {i.icon}

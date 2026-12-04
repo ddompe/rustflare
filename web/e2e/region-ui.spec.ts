@@ -31,11 +31,10 @@ async function enter(page: Page, via: 'tools' | 'camera' = 'tools') {
   await page.goto('/')
   await page.getByRole('tab', { name: /^Camera/ }).click()
   if (via === 'tools') {
-    await page.getByRole('button', { name: 'Picture tools' }).click()
-    await page.getByRole('button', { name: 'Region…' }).click()
+    await page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('button', { name: 'Region…' }).click()
   } else {
     await page.getByText('Frame size').first().click()
-    await page.getByRole('button', { name: 'Region…' }).click()
+    await page.getByRole('main').getByRole('button', { name: 'Region…' }).click()
   }
   await expect(page.getByTestId('region-select')).toBeVisible()
   await expect(page.getByTestId('region-panel')).toBeVisible()
@@ -268,12 +267,10 @@ test.describe('selection mode', () => {
     try {
     await page.goto('/')
     await page.getByRole('tab', { name: /^Camera/ }).click()
-    await page.getByRole('button', { name: 'Picture tools' }).click()
     const btn = page.getByRole('button', { name: 'Region…' })
-    await expect(btn).toBeDisabled()
-    const why = await btn.getAttribute('aria-describedby')
-    expect(why).toBeTruthy()
-    await expect(page.locator(`#${why}`)).toContainText('not while recording')
+    await expect(btn).toHaveAttribute('aria-disabled', 'true')
+    await btn.click({ force: true }) // a greyed icon says why when it is touched
+    await expect(page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('status')).toContainText('not while recording')
     await post(page, '/capture/stop')
     await expect.poll(async () => (await status(page)).capture.state, { timeout: 30_000 }).toBe('idle') // a 600-frame SER takes a while to flush on a busy runner
     await expect(btn).toBeEnabled()
@@ -291,10 +288,10 @@ test.describe('selection mode', () => {
       ws.onMessage((m) => server.send(m))
     })
     await page.goto('/')
-    await page.getByRole('button', { name: 'Picture tools' }).click()
     const btn = page.getByRole('button', { name: 'Region…' })
-    await expect(btn).toBeDisabled()
-    await expect(page.locator(`#${await btn.getAttribute('aria-describedby')}`)).toContainText('cannot read out part of its sensor')
+    await expect(btn).toHaveAttribute('aria-disabled', 'true')
+    await btn.click({ force: true })
+    await expect(page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('status')).toContainText('cannot read out part of its sensor')
   })
 })
 

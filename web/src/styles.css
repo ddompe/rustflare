@@ -1299,3 +1299,6 @@ button.rec-stop { cursor: pointer; }
 .stage .solve-card .ctl { margin-top: .5rem; }
 .stage .hud-menu-body .hud-toggles { margin-bottom: .4rem; }
 .solve-card.compact .tools-sheet { gap: .25rem; }
+
+/* Hide controls: the tab panel is gone, so the cards and widgets float over the whole screen above the status line (the rail keeps its column) */
+.stage.stage-full { position: fixed; inset: 0 0 calc(45px + env(safe-area-inset-bottom)) 0; z-index: 20; }

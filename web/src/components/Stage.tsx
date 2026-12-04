@@ -1,4 +1,5 @@
 import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 /** The area the cards float in: the picture's slot beside the rail (the tab panel, the tab bar and the status line are outside it). */
 export const StageCtx = createContext<{ el: HTMLElement | null; compact: boolean }>({ el: null, compact: false })
@@ -7,7 +8,7 @@ export const useStage = () => useContext(StageCtx)
 /** Below this height (a phone in portrait) the cards use their compact form. */
 const COMPACT_BELOW = 360
 
-export function Stage({ children, opacity }: { children: ReactNode; /** one transparency for every widget and card on the stage (0.25 to 1) */ opacity?: number }) {
+export function Stage({ children, opacity, full }: { children: ReactNode; /** Hide controls: the stage is the whole screen above the status line (a portal, because the picture's slot contains fixed positioning) */ full?: boolean; /** one transparency for every widget and card on the stage (0.25 to 1) */ opacity?: number }) {
   const ref = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<{ el: HTMLElement | null; compact: boolean }>({ el: null, compact: false })
   useEffect(() => {
@@ -18,6 +19,7 @@ export function Stage({ children, opacity }: { children: ReactNode; /** one tran
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [])
-  return <div className="stage" ref={ref} style={opacity != null ? ({ '--hud-a': opacity } as React.CSSProperties) : undefined} data-compact={state.compact ? '1' : undefined}><StageCtx.Provider value={state}>{children}</StageCtx.Provider></div>
+  }, [full])
+  const node = <div className={`stage${full ? ' stage-full' : ''}`} ref={ref} style={opacity != null ? ({ '--hud-a': opacity } as React.CSSProperties) : undefined} data-compact={state.compact ? '1' : undefined}><StageCtx.Provider value={state}>{children}</StageCtx.Provider></div>
+  return full ? createPortal(node, document.body) : node
 }

@@ -51,7 +51,7 @@ const defaults = (on: boolean): Layout => ({
   flip: { on, fx: 0.5, fy: on ? 0.92 : 0.1, min: false },
   // wide screens: top right (the guiding graph is top left, the status strip top middle). Phones: bottom left, as the one-line meridian countdown (tap for the rest): the top row is the status strip's, and the recording and buffer widgets that would use the bottom are off on phones
   mount: { on: true, fx: on ? 1 : 0, fy: on ? 0 : 1, min: !on },
-  exposure: { on: true, fx: 0.5, fy: 1, min: false },
+  exposure: { on: true, fx: 0.5, fy: 0.8, min: false },
 })
 
 const small = () => typeof matchMedia === 'function' && matchMedia('(max-width: 699px), (max-height: 520px)').matches

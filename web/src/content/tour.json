@@ -425,7 +425,7 @@
           "id": "prom",
           "title": "Prominence view",
           "text": "The [[coronagraph|coronagraph]] mask blacks out the disc so you can judge the exposure for prominences. Recordings stay raw.",
-          "target": "[data-tour='tools']"
+          "target": "[data-tour='prominence']"
         },
         {
           "id": "ha",
