@@ -16,6 +16,8 @@ Files on the capture drive are listed by `GET /api/debug/logs` and fetched from 
 
 - *The Sun jumped.* In `events.jsonl` look for `sun_predicted` (the model refused measurements for a while) and `tracking_lost`. In `mount.jsonl` look at the commands just before: if there is none, the mount moved by itself (mechanical, firmware, or the mount's own limit). A `:GU#` reply whose first letter turns lower case (`nNGM…`) means the mount stopped tracking.
 - *The mask is in the wrong place in a prominence lane.* The model is only measured on the disc lane; compare `sun_for_mask` in `GET /api/debug/state` with a snapshot.
+- *Where the telescope really points.* A plate solve writes a `plate_solve` event: `offset_arcmin` is the mount's reading against the solved centre (equinox of date) and `offset_arcmin_if_mount_is_j2000` the same if the mount reads J2000; whichever is small names the mount's epoch. See [Plate solving](../guide/plate-solving.md).
+- *A Go to to the Moon or a planet landed off.* In `events.jsonl` look for `goto_residual`: `residual_arcsec` is how far the mount's own reading was from the target when it stopped (15 arcseconds or more and it was sent again, up to twice). A small residual with the object still off the centre is the mount's pointing model, not the slew: use Sync.
 - *The flip did nothing.* Look for `auto_flip_recorded` or `auto_flip_record_failed` in the events. The status bar shows the same reason.
 - A slow mount is not a fault: the iOptron HAE69C takes 300 to 600 ms to answer some commands, and `mount.jsonl` shows the time each one took.
 - Mount replies of a few letters are normal: guide and slew commands have no reply, `:GU#` returns the status flags, `:GAST#` returns `date#RA&Dec#flags#`.

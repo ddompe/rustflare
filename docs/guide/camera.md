@@ -19,6 +19,18 @@ With the **Planet** profile the histogram is drawn for the planet only: a planet
 
 Under the gain slider, **HCG** and **Unity** marks show where the camera's high conversion gain switches on and where one electron equals one count, when the [device catalog](../reference/hardware.md) knows them for your camera (the ZWO ASI533MC Pro: both at gain 100). Gain at or above the HCG mark gives much lower read noise, which suits short exposures of the Sun, Moon and planets. The mark's tooltip says where the number comes from.
 
+### Long exposure
+
+Under the exposure and gain, **Exposure mode** switches between **Video** (the live view as always: short exposures, many pictures a second) and **Long exposure**, for stars: one picture every few seconds, shown stretched so faint stars are visible.
+
+- Choosing **Long exposure** sets the exposure to what you used last time in that mode (10 s the first time) and turns the auto-stretch on; choosing **Video** puts the video exposure and the stretch back. The presets are 2, 5, 10, 20, 30 and 60 seconds; the exposure slider covers longer.
+- A **bar on the picture** shows how far into the exposure you are, and *Waiting for the picture* when it should be arriving. The picture updates after each exposure.
+- **Keep the next picture (FITS)** saves one picture as a FITS file with the camera's settings in its header.
+- The program stays responsive during a long exposure: a mount STOP, a change of settings, or leaving the mode acts at once (the camera is asked for the picture in short slices). A camera counts as failed only when no picture has come for twice the exposure plus ten seconds.
+- The exposure is not tracked or guided: for a long exposure the mount has to track well, and a longer exposure shows fainter stars but trails if it drifts.
+
+The mode is a screen choice, remembered in this browser. Used with **Plate solve** (Aim and the Moon, Planet and Other profiles): see [Plate solving](plate-solving.md).
+
 ## Cooler (cooled cameras)
 
 A camera with a thermoelectric cooler (for example the ZWO ASI533MC Pro) gets a **Cooler** section. It has:
@@ -35,6 +47,18 @@ The simulator has a cooled colour camera ("Simulated cooled colour camera (RGGB)
 ## Frame size
 
 **Frame size** reads out only the centre 75, 50 or 25 % of the sensor. That gives a higher frame rate for the same USB bandwidth, for example about 150 fps instead of 57 on one Player One camera (see [Performance](../reference/performance.md)). It works on Player One and ZWO ASI cameras. Tracking restarts when you change it. The presets are centred; for any other window use **Region...**.
+
+### Binning
+
+Under **Frame size**, a camera that can bin offers **Binning**: it adds up 2×2 (or 3×3, 4×4) neighbouring pixels in the camera. The picture is smaller, each pixel collects more light (useful for faint stars, a Moon at a long focal length, or plate solving) and the frame rate is higher. What to know:
+
+- The picture scale in the [optical setup](more.md#optical-setup) follows by itself: a 2×2 binned picture has twice the arcseconds per pixel.
+- **Regions stay in sensor pixels**: the whole sensor is still the whole sensor, a 50 % region is still half of it.
+- Changing it reads the whole sensor again, restarts tracking, and darks and flats must be retaken (a master made at another binning is marked as different).
+- A **colour camera loses its colour** when binned (the pattern is gone): the picture is monochrome until the binning is switched off.
+- Not while a recording runs. A camera that cannot bin does not show the control; the binning number in the optical setup is then only for telling the app what you did elsewhere.
+
+Tested on the simulators; the real cameras are in the [hardware checklist](../project/hardware-checklist.md).
 
 ### Choosing a region
 

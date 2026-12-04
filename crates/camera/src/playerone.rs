@@ -46,7 +46,7 @@ impl CameraDriver for PlayerOneDriver {
         let (w, h) = (cam.properties().max_width, cam.properties().max_height);
         cam.set_image_size(w, h).map_err(err)?;
         cam.set_image_format(ImageFormat::RAW16).map_err(err)?;
-        Ok(Box::new(PoaCam { cam, format: ImageFormat::RAW16, streaming: false }))
+        Ok(Box::new(PoaCam { cam, format: ImageFormat::RAW16, streaming: false, bin: 1 }))
     }
 }
 
@@ -55,6 +55,8 @@ struct PoaCam {
     format: ImageFormat,
     /// True while the camera is in continuous exposure mode.
     streaming: bool,
+    /// Binning: the frame is the region (in sensor pixels) divided by this.
+    bin: u32,
 }
 
 impl PoaCam {
@@ -87,8 +89,8 @@ impl Camera for PoaCam {
     fn bayer(&self) -> Option<rustflare_core::BayerPattern> {
         use playerone_sdk::BayerPattern as B;
         let p = self.cam.properties();
-        if !p.is_color_camera {
-            return None;
+        if !p.is_color_camera || self.bin > 1 {
+            return None; // a binned colour picture has no Bayer pattern left
         }
         match p.bayer_pattern {
             B::RG => Some(rustflare_core::BayerPattern::Rggb),
@@ -143,8 +145,21 @@ impl Camera for PoaCam {
             self.cam.start_exposure().map_err(err)?; // continuous mode: arm once, then just fetch frames
             self.streaming = true;
         }
+        // Ask whether a picture is ready instead of making the SDK wait: its own wait ends with "operation failed" (not a timeout) when it runs out
+        // in the middle of an exposure or of a transfer. Only when the picture is ready is the (blocking) transfer asked for, with a generous limit.
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match self.cam.is_image_ready() {
+                Ok(true) => break,
+                Ok(false) => {}
+                Err(e) => { self.stop_stream(); return Err(err(e)); } // re-arm on the next call
+            }
+            // the exposure is still running (a long one outlasts the wait): not a failure, the camera keeps exposing
+            if std::time::Instant::now() >= deadline { return Err(Error::Timeout); }
+            std::thread::sleep(Duration::from_millis(1));
+        }
         let mut buf = self.cam.create_image_buffer();
-        if let Err(e) = self.cam.get_image_data(&mut buf, Some(timeout.as_millis() as i32)) {
+        if let Err(e) = self.cam.get_image_data(&mut buf, Some(10_000)) {
             self.stop_stream(); // re-arm on the next call
             return Err(err(e));
         }
@@ -159,27 +174,54 @@ impl Camera for PoaCam {
         Some((p.max_width, p.max_height))
     }
 
-    fn roi_limits(&self) -> RoiLimits { RoiLimits { step_x: 2, step_y: 2, step_w: 4, step_h: 2, min_w: 64, min_h: 64 } }
+    fn roi_limits(&self) -> RoiLimits { let b = self.bin.max(1); RoiLimits { step_x: 2 * b, step_y: 2 * b, step_w: 4 * b, step_h: 2 * b, min_w: 64 * b, min_h: 64 * b } }
 
+    fn binning_modes(&self) -> Vec<u32> {
+        let b = &self.cam.properties().bins;
+        if b.is_empty() { vec![1] } else { b.clone() }
+    }
+
+    fn binning(&self) -> u32 { self.bin }
+
+    /// The SDK divides the image size and the start position by the binning when it is set, so the whole sensor is set again afterwards.
+    fn set_binning(&mut self, bin: u32) -> Result<()> {
+        if !self.binning_modes().contains(&bin) {
+            return Err(Error::Invalid(format!("binning {bin} is not available on this camera (it takes {:?})", self.binning_modes())));
+        }
+        self.stop_stream();
+        self.cam.set_image_start_pos(0, 0).map_err(err)?;
+        self.cam.set_bin(bin).map_err(err)?;
+        let p = self.cam.properties();
+        let (w, h) = (p.max_width / bin / 4 * 4, p.max_height / bin / 2 * 2);
+        self.cam.set_image_size(w, h).map_err(err)?;
+        self.cam.set_image_start_pos(0, 0).map_err(err)?;
+        self.bin = bin;
+        Ok(())
+    }
+
+    /// In sensor pixels, whatever the binning (the SDK's own numbers are binned pixels).
     fn roi(&self) -> Option<rustflare_core::Roi> {
         let (w, h) = self.cam.image_size();
         let (x, y) = self.cam.image_start_pos().ok()?;
-        Some(rustflare_core::Roi { x, y, width: w, height: h })
+        let b = self.bin.max(1);
+        Some(rustflare_core::Roi { x: x * b, y: y * b, width: w * b, height: h * b })
     }
 
     fn set_roi(&mut self, roi: rustflare_core::Roi) -> Result<()> {
         let p = self.cam.properties();
         let (mw, mh) = (p.max_width, p.max_height);
         // the SDK wants width a multiple of 4, height of 2, and the window inside the sensor
-        let (w, h) = (roi.width / 4 * 4, roi.height / 2 * 2);
-        if w == 0 || h == 0 || roi.x + w > mw || roi.y + h > mh {
+        let b = self.bin.max(1);
+        let (w, h) = (roi.width / b / 4 * 4, roi.height / b / 2 * 2);
+        let (x, y) = (roi.x / b / 2 * 2, roi.y / b / 2 * 2);
+        if w == 0 || h == 0 || (x + w) * b > mw || (y + h) * b > mh {
             return Err(Error::Invalid("region outside the sensor".into()));
         }
         self.stop_stream();
         // growing: the start position first would be out of range for the old size, so go through the origin
         self.cam.set_image_start_pos(0, 0).map_err(err)?;
         self.cam.set_image_size(w, h).map_err(err)?;
-        self.cam.set_image_start_pos(roi.x / 2 * 2, roi.y / 2 * 2).map_err(err)
+        self.cam.set_image_start_pos(x, y).map_err(err)
     }
 
     fn pixel_size_um(&self) -> Option<f64> {

@@ -1,0 +1,142 @@
+import { expect, Page, test } from '@playwright/test'
+import { resetSimulators } from './reset'
+
+// Plate solving, over the picture (Moon, planet and Other profiles): a button on the image opens a card that solves, says how far the mount is,
+// and offers Sync and Sync and Go to. On the simulators the answer is made up from the mount's reading, so the flow is what is tested.
+
+const status = async (page: Page) => (await (await page.request.get('/api/status')).json()) as { solve: { phase: string; synced: boolean } | null; solver: { ready: boolean }; notices: { text: string; acked: boolean }[] }
+const noonSite = () => {
+  const utcH = (Date.now() % 86_400_000) / 3_600_000
+  return { latitude: 20, longitude: (((11 - utcH) * 15 + 180) % 360 + 360) % 360 - 180 }
+}
+
+test.describe('Plate solve on the picture', () => {
+  test.beforeEach(async ({ page }) => {
+    await resetSimulators(page)
+    await page.request.put('/api/site', { data: noonSite() })
+    await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } })
+    await page.request.put('/api/profile', { data: { id: 'moon' } })
+    await page.request.post('/api/mount/connect', { data: { driver: 'simulator' } })
+  })
+  test.afterEach(async ({ page }) => {
+    await page.request.put('/api/profile', { data: { id: 'sun_ha' } })
+    await page.request.post('/api/notices/ack', { data: {} })
+    await page.request.put('/api/ui', { data: { key: 'ui.tab', value: 'camera' } })
+  })
+
+  test('the button is on the picture for the Moon, solves, and syncs only after a confirmation', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.goto('/')
+    const chip = page.getByTestId('solve-open')
+    await expect(chip).toBeVisible()
+    await chip.click()
+    const card = page.getByRole('dialog', { name: 'Plate solve' })
+    await expect(card).toBeVisible()
+    await expect(card).toContainText('long exposure')
+    await page.keyboard.press('Escape')
+    await expect(card).toHaveCount(0)
+    await chip.click()
+    await card.getByRole('button', { name: 'Close' }).click()
+    await expect(card).toHaveCount(0)
+    await chip.click()
+    const solve = card.getByRole('button', { name: /^Solve( again)?$/ })
+    await expect(solve).toBeEnabled({ timeout: 15_000 })
+    await solve.click()
+    await expect(card).toContainText('Solved in', { timeout: 15_000 })
+    await expect(card).toContainText('(simulated)')
+    // nothing has moved or been changed yet
+    expect((await status(page)).solve?.synced).toBe(false)
+    await card.getByRole('button', { name: 'Sync', exact: true }).click()
+    const ask = card.getByRole('alertdialog', { name: 'Sync' })
+    await expect(ask).toContainText('It moves nothing')
+    await ask.getByRole('button', { name: 'Sync', exact: true }).click()
+    await expect(card).toContainText('The mount is synced to this position', { timeout: 15_000 })
+    expect((await status(page)).solve?.synced).toBe(true)
+  })
+
+  test('Sync and go to says that it MOVES the mount, and the Sun profiles have no button', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.goto('/')
+    await page.getByTestId('solve-open').click()
+    const card = page.getByRole('dialog', { name: 'Plate solve' })
+    await expect(card.getByRole('button', { name: /^Solve( again)?$/ })).toBeEnabled({ timeout: 15_000 })
+    await card.getByRole('button', { name: /^Solve( again)?$/ }).click()
+    await expect(card).toContainText('Solved in', { timeout: 15_000 })
+    await card.getByLabel('Go to after the sync').selectOption('moon')
+    await card.getByRole('button', { name: /^Sync and go to / }).click()
+    await expect(card.getByRole('alertdialog', { name: 'Sync and Go to' })).toContainText('MOVES')
+    await card.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click()
+    await page.request.put('/api/profile', { data: { id: 'sun_ha' } })
+    await expect(page.getByTestId('solve-open')).toHaveCount(0, { timeout: 10_000 })
+  })
+
+  test('More has the plate solving settings: the longest focal length and the storage give a plan', async ({ page }) => {
+    // the field size comes from the open camera's real sensor when there is one: the plan below is for the default sensor (11.3 mm), so no camera
+    await page.request.post('/api/camera/close', { data: {} })
+    await page.goto('/')
+    await page.getByRole('tab', { name: /^More/ }).click()
+    const sum = page.locator('details.disc > summary', { has: page.locator('.disc-title', { hasText: /^Plate solving$/ }) })
+    await sum.click()
+    await page.getByLabel('Longest focal length for plate solving in millimetres').fill('6000')
+    await page.getByLabel('Storage for plate solving index files in gigabytes').fill('20')
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(async () => JSON.stringify(((await (await page.request.get('/api/status')).json()) as { solver: { plan: { series: number[] }; settings: { max_focal_length_mm: number } } }).solver)).toContain('"max_focal_length_mm":6000')
+    await expect(page.getByText(/The storage limit leaves out/)).toBeVisible()
+    // restore the default for the tests after this one
+    await page.request.put('/api/solver/settings', { data: { max_focal_length_mm: 3000, max_storage_gb: 10, sensor_height_mm: 11.3 } })
+  })
+})
+
+test.describe('Binning', () => {
+  test.beforeEach(async ({ page }) => { await resetSimulators(page); await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } }) })
+  test.afterEach(async ({ page }) => { await page.request.put('/api/camera/binning', { data: { bin: 1 } }); await page.request.put('/api/ui', { data: { key: 'ui.tab', value: 'camera' } }) })
+
+  test('the camera tab offers the binning the camera lists, and the picture and the scale follow', async ({ page }) => {
+    await page.request.put('/api/optics', { data: { focal_length_mm: 2800, focal_multiplier: 1, pixel_size_um: 3.76, binning: 1 } })
+    await page.goto('/')
+    await page.getByText('Frame size').first().click()
+    const bin = page.getByRole('radiogroup', { name: 'Binning' })
+    await expect(bin).toBeVisible()
+    await bin.getByText('2×2').click()
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { binning: number; width: number } }).camera.width, { timeout: 10_000 }).toBe(640)
+    const st = (await (await page.request.get('/api/status')).json()) as { camera: { binning: number }; roi: { width: number; sensor_width: number } }
+    expect(st.camera.binning).toBe(2)
+    expect(st.roi.width).toBe(st.roi.sensor_width) // regions stay in sensor pixels
+    await bin.getByText('None').click()
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { width: number } }).camera.width, { timeout: 10_000 }).toBe(1280)
+  })
+})
+
+test.describe('Long exposure', () => {
+  test.beforeEach(async ({ page }) => {
+    await resetSimulators(page)
+    await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } })
+    await page.request.put('/api/camera/control', { data: { id: 'exposure_us', value: 5000 } })
+    await page.request.put('/api/preview', { data: { stretch: false } })
+  })
+  test.afterEach(async ({ page }) => {
+    await page.request.put('/api/camera/control', { data: { id: 'exposure_us', value: 5000 } })
+    await page.request.put('/api/preview', { data: { stretch: false } })
+    await page.request.put('/api/ui', { data: { key: 'ui.tab', value: 'camera' } })
+  })
+
+  test('the long exposure mode sets a long exposure and the stretch, shows progress on the picture, and video puts both back', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.goto('/')
+    await page.evaluate(() => localStorage.removeItem('rf.exposureMode'))
+    await page.reload()
+    const mode = page.getByRole('radiogroup', { name: 'Exposure mode' })
+    await expect(mode).toBeVisible()
+    await mode.getByText('Long exposure').click()
+    // the simulated camera exposes up to 2 s: the exposure is a long one, the stretch is on, and the picture says how far it is
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { controls: { id: string; value: number }[] } }).camera.controls.find((c) => c.id === 'exposure_us')?.value, { timeout: 10_000 }).toBeGreaterThanOrEqual(1_000_000)
+    expect(((await (await page.request.get('/api/preview')).json()) as { stretch: boolean }).stretch).toBe(true)
+    await expect(page.getByTestId('exposure-progress')).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('radiogroup', { name: 'Long exposure time' })).toBeVisible()
+    await expect(page.getByRole('button', { name: /Keep the next picture/ })).toBeEnabled()
+    await mode.getByText('Video').click()
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { controls: { id: string; value: number }[] } }).camera.controls.find((c) => c.id === 'exposure_us')?.value, { timeout: 10_000 }).toBe(5000)
+    expect(((await (await page.request.get('/api/preview')).json()) as { stretch: boolean }).stretch).toBe(false)
+    await expect(page.getByTestId('exposure-progress')).toHaveCount(0)
+  })
+})

@@ -22,6 +22,8 @@ use tokio::sync::{oneshot, watch};
 
 pub type Reply = Result<Value, String>;
 
+mod solve;
+
 /// What to reconnect at startup. Saved in the settings file under `startup`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -106,7 +108,16 @@ struct GotoState {
     /// What it is going to, and the tracking rate to start on arrival (solar, lunar or sidereal).
     target: &'static str,
     rate: TrackingRate,
+    /// The Moon or planet it goes to (None for the Sun, which does not move enough to matter), and how many times it has been sent again.
+    body: Option<rustflare_tracking::bodies::Body>,
+    attempt: u8,
 }
+
+/// After a Go to to the Moon or a planet: how far (arcseconds) the mount's own reading may be from where the target is now before it is sent again,
+/// the most it is sent again, and the largest difference that is believed (more means the reading is not comparable, and nothing is sent).
+const GOTO_RESIDUAL_ARCSEC: f64 = 15.0;
+const GOTO_MAX_RESENDS: u8 = 2;
+const GOTO_RESIDUAL_LIMIT_ARCSEC: f64 = 7200.0;
 
 /// Optical setup, persisted in the settings file; gives the expected solar radius in pixels.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -144,6 +155,14 @@ pub enum Command {
     EclipseNext { days: f64 },
     /// Tell the mount that where it points now is where `target` (`sun`, `moon`, `mars`, `jupiter`, `saturn`) is: the object must be centred in the picture.
     MountSync { target: String, allow_unsynced_clock: bool },
+    /// Plate solve the picture on the screen (in the background): where does it point, and how far is the mount from that. Moves nothing.
+    PlateSolve,
+    /// After a solve: tell the mount where the picture points (and with `goto`, then Go to that target: `moon`, `sun`, a planet).
+    SolveSync { goto: Option<String>, allow_unsynced_clock: bool },
+    /// The longest focal length and the storage limit for plate solving's index files.
+    SolverSettings { settings: crate::solverdata::SolverSettings },
+    /// `start` or `stop` the background download of the index files.
+    SolverDownload { action: String },
     /// Arm or disarm powering the Pi off when a recording finishes by itself (never when it is stopped, and never with the cooler on).
     SetPowerOff { enabled: bool },
     /// Arm or disarm switching the camera's cooler off (with its gentle warm-up) when a recording finishes by itself.
@@ -199,6 +218,8 @@ pub enum Command {
     /// Region of interest: either centred, covering `fraction` of the sensor in each direction (1.0 = full frame), or a custom `region`
     /// in sensor pixels. The engine rounds it to what the camera takes and answers with the effective region.
     SetRoi { fraction: Option<f64>, region: Option<rustflare_core::Roi> },
+    /// The camera's hardware binning (1, 2, 3 or 4 where it accepts them). Reads out the whole sensor again; not while recording.
+    SetBinning { bin: u32 },
     /// Opt-in session log (JSON lines plus small frames) for regression fixtures.
     SetSessionLog { enabled: bool, frame_every_s: Option<f64> },
     /// Disc frame plus a `factor` times longer exposure for prominences, and their composite.
@@ -639,6 +660,14 @@ pub struct Engine {
     auto_sync_done: bool,
     /// The saved setting `auto_sync_site_time` (on by default).
     auto_sync_pref: bool,
+    /// Plate solving: the user's longest focal length and storage, the index-file downloader, the solve running and the last answer.
+    solver_settings: crate::solverdata::SolverSettings,
+    solver_dl: crate::solverdata::Downloader,
+    solver_program: Option<std::path::PathBuf>,
+    solver_refresh: Option<Instant>,
+    solver_installed: Vec<crate::solverdata::Installed>,
+    solve_job: Option<solve::SolveJob>,
+    last_solve: Option<solve::SolvedPosition>,
     mount_poll_failures: u32,
     site: Option<Site>,
     guide_params: GuideParams,
@@ -772,6 +801,8 @@ pub struct Engine {
     last_analysis: Instant,
     last_mean: f64,
     last_frame: Option<Frame>,
+    /// When the last frame came (or the camera was opened): a camera that sends none for twice the exposure and ten seconds has failed.
+    frame_wait: Instant,
     /// When `last_frame` was taken: it is refreshed at most twice a second (a 5.7 MB copy), which is plenty for snapshots and flats.
     last_frame_saved: Instant,
     /// Counts analyses, to run the Sun detector now and then while the tracker is on.
@@ -896,6 +927,13 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_site_time_read: None,
         auto_sync_done: false,
         auto_sync_pref: crate::config::read(storage.config_file()).get("auto_sync_site_time").and_then(|v| v.as_bool()).unwrap_or(true),
+        solver_settings: Default::default(),
+        solver_dl: crate::solverdata::Downloader::new(),
+        solver_program: None,
+        solver_refresh: None,
+        solver_installed: Vec::new(),
+        solve_job: None,
+        last_solve: None,
         mount_poll_failures: 0,
         site: crate::config::read(storage.config_file()).get("site").and_then(|v| serde_json::from_value(v.clone()).ok()),
         goto: None,
@@ -993,6 +1031,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_analysis: Instant::now() - Duration::from_secs(1),
         last_mean: 0.0,
         last_frame: None,
+        frame_wait: Instant::now(),
         last_frame_saved: Instant::now(),
         analysis_n: 0,
         optics: rustflare_config_optics(&storage),
@@ -1085,6 +1124,7 @@ fn load_dark(storage: &Storage, flat: &rustflare_capture::SharedFlat, rel: &str,
 impl Engine {
     fn run(mut self, rx: Receiver<Request>) {
         // saved settings (site, flat, guiding) are in the status from the first request, not only after the first event
+        self.load_solver_settings();
         self.publish();
         loop {
             self.poll_sink();
@@ -1096,6 +1136,8 @@ impl Engine {
             self.step_rehearsal();
             self.step_power_off();
             self.step_goto();
+            self.step_solve();
+            self.step_solver_data();
             self.step_flip();
             self.step_auto_flip();
             self.step_resume();
@@ -1122,8 +1164,14 @@ impl Engine {
                 }
                 continue;
             }
-            match self.camera.as_mut().unwrap().capture(Duration::from_secs(10)) {
+            // Wait for a frame in one-second slices, so commands (a mount STOP, a new exposure) are served within a second while a long exposure runs;
+            // the camera only counts as failed when no frame has come for twice the exposure and ten seconds. The slice must stay well above the time a
+            // frame takes to come over the cable: the Player One SDK answers "operation failed" when a wait ends in the middle of a transfer (seen with
+            // 250 ms on a USB 2 port, where a full frame takes about 200 ms), which is why it is not shorter.
+            match self.camera.as_mut().unwrap().capture(Duration::from_millis(1000)) {
+                Err(Error::Timeout) if self.frame_wait.elapsed() < Duration::from_secs_f64((self.exposure() / 1e6) * 2.0 + 10.0) => {}
                 Ok(mut frame) => {
+                    self.frame_wait = Instant::now();
                     frame.bayer = self.camera.as_ref().and_then(|c| c.bayer());
                     if let Some(c) = self.status.camera.as_mut() {
                         c.bayer = frame.bayer.map(|b| b.name());
@@ -1231,7 +1279,8 @@ impl Engine {
             (None, Some(p)) => (Some(p), Some("camera")),
             _ => (None, None),
         };
-        let bin = self.optics.binning.max(1);
+        // a camera that bins itself says so; for one that cannot, the binning typed into the optical setup is all there is
+        let bin = self.camera.as_ref().filter(|c| c.binning_modes().len() > 1).map(|c| c.binning()).unwrap_or(self.optics.binning).max(1);
         let effective = self.optics.focal_length_mm.map(|f| f * self.optics.focal_multiplier);
         let scale = effective.zip(pixel).map(|(f, p)| solar::plate_scale_arcsec_per_px(f, p, bin));
         let now_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
@@ -1306,6 +1355,10 @@ impl Engine {
             return;
         }
         if st.slewing == Some(false) && (moved || started.elapsed() > Duration::from_secs(8)) {
+            if self.goto_second_look() {
+                return;
+            }
+            let Some(m) = self.mount.as_mut() else { self.goto = None; return };
             self.goto = None;
             let r = m.set_tracking_rate(rate).and_then(|_| m.set_tracking(true));
             match r {
@@ -1318,6 +1371,34 @@ impl Engine {
             }
             self.publish();
         }
+    }
+
+    /// The mount has stopped after a Go to the Moon or a planet: read where it says it points, work out where the target is *now* (the Moon has moved
+    /// on during the slew) and, if the two differ by more than `GOTO_RESIDUAL_ARCSEC`, send the Go to again (at most `GOTO_MAX_RESENDS` times).
+    /// Every look is written to the event log, so the mount's own landing error can be read afterwards. Returns true if it was sent again.
+    /// It corrects the target's motion and a mount that stopped short; it cannot correct the mount's pointing model, since the same coordinates
+    /// give the same landing.
+    fn goto_second_look(&mut self) -> bool {
+        let Some((body, attempt, target)) = self.goto.as_ref().and_then(|g| g.body.map(|b| (b, g.attempt, g.target))) else { return false };
+        let Some(site) = self.site else { return false };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+        let (ra, dec) = rustflare_tracking::bodies::equatorial(body, now, site.latitude, site.longitude);
+        let Some(m) = self.mount.as_mut() else { return false };
+        let Some((mra, mdec)) = m.equatorial().ok().flatten() else { return false };
+        let residual = rustflare_tracking::solar::angular_separation_deg(mra, mdec, ra, dec) * 3600.0;
+        let resend = residual > GOTO_RESIDUAL_ARCSEC && residual < GOTO_RESIDUAL_LIMIT_ARCSEC && attempt < GOTO_MAX_RESENDS;
+        let sent = resend && m.goto_equatorial(ra, dec).is_ok();
+        if sent {
+            self.mount_tracking = false;
+            if let Some(g) = self.goto.as_mut() {
+                g.attempt += 1;
+                g.moved = false;
+                g.started = Instant::now();
+                g.last_check = Instant::now();
+            }
+        }
+        self.event("goto_residual", json!({ "target": target, "attempt": attempt, "residual_arcsec": (residual * 10.0).round() / 10.0, "sent_again": sent, "limit_arcsec": GOTO_RESIDUAL_ARCSEC }));
+        sent
     }
 
     /// Where the mount points and where the Sun is in the picture right now, for the flip to come back to.
@@ -1672,6 +1753,7 @@ impl Engine {
     fn publish(&mut self) {
         self.refresh_focuser_status(); // the active optical setup (and where it was in focus) may have changed
         self.refresh_optics();
+        self.refresh_solver_status(false);
         self.refresh_ntp(false);
         {
             let (dark_name, flat_name) = { let s = self.flat.lock().unwrap(); (s.dark_name.clone(), s.name.clone()) };
@@ -2500,6 +2582,29 @@ impl Engine {
                 self.refresh_roi();
                 Ok(json!({ "width": roi.width, "height": roi.height, "x": roi.x, "y": roi.y }))
             }
+            Command::SetBinning { bin } => {
+                self.require_idle()?;
+                self.require_not_flats()?;
+                let cam = self.camera.as_mut().ok_or("no camera open")?;
+                if cam.binning() == bin { return Ok(json!({ "binning": bin })); }
+                cam.set_binning(bin).map_err(s)?;
+                let (modes, bayer) = (cam.binning_modes(), cam.bayer().map(|b| b.name()));
+                // The frame geometry and the scale changed: positions, flats and darks no longer line up, so tracking starts over.
+                self.stop_guiding_quietly();
+                self.tracker = None;
+                self.sun_model.reset();
+                self.occluder.reset();
+                self.status.occluder = None;
+                self.status.tracking = None;
+                self.status.sun = None;
+                self.last_frame = None;
+                if let Some(c) = self.status.camera.as_mut() { c.binning = bin; c.binning_modes = modes; c.bayer = bayer; c.width = 0; c.height = 0; }
+                self.refresh_roi();
+                self.event("binning", json!({ "binning": bin }));
+                self.load_calibration_for_camera();
+                self.publish();
+                Ok(json!({ "binning": bin }))
+            }
             Command::StartFlip { record_only, restore } => {
                 self.require_idle()?;
                 self.require_not_parked()?;
@@ -2653,7 +2758,7 @@ impl Engine {
                     self.planet_target = Some(b); // the planet profile's flip follows this one
                     let _ = crate::config::set(self.storage.config_file(), "planet_target", json!(b.id()));
                 }
-                self.goto = Some(GotoState { started: Instant::now(), moved: false, last_check: Instant::now(), target: id, rate });
+                self.goto = Some(GotoState { started: Instant::now(), moved: false, last_check: Instant::now(), target: id, rate, body, attempt: 0 });
                 self.sync_ha_ref = Some(hour_angle_wrapped(rustflare_tracking::solar::local_sidereal_hours(now, site.longitude), ra)); // the side the mount takes for this target
                 self.event("goto", json!({ "target": id, "ra_hours": ra, "dec_deg": dec, "altitude_deg": alt }));
                 Ok(json!({ "target": id, "ra_hours": ra, "dec_deg": dec, "altitude_deg": alt }))
@@ -2704,9 +2809,7 @@ impl Engine {
                 // how far the mount's own idea of where it points is from the object, before and after
                 let m = self.mount.as_mut().ok_or("no mount connected")?;
                 let before = m.equatorial().ok().flatten().map(|(r, d)| rustflare_tracking::solar::angular_separation_deg(r, d, ra, dec) * 60.0);
-                if before.is_some_and(|b| b > 600.0) {
-                    return Err(format!("the mount thinks it points {:.1} degrees from {name}: that is not a small correction (the wrong object centred, or the mount has lost its place). Do a Go to instead, or search home", before.unwrap() / 60.0));
-                }
+                // no limit on how far off the mount was: the owner centres the object by eye and the sync is the answer to "the mount is wrong" (a mount far off after a bad Go to, a wrong clock or epoch); the distance is reported instead
                 let st = SiteTime { latitude_deg: site.latitude, longitude_east_deg: site.longitude, unix_secs: now as i64, utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60 };
                 m.set_site_time(&st).map_err(s)?;
                 m.sync_equatorial(ra, dec).map_err(s)?;
@@ -2714,10 +2817,14 @@ impl Engine {
                 std::thread::sleep(Duration::from_millis(400));
                 let after = self.mount.as_mut().and_then(|m| m.equatorial().ok().flatten()).map(|(r, d)| rustflare_tracking::solar::angular_separation_deg(r, d, ra, dec) * 60.0);
                 self.event("mount_sync", json!({ "target": target, "before_arcmin": before, "after_arcmin": after, "centre_offset_px": off_px, "ra_hours": ra, "dec_deg": dec, "side_known": !unknown_side }));
-                self.notice("info", format!("The mount is synced to {name}{}.", before.map_or(String::new(), |b| format!(" (its model was {b:.1}' off)"))));
+                self.notice("info", format!("The mount is synced to {name}{}.", before.map_or(String::new(), |b| if b >= 120.0 { format!(" (its model was {:.1} degrees off)", b / 60.0) } else { format!(" (its model was {b:.1}' off)") })));
                 self.publish();
                 Ok(json!({ "target": target, "before_arcmin": before, "after_arcmin": after, "centre_offset_px": off_px, "side_known": !unknown_side }))
             }
+            Command::PlateSolve => self.cmd_plate_solve(),
+            Command::SolveSync { goto, allow_unsynced_clock } => self.cmd_solve_sync(goto, allow_unsynced_clock),
+            Command::SolverSettings { settings } => self.cmd_solver_settings(settings),
+            Command::SolverDownload { action } => self.cmd_solver_download(&action),
             Command::StartTracking { mode, x, y, radius } => {
                 self.require_not_flats()?;
                 let f = self.last_frame.as_ref().ok_or("no frame received yet")?;
@@ -3368,8 +3475,10 @@ impl Engine {
             }
         }
         self.camera_pixel_um = cam.pixel_size_um();
-        let bayer = self.camera.as_ref().and_then(|c| c.bayer()).map(|b| b.name());
-        self.status.camera = Some(CameraStatus { driver: info.driver, id: info.id, name: info.name, controls, bayer, ..Default::default() });
+        self.frame_wait = Instant::now();
+        let bayer = cam.bayer().map(|b| b.name());
+        let (binning, binning_modes) = (cam.binning(), cam.binning_modes());
+        self.status.camera = Some(CameraStatus { driver: info.driver, id: info.id, name: info.name, controls, bayer, binning, binning_modes, ..Default::default() });
         self.load_calibration_for_camera();
         let usb = crate::storage::camera_usb_speed(&self.status.camera.as_ref().map(|c| c.name.clone()).unwrap_or_default());
         if let Some(c) = self.status.camera.as_mut() {
@@ -4338,6 +4447,7 @@ impl Engine {
             if let Some(c) = self.status.camera.as_mut() {
                 c.width = frame.width;
                 c.height = frame.height;
+                c.frames += 1;
                 c.bits = (frame.format.bytes_per_pixel() * 8) as u32;
                 c.mean = mean;
                 c.saturated = fs.channels.as_ref().map_or(fs.saturated, |ch| ch.saturated.iter().cloned().fold(fs.saturated, f64::max));
@@ -5932,6 +6042,7 @@ impl Engine {
             bit16: ctl("high_bit_depth").map(|v| v >= 0.5),
             temp_c: self.sensor_temps().0,
             setup: self.status.optics.setup.active.clone(),
+            binning: self.camera.as_ref().map(|c| c.binning()),
         })
     }
 
@@ -6442,7 +6553,9 @@ mod roi_tests {
     use super::*;
 
     fn engine() -> (Handle, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!("rustflare-roi-test-{}", std::process::id()));
+        // one folder per call: the tests run side by side and each removes its own at the end
+        static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!("rustflare-roi-test-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::SeqCst)));
         std::fs::create_dir_all(&dir).unwrap();
         let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
         let (h, _jh) = spawn(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()));
@@ -6455,6 +6568,33 @@ mod roi_tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         false
+    }
+
+    /// Binning through the real engine and the simulator: the picture follows, the scale follows, the sensor stays the same size, tracking starts over,
+    /// and a binning the camera does not list is refused.
+    #[tokio::test]
+    async fn binning_changes_the_picture_and_the_scale_and_is_refused_when_not_listed() {
+        let (h, dir) = engine();
+        assert!(h.call(Command::SetBinning { bin: 2 }).await.unwrap_err().contains("no camera"));
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        h.call(Command::SetOptics { focal_length_mm: Some(2800.0), focal_multiplier: 1.0, pixel_size_um: Some(3.76), binning: 1 }).await.unwrap();
+        assert!(wait_size(&h, 1280, 960).await);
+        let scale1 = h.status.borrow().optics.scale_arcsec_per_px.unwrap();
+        assert_eq!(h.status.borrow().camera.as_ref().unwrap().binning_modes, vec![1, 2, 4]);
+        assert!(h.call(Command::SetBinning { bin: 3 }).await.unwrap_err().contains("not available"));
+        h.call(Command::SetBinning { bin: 2 }).await.unwrap();
+        assert!(wait_size(&h, 640, 480).await, "the picture is half the size");
+        {
+            let s = h.status.borrow();
+            assert_eq!(s.camera.as_ref().unwrap().binning, 2);
+            assert!((s.optics.scale_arcsec_per_px.unwrap() / scale1 - 2.0).abs() < 1e-6, "twice the arcseconds per pixel");
+            let roi = s.roi.as_ref().unwrap();
+            assert_eq!((roi.width, roi.height, roi.sensor_width, roi.sensor_height), (1280, 960, 1280, 960), "regions stay in sensor pixels");
+        }
+        h.call(Command::SetBinning { bin: 1 }).await.unwrap();
+        assert!(wait_size(&h, 1280, 960).await);
+        assert!((h.status.borrow().optics.scale_arcsec_per_px.unwrap() - scale1).abs() < 1e-9);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A custom region through the real engine and the simulator: refusals with reasons, the effective (rounded) region in the answer and in

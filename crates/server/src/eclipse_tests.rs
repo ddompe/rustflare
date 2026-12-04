@@ -464,6 +464,7 @@ async fn eclipse_rehearsal() {
 /// Sun's place by degrees (the wrong object), and when it is a few arcminutes off the mount's model is corrected and says by how much.
 #[tokio::test]
 async fn a_sync_corrects_the_mounts_idea_of_where_the_sun_is() {
+    let _g = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner()); // both set the simulated mount's pointing, which is global
     let (h, _sky, dir) = start().await;
     let e = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap_err();
     assert!(e.contains("no mount connected"), "{e}");
@@ -486,10 +487,11 @@ async fn a_sync_corrects_the_mounts_idea_of_where_the_sun_is() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let (ra, dec) = rustflare_tracking::solar::sun_equatorial(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64());
 
-    // the mount thinks it points degrees away: that is not a sync, it says so and changes nothing
+    // the mount thinks it points degrees away: the sync goes through anyway and says how far off it was
     rustflare_mount::simulator::set_sim_pointing(ra + 2.0, dec);
-    let e = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap_err();
-    assert!(e.contains("not a small correction"), "{e}");
+    let r = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap();
+    assert!(r["before_arcmin"].as_f64().unwrap() > 600.0, "{r}");
+    assert!(r["after_arcmin"].as_f64().unwrap() < 1.0, "{r}");
 
     // a few arcminutes off (0.01 hour of right ascension is 9 arcminutes): corrected, and it says how far off it was
     rustflare_mount::simulator::set_sim_pointing(ra + 0.01, dec);
@@ -609,5 +611,138 @@ async fn eclipse_whole_with_an_exposure_change_in_totality() {
     let rows = eclipse(&h, &sky, 80.0, 50.0, 30.0, 50.0, 25.0).await;
     let _ = change.await;
     assert_held(&rows, "a total eclipse with the exposure raised in totality");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The simulated mount's "stop short" hook is one value for the whole process: the tests that use it take turns.
+
+fn goto_residual_events(dir: &std::path::Path) -> Vec<serde_json::Value> {
+    fn find(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() { find(&p, out) } else if p.file_name().is_some_and(|n| n == "events.jsonl") { out.push(p) }
+        }
+    }
+    let mut files = Vec::new();
+    find(dir, &mut files);
+    files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).flat_map(|t| t.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).collect::<Vec<_>>())
+        .filter(|v| v["event"] == "goto_residual").map(|v| v["detail"].clone()).collect()
+}
+
+/// A Go to the Moon where the mount stops short: when it has stopped the engine reads where the mount says it points, finds the Moon is elsewhere
+/// and sends the Go to again; the second landing is exact, so it stops there. Both looks are in the event log with their residual.
+#[tokio::test]
+async fn a_go_to_the_moon_that_stops_short_is_sent_again_and_the_residual_is_logged() {
+    let _turn = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, _sky, dir) = start().await;
+    h.call(Command::SetSite { latitude: 20.0, longitude: 10.0 }).await.unwrap();
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    rustflare_mount::simulator::set_sim_goto_shortfall(0.05, 0.0); // 0.05 hour is 45 arcminutes of right ascension
+    h.call(Command::MountGoto { target: "moon".into(), allow_unsynced_clock: true, allow_below_horizon: true }).await.unwrap();
+    wait_for(&h, 40.0, "the Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true) && m.tracking)).await;
+    let t0 = Instant::now();
+    let mut ev = goto_residual_events(&dir);
+    while ev.len() < 2 && t0.elapsed().as_secs_f64() < 5.0 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        ev = goto_residual_events(&dir);
+    }
+    assert_eq!(ev.len(), 2, "{ev:?}");
+    assert_eq!((ev[0]["attempt"].as_u64(), ev[0]["sent_again"].as_bool()), (Some(0), Some(true)), "{ev:?}");
+    assert!(ev[0]["residual_arcsec"].as_f64().unwrap() > 1000.0, "{ev:?}");
+    assert_eq!((ev[1]["attempt"].as_u64(), ev[1]["sent_again"].as_bool()), (Some(1), Some(false)), "{ev:?}");
+    assert!(ev[1]["residual_arcsec"].as_f64().unwrap() < 15.0, "the second landing is on the Moon: {ev:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// A mount that lands right is not sent again, and a reading that is far from the target (not comparable) is not chased; the Sun is never looked at twice.
+#[tokio::test]
+async fn a_go_to_that_lands_right_or_is_nonsense_is_not_sent_again_and_the_sun_is_left_alone() {
+    let _turn = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, _sky, dir) = start().await;
+    // a site where the Sun is up whatever the time (about eleven in the morning by the Sun now)
+    let utc_h = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() % 86400.0 / 3600.0;
+    let lon = (((11.0 - utc_h) * 15.0 + 180.0).rem_euclid(360.0)) - 180.0;
+    h.call(Command::SetSite { latitude: 20.0, longitude: lon }).await.unwrap();
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    // exact landing: one look, nothing sent
+    h.call(Command::MountGoto { target: "jupiter".into(), allow_unsynced_clock: true, allow_below_horizon: true }).await.unwrap();
+    wait_for(&h, 40.0, "the Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true) && m.tracking)).await;
+    // three hours off: more than the limit, so it is not believed and not chased
+    rustflare_mount::simulator::set_sim_goto_shortfall(3.0, 0.0);
+    h.call(Command::MountGoto { target: "moon".into(), allow_unsynced_clock: true, allow_below_horizon: true }).await.unwrap();
+    wait_for(&h, 40.0, "the second Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true) && m.tracking)).await;
+    // the Sun with a shortfall: no look at all
+    rustflare_mount::simulator::set_sim_goto_shortfall(0.05, 0.0);
+    h.call(Command::MountGoto { target: "sun".into(), allow_unsynced_clock: true, allow_below_horizon: true }).await.unwrap();
+    wait_for(&h, 40.0, "the Sun Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true) && m.tracking)).await;
+    let t0 = Instant::now();
+    let mut ev = goto_residual_events(&dir);
+    while ev.len() < 2 && t0.elapsed().as_secs_f64() < 5.0 {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        ev = goto_residual_events(&dir);
+    }
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    ev = goto_residual_events(&dir);
+    assert_eq!(ev.len(), 2, "one look at Jupiter, one at the Moon, none at the Sun: {ev:?}");
+    assert!(ev.iter().all(|e| e["sent_again"] == false), "{ev:?}");
+    assert!(ev[0]["residual_arcsec"].as_f64().unwrap() < 15.0, "{ev:?}");
+    assert!(ev[1]["residual_arcsec"].as_f64().unwrap() > 7200.0, "{ev:?}");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The simulated mount's pointing and its Go to shortfall are process-global: the tests that set them take this lock.
+static SOLVE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Plate solving on the simulators: a solve says where the picture points and how far the mount is from that; the mount is synced to it only when
+/// the user says so (and only while it has not moved since the picture); and a sync and Go to corrects the model and then slews.
+#[tokio::test]
+async fn a_solve_reports_the_offset_and_a_sync_after_it_corrects_the_mount() {
+    let _g = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, _sky, dir) = start().await;
+    // nothing to solve without a picture
+    assert!(h.call(Command::PlateSolve).await.unwrap_err().contains("no picture"));
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    let utc_h = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() % 86400.0 / 3600.0;
+    let lon = (((11.0 - utc_h) * 15.0 + 180.0).rem_euclid(360.0)) - 180.0;
+    h.call(Command::SetSite { latitude: 20.0, longitude: lon }).await.unwrap();
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "moon".into() }).await.unwrap();
+    h.call(Command::SetOptics { focal_length_mm: Some(2800.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+    wait_for(&h, 15.0, "a picture", |s| s.camera.as_ref().is_some_and(|c| c.width > 0) && s.solver.ready).await;
+    assert!(h.status.borrow().solver.ready, "{:?}", h.status.borrow().solver.reason);
+    // sync before a solve is refused
+    assert!(h.call(Command::SolveSync { goto: None, allow_unsynced_clock: true }).await.unwrap_err().contains("solve the picture first"));
+    // the mount is on the Sun by a Go to; the picture really points at the Sun's place, but the mount believes it is 0.02 hours of right ascension off
+    h.call(Command::MountGoto { target: "sun".into(), allow_unsynced_clock: true, allow_below_horizon: false }).await.unwrap();
+    wait_for(&h, 20.0, "the Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true))).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let (ra, dec) = rustflare_tracking::solar::sun_equatorial(now);
+    rustflare_mount::simulator::set_sim_pointing(ra + 0.02, dec);
+    crate::platesolve::set_sim_sky(Some((ra, dec)));
+    h.call(Command::PlateSolve).await.unwrap();
+    wait_for(&h, 10.0, "the solve", |s| s.solve.as_ref().is_some_and(|v| v.phase != "solving")).await;
+    let solve = h.status.borrow().solve.clone().unwrap();
+    assert_eq!(solve.phase, "solved", "{}", solve.message);
+    let expect = 0.02 * 15.0 * 60.0 * dec.to_radians().cos();
+    assert!((solve.offset_arcmin.unwrap() - expect).abs() < 1.5, "offset {:?} expected {expect}", solve.offset_arcmin);
+    assert!(!solve.synced && solve.simulated);
+    // the mount moves after the picture: the solution no longer says where it points
+    rustflare_mount::simulator::set_sim_pointing(ra + 0.5, dec);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let e = h.call(Command::SolveSync { goto: None, allow_unsynced_clock: true }).await.unwrap_err();
+    assert!(e.contains("moved since the picture"), "{e}");
+    // solve again with the mount still: the sync corrects it and says how far off it was
+    rustflare_mount::simulator::set_sim_pointing(ra + 0.02, dec);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    h.call(Command::PlateSolve).await.unwrap();
+    wait_for(&h, 10.0, "the second solve", |s| s.solve.as_ref().is_some_and(|v| v.phase == "solved")).await;
+    let r = h.call(Command::SolveSync { goto: None, allow_unsynced_clock: true }).await.unwrap();
+    assert!(r["before_arcmin"].as_f64().unwrap() > 3.0 && r["after_arcmin"].as_f64().unwrap() < 1.0, "{r}");
+    assert!(h.status.borrow().solve.as_ref().unwrap().synced);
+    assert!(h.status.borrow().notices.iter().any(|n| n.text.contains("synced to the solved position")));
+    // a second sync needs a new solve
+    assert!(h.call(Command::SolveSync { goto: None, allow_unsynced_clock: true }).await.unwrap_err().contains("solve the picture first"));
+    crate::platesolve::set_sim_sky(None);
     let _ = std::fs::remove_dir_all(dir);
 }

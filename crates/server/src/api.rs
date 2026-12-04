@@ -61,6 +61,11 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/mount/disconnect", post(|s| run(s, Command::DisconnectMount)))
         .route("/api/mount/tracking", post(mount_tracking))
         .route("/api/mount/sync", post(mount_sync))
+        .route("/api/camera/binning", put(camera_binning))
+        .route("/api/solve", post(|s| run(s, Command::PlateSolve)))
+        .route("/api/solve/sync", post(solve_sync))
+        .route("/api/solver/settings", put(solver_settings))
+        .route("/api/solver/download", post(solver_download))
         .route("/api/mount/slew", post(mount_slew))
         .route("/api/mount/stop", post(|s| run(s, Command::MountStop)))
         .route("/api/mount/home", post(|s, b| mount_motion(s, b, Command::MountHome)))
@@ -226,6 +231,36 @@ struct SyncBody { target: String, #[serde(default)] allow_unsynced_clock: bool }
 /// moves nothing; later Go to's land closer. Refused while the mount moves, after it tracked across the meridian, or with the object off the axis.
 async fn mount_sync(s: State<AppState>, Json(b): Json<SyncBody>) -> Res {
     run(s, Command::MountSync { target: b.target, allow_unsynced_clock: b.allow_unsynced_clock }).await
+}
+
+#[derive(Deserialize)]
+struct BinningBody { bin: u32 }
+/// The camera's hardware binning (`{"bin": 2}`): reads out the whole sensor at that binning. Refused while recording, or when the camera does not take it.
+async fn camera_binning(s: State<AppState>, Json(b): Json<BinningBody>) -> Res {
+    run(s, Command::SetBinning { bin: b.bin }).await
+}
+
+#[derive(Deserialize)]
+struct SolveSyncBody { goto: Option<String>, #[serde(default)] confirm: bool, #[serde(default)] allow_unsynced_clock: bool }
+/// After a plate solve: tells the mount where the picture points. With `goto` it then slews to that target, which moves the mount: `confirm` is then required.
+async fn solve_sync(s: State<AppState>, body: Option<Json<SolveSyncBody>>) -> Res {
+    let b = body.map(|b| b.0).unwrap_or(SolveSyncBody { goto: None, confirm: false, allow_unsynced_clock: false });
+    if b.goto.is_some() && !b.confirm {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "the Go to moves the mount: send {\"confirm\": true}" }))).into_response();
+    }
+    run(s, Command::SolveSync { goto: b.goto, allow_unsynced_clock: b.allow_unsynced_clock }).await
+}
+
+/// The longest focal length and the storage limit for plate solving's index files; the answer has the bands that come to.
+async fn solver_settings(s: State<AppState>, Json(b): Json<crate::solverdata::SolverSettings>) -> Res {
+    run(s, Command::SolverSettings { settings: b }).await
+}
+
+#[derive(Deserialize)]
+struct SolverDownloadBody { action: String }
+/// Starts or stops the background download of the index files (`{"action":"start"|"stop"}`).
+async fn solver_download(s: State<AppState>, Json(b): Json<SolverDownloadBody>) -> Res {
+    run(s, Command::SolverDownload { action: b.action }).await
 }
 
 #[derive(Deserialize)]

@@ -15,8 +15,19 @@ export function RoiControl({ status, region }: { status: Status | null; region: 
   const known = ['1', '0.75', '0.5', '0.25']
   const idle = status?.capture.state === 'idle'
   const why = regionWhy(status)
+  const modes = status?.camera?.binning_modes ?? [1]
+  const bin = status?.camera?.binning ?? 1
   return (
     <div>
+      {modes.length > 1 && (
+        <>
+          <div className="sub-h" aria-hidden="true">Binning</div>
+          <Segmented label="Binning" value={String(bin)} onChange={(v) => { if (idle && !busy) run(() => api('PUT', '/camera/binning', { bin: parseInt(v, 10) })) }} disabled={!idle}
+            options={modes.map((m) => ({ id: String(m), label: m === 1 ? 'None' : `${m}×${m}` }))} />
+          <div className="hint-text">The camera adds up {bin > 1 ? `${bin}×${bin}` : 'neighbouring'} pixels: smaller pictures, more signal in each pixel, a higher frame rate. A colour camera loses its colour when binned. Changing it reads the whole sensor again, restarts tracking, and darks and flats must be retaken. The picture scale in the optical setup follows.{!idle ? ' Not while recording.' : ''}</div>
+        </>
+      )}
+      <div className="sub-h" aria-hidden="true">Region size</div>
       <Segmented label="Frame size" value={centred && known.includes(frac) ? frac : ''} onChange={(v) => { if (idle && !busy) run(() => api('PUT', '/camera/roi', { fraction: parseFloat(v) })) }}
         options={[{ id: '1', label: 'Full' }, { id: '0.75', label: '75 %' }, { id: '0.5', label: '50 %' }, { id: '0.25', label: '25 %' }]} />
       <div className="btnrow">

@@ -137,6 +137,15 @@ pub trait Camera: Send {
     fn roi(&self) -> Option<Roi> { None }
     /// The multiples and minimum size this camera takes for a region (see [`fit_roi`]).
     fn roi_limits(&self) -> RoiLimits { RoiLimits::default() }
+    /// The hardware binning factors the camera accepts (1 = none). A camera that cannot bin lists only 1.
+    fn binning_modes(&self) -> Vec<u32> { vec![1] }
+    /// The binning now. Regions stay in sensor pixels whatever the binning is; a frame is the region divided by the binning on each side.
+    fn binning(&self) -> u32 { 1 }
+    /// Sets the binning and reads out the whole sensor again (a region chosen at another binning would not mean the same). A binned frame of a
+    /// one-shot-colour camera has no colour pattern left: `bayer()` then answers None.
+    fn set_binning(&mut self, _bin: u32) -> Result<()> {
+        Err(crate::Error::Unsupported("binning on this camera".into()))
+    }
     /// Reads out only `roi`: smaller frames, higher frame rate. Drivers that cannot do it return `Unsupported`.
     fn set_roi(&mut self, _roi: Roi) -> Result<()> {
         Err(crate::Error::Unsupported("region of interest on this camera".into()))

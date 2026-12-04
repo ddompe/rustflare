@@ -8,6 +8,7 @@ import { useSetting } from '../settings'
 import { Histogram } from './Histogram'
 import { DeviceCard } from './DeviceCard'
 import { RoiControl } from './RoiControl'
+import { LongExposure } from './LongExposure'
 import { RegionApi } from './RegionPanel'
 import { ColourControl } from './ColourControl'
 import { CoolerPanel } from './CoolerPanel'
@@ -26,6 +27,7 @@ const EXP_RANGES = [
   { label: '1 – 100 ms', min: 1_000, max: 100_000 },
   { label: '10 ms – 1 s', min: 10_000, max: 1_000_000 },
   { label: '0.1 – 10 s', min: 100_000, max: 10_000_000 },
+  { label: '1 – 100 s', min: 1_000_000, max: 100_000_000 },
   { label: 'Full range', min: 0, max: Infinity },
 ]
 
@@ -229,6 +231,7 @@ export function CameraTab({ status, region, next, setup, openOptics }: { status:
           const marks = c.id === 'gain' && cat ? gainMarks(cat) : undefined
           return <Slider key={c.id} c={c} marks={marks} />
         })}
+        <LongExposure status={status} />
       </Section>
       {cam.cooler?.available && <CoolerPanel cooler={cam.cooler} />}
       {rest.length > 0 && (
@@ -241,7 +244,7 @@ export function CameraTab({ status, region, next, setup, openOptics }: { status:
           <ColourControl status={status} />
         </Disclosure>
       )}
-      <Disclosure tour="frame-size" title="Frame size" summary={status?.roi ? regionLabel({ x: status.roi.x, y: status.roi.y, w: status.roi.width, h: status.roi.height }, { w: status.roi.sensor_width, h: status.roi.sensor_height }, status.roi.limits) : ''}>
+      <Disclosure tour="frame-size" title="Frame size" summary={((status?.camera?.binning_modes?.length ?? 0) > 1 ? `binning ${status?.camera?.binning && status.camera.binning > 1 ? `${status.camera.binning}×${status.camera.binning}` : 'off'} · ` : '') + (status?.roi ? regionLabel({ x: status.roi.x, y: status.roi.y, w: status.roi.width, h: status.roi.height }, { w: status.roi.sensor_width, h: status.roi.sensor_height }, status.roi.limits) : '')}>
         <RoiControl status={status} region={region} />
       </Disclosure>
       <DeviceCard kind="camera" data={sheet} />

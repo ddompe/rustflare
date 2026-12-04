@@ -214,7 +214,35 @@
   "path": "/api/mount/sync",
   "tag": "moves",
   "summary": "Tells the mount that where it points is where an object is (Sun, Moon, a planet); moves nothing.",
-  "description": "Mount: sync. Body: `{\"target\": \"sun\"|\"moon\"|\"mars\"|\"jupiter\"|\"saturn\", \"allow_unsynced_clock\"?: bool}`: tell the mount that where it points now is where the target is (iOptron: `:SRA`, `:Sd`, `:CM#`); the object must be found in the picture and within 8% of the sensor from its middle. Refused while the mount moves or is parked, below the horizon, when the mount's idea is over 10 degrees away, and after a meridian crossing since the last Go to. Returns `before_arcmin` (how far off the model was), `after_arcmin`, `centre_offset_px`, `side_known`; `status.mount.can_sync`"
+  "description": "Mount: sync. Body: `{\"target\": \"sun\"|\"moon\"|\"mars\"|\"jupiter\"|\"saturn\", \"allow_unsynced_clock\"?: bool}`: tell the mount that where it points now is where the target is (iOptron: `:SRA`, `:Sd`, `:CM#`); the object must be found in the picture and within 8% of the sensor from its middle. Refused while the mount moves or is parked, below the horizon, and after a meridian crossing since the last Go to. Returns `before_arcmin` (how far off the model was), `after_arcmin`, `centre_offset_px`, `side_known`; `status.mount.can_sync`"
+ },
+ {
+  "method": "POST",
+  "path": "/api/solve",
+  "tag": "session",
+  "summary": "Plate solves the picture on the screen in the background; moves nothing.",
+  "description": "Plate solve: solves the current picture with astrometry.net's `solve-field` (the mount's position is the hint, the optical setup the scale) and says where the picture points and how far the mount is from it. The answer is `status.solve` (`phase` solving, solved or failed, `offset_arcmin`, `stars`, `rotation_deg`); the program and the index files must be installed (`status.solver.ready`, `status.solver.reason`). A picture needs several seconds of exposure to show enough stars. Logs a `plate_solve` event with the offset read both as of-date and as J2000, which tells the mount's epoch"
+ },
+ {
+  "method": "POST",
+  "path": "/api/solve/sync",
+  "tag": "moves",
+  "summary": "After a solve: tells the mount where the picture points; with goto, then slews to a target.",
+  "description": "Plate solve: sync. Body `{\"goto\"?: \"sun\"|\"moon\"|\"mars\"|\"jupiter\"|\"saturn\", \"confirm\"?: bool, \"allow_unsynced_clock\"?: bool}`: tells the mount that where the solved picture points is where it is (iOptron `:SRA`, `:Sd`, `:CM#`). With `goto` it then does a Go to that target, which moves the mount and needs `confirm: true`. Refused without a fresh solve (15 minutes), when the mount has moved since the picture was taken, while it moves or is parked, and after a meridian crossing since the last Go to"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/solver/settings",
+  "tag": "settings",
+  "summary": "Sets the longest focal length and the storage limit for plate solving's index files.",
+  "description": "Plate solve settings. Body `{\"max_focal_length_mm\", \"max_storage_gb\", \"sensor_height_mm\"}`: the longest focal length (with any Barlow) plate solving should work at, and the most storage the index files may take. Answers `{\"plan\": ...}`: the bands that come to, their size, and whether the limit leaves out bands that would help (`status.solver.plan`)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/solver/download",
+  "tag": "settings",
+  "summary": "Starts or stops the background download of plate solving's index files.",
+  "description": "Plate solve index files. Body `{\"action\": \"start\"|\"stop\"}`: downloads the planned bands one file at a time (continuing partial files), paused while a recording runs, and goes on by itself after a restart until done. Progress is `status.solver.download`"
  },
  {
   "method": "POST",
@@ -607,6 +635,13 @@
   "tag": "session",
   "summary": "Camera: roi",
   "description": "Camera: roi. Body: `{\"fraction\"}`: read out the centre `fraction` (0.1 to 1) of the sensor; the UI offers 1, 0.75, 0.5, 0.25. Or `{\"x\",\"y\",\"width\",\"height\"}` in sensor pixels (all four): any window. The engine rounds it to what the camera takes (size down to the steps, corner to the nearest step, then inside the sensor) and answers with the effective `{x, y, width, height}`. Refused with 400 and a reason: outside the sensor, larger than it, below the minimum size, only some of the four numbers, both forms at once, or while a capture runs. Restarts tracking. `status.roi` is `{x, y, width, height, sensor_width, sensor_height, limits}` or null where the camera cannot; `limits` is `{step_x, step_y, step_w, step_h, min_w, min_h}` (ZWO ASI 2, 2, 8, 2, minimum 64 x 64; Player One 2, 2, 4, 2, 64 x 64)"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/camera/binning",
+  "tag": "session",
+  "summary": "Sets the camera's hardware binning (1, 2, 3 or 4 where it accepts them).",
+  "description": "Camera binning. Body `{\"bin\": 2}`: the camera sums or averages bin x bin pixels (smaller pictures, more signal per pixel, a one-shot-colour camera loses its colour pattern). Reads out the whole sensor again, so a region of interest is reset and tracking, darks and flats start over; refused while recording or capturing flats, and for a binning the camera does not list (`status.camera.binning_modes`). The picture scale follows (`status.optics.scale_arcsec_per_px`). Regions of interest stay in sensor pixels"
  },
  {
   "method": "PUT",

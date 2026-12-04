@@ -1,0 +1,63 @@
+# Plate solving: where is the telescope really pointing?
+
+A Go to sends the mount to a position it computes from its own model, and the model is only as good as the polar alignment and the last sync. **Plate solving** checks the result against the sky itself: it takes the picture on the screen, recognises the stars in it, and works out exactly where the telescope points. RustFlare then tells you how far the mount is from that, and you decide what to do: **Sync** the mount to the real position, or **Sync and go to** the Moon or a planet.
+
+Nothing moves by itself. The button is on the picture, for the Moon, Planet and Other profiles (the Sun has no stars to solve with, and it has its own sync).
+
+!!! note "Status"
+    Built on the simulators and tested against synthetic star fields made from real star positions; not yet tried under a real sky. The first real test is in the [hardware checklist](../project/hardware-checklist.md).
+
+## What it needs
+
+1. **The solver program**, `solve-field` from astrometry.net (free, BSD licensed). The RustFlare package recommends it, so `sudo apt install rustflare` brings it in on Debian and Ubuntu; otherwise `sudo apt install astrometry.net`.
+2. **Index files**: the star patterns it matches against. They are big, and the longer your focal length the more you need, because a long focal length sees a small piece of sky. RustFlare downloads them for you in the background, from *More, Plate solving*.
+3. **Stars in the picture.** Take a **long exposure**, 5 to 30 seconds, with the gain up: the live view at video exposures shows no stars. Aim at a part of the sky with some stars, not at the Moon's glare.
+
+## Choose how much to install
+
+In *More, Plate solving* give two numbers:
+
+- **Longest focal length (mm)**, with any Barlow: it sets the smallest picture you will solve (a 2800 mm telescope with the ASI533 sees about 14 arcminutes, 6000 mm about 6.5).
+- **Storage for index files (GB)**: the most the files may take.
+
+It shows the picture size, the bands of index files that come to, what they take, and tells you if the storage limit leaves out bands that would help. **Download the index files** starts the download in the background. It:
+
+- fetches one file at a time and **continues where it stopped** (after a lost network, a restart of the program or of the computer);
+- **pauses while a recording runs**, so it never competes with the disk or the network;
+- stops with a message if the disk would be left with less than 2 GB free;
+- skips what is already installed, so choosing a bigger limit later only fetches the difference.
+
+| Longest focal length (ASI533) | Picture | Index files that matter | Size |
+|---|---|---|---|
+| 1000 mm | 39′ | wide bands | under 1 GB |
+| 2800 mm | 14′ | 4202 to 4205 (4201 helps) | 10 GB (19 GB) |
+| 6000 mm | 6.5′ | 4201 to 4203 (4200 helps) | 17 GB (31 GB) |
+
+The numbers are for the whole sky; you cannot see the part below your horizon, so more is downloaded than any one night uses. The files are in the `astrometry` folder next to the settings file.
+
+## What to expect at a long focal length
+
+The limit is the **stars in the picture**, not the program. Tested on the Pi with synthetic pictures made from real Gaia star positions (a 5 to 30 second exposure, with and without Moon glow), each solve took about 2 seconds and landed within an arcsecond:
+
+- **2800 mm (14′):** solved everything, including a sparse patch of sky away from the Milky Way with only 18 stars detected.
+- **6000 mm (6.5′):** solved everywhere in the Milky Way region, and **failed in the sparse patch** (only about twenty catalogue stars in the whole picture). Point at a richer part of the sky for the solve, sync there, then go to the object.
+
+## Using it
+
+1. Point near the target, choose **Long exposure** on the Camera tab (5 to 30 seconds), and wait for a picture with stars.
+2. Tap **Plate solve** on the picture. Choose **Solve**. After a few seconds the card says where the picture points and how far the mount is from that.
+3. **Sync** tells the mount where it really is (a confirmation says by how much its model changes; it moves nothing). **Sync and go to the Moon** (or a planet, chosen in the list) does that, then a Go to: the mount **moves**, and the confirmation says so.
+
+A solution is good for 15 minutes and only while the mount has not moved since the picture was taken. After a sync, solve again before the next one.
+
+If it fails, the card says why: *only N stars* (lengthen the exposure), *did not match* (check the focal length in the optical setup, and that the index files for this picture size are installed), or no answer in two minutes.
+
+## The mount's coordinate epoch
+
+Every solve is logged as a `plate_solve` event with the offset **read two ways**: `offset_arcmin` (the mount's reading taken as the equinox of date, how the app and most mounts use it) and `offset_arcmin_if_mount_is_j2000`. A few solves with a good polar alignment tell which one the mount uses: the right one is small; the wrong one is about 22 arcminutes today. This is how an unknown epoch (the ZWO and iOptron documents do not say) can finally be measured.
+
+## Limits
+
+- **Binning** (*Camera, Frame size*) gives the solver more light per pixel: use it at a long focal length. A one-shot-colour picture that is not binned is added up in 2×2 blocks for the solver anyway.
+- The solver needs the optical setup (focal length and pixel size) to know the picture's scale.
+- Only astrometry.net is supported.

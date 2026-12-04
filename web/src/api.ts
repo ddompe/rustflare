@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 
 export interface Control { id: string; label: string; min: number; max: number; step: number; value: number; unit: string | null; log: boolean }
 export interface Cooler { available: boolean; on: boolean; target_c: number | null; target_min_c: number | null; target_max_c: number | null; power_pct: number | null; temp_c: number | null; fan: boolean | null; heater: boolean | null; warming_up: boolean }
-export interface CameraStatus { driver: string; id: string; name: string; controls: Control[]; temperature_c: number | null; cooler?: Cooler; width: number; height: number; bits: number; bayer?: string | null; fps: number; mean: number; saturated: number; peak?: number; histogram: number[]; histogram_rgb?: number[][]; saturated_rgb?: number[]; usb?: { speed_mbps: number; slow: boolean } }
+export interface CameraStatus { driver: string; id: string; name: string; controls: Control[]; temperature_c: number | null; cooler?: Cooler; width: number; height: number; bits: number; binning?: number; binning_modes?: number[]; frames?: number; bayer?: string | null; fps: number; mean: number; saturated: number; peak?: number; histogram: number[]; histogram_rgb?: number[][]; saturated_rgb?: number[]; usb?: { speed_mbps: number; slow: boolean } }
 export interface Tracking { mode: string; x: number; y: number; radius: number | null; lost: boolean }
 export interface Calibration { primary_dir: { x: number; y: number }; secondary_dir: { x: number; y: number } }
 export interface Optics { focal_length_mm: number | null; focal_multiplier: number; effective_focal_mm: number | null; pixel_size_override_um: number | null; pixel_size_um: number | null; pixel_size_source: 'camera' | 'manual' | null; binning: number; scale_arcsec_per_px: number | null; solar_radius_arcsec: number; expected_radius_px: number | null
@@ -65,6 +65,20 @@ export interface Status {
   flip_target?: { id: string; name: string; ra_hours: number; dec_deg: number; hour_angle_h: number; minutes_to_meridian: number; rate: 'solar' | 'lunar' | 'sidereal' } | null
   clock?: { ntp_synchronized: boolean | null }
   goto?: { target: string; phase: string } | null
+  /** Plate solving: the program and index files (what is installed, the user's longest focal length and storage limit, the background download). */
+  solver?: {
+    program: boolean
+    settings: { max_focal_length_mm: number; max_storage_gb: number; sensor_height_mm: number }
+    plan: { field_arcmin: number; series: number[]; bytes: number; recommended_series: number[]; recommended_bytes: number; limited: boolean }
+    installed: { series: number; files: number; of: number; bytes: number }[]
+    field_arcmin: number | null
+    ready: boolean
+    reason: string | null
+    download: { running: boolean; paused: boolean; file: string | null; files_done: number; files_total: number; bytes_done: number; bytes_total: number; error: string | null; finished: boolean }
+    dir: string
+  }
+  /** The last plate solve: where the picture points and how far the mount is from that. */
+  solve?: { phase: 'solving' | 'solved' | 'failed'; message: string; at_unix: number; seconds: number | null; stars: number | null; ra_hours: number | null; dec_deg: number | null; ra_j2000_hours: number | null; dec_j2000_deg: number | null; offset_arcmin: number | null; rotation_deg: number | null; scale_arcsec_px: number | null; synced: boolean; simulated: boolean } | null
   flip?: { phase: string; elapsed_s: number; detail: string } | null
   sun_held?: boolean
   auto_flip?: { enabled: boolean; record_min: number; flip_min: number; stage: 'off' | 'waiting' | 'recorded' | 'flipping' | 'done' | 'late'; message: string; resume_pending: boolean }

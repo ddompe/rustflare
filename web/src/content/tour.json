@@ -1,492 +1,541 @@
 {
- "intro": {
-  "title": "What do you want to do today?",
-  "choices": [
-   {
-    "id": "record",
-    "label": "Just record a video",
-    "levels": [
-     "capture"
+  "intro": {
+    "title": "What do you want to do today?",
+    "choices": [
+      {
+        "id": "record",
+        "label": "Just record a video",
+        "levels": [
+          "capture"
+        ]
+      },
+      {
+        "id": "follow",
+        "label": "Record and follow with a mount",
+        "levels": [
+          "capture",
+          "follow",
+          "handsoff"
+        ]
+      },
+      {
+        "id": "sessions",
+        "label": "Many recordings and stacking",
+        "levels": [
+          "capture",
+          "many",
+          "calibrated"
+        ]
+      },
+      {
+        "id": "stars",
+        "label": "Stars and plate solving",
+        "levels": [
+          "capture",
+          "follow",
+          "stars"
+        ]
+      },
+      {
+        "id": "eclipse",
+        "label": "An eclipse",
+        "levels": [
+          "capture",
+          "follow",
+          "handsoff",
+          "eclipse"
+        ]
+      },
+      {
+        "id": "all",
+        "label": "Show me everything",
+        "levels": [
+          "capture",
+          "picture",
+          "follow",
+          "handsoff",
+          "many",
+          "calibrated",
+          "optics",
+          "hdr",
+          "planets",
+          "stars",
+          "eclipse"
+        ]
+      }
     ]
-   },
-   {
-    "id": "follow",
-    "label": "Record and follow with a mount",
-    "levels": [
-     "capture",
-     "follow",
-     "handsoff"
-    ]
-   },
-   {
-    "id": "sessions",
-    "label": "Many recordings and stacking",
-    "levels": [
-     "capture",
-     "many",
-     "calibrated"
-    ]
-   },
-   {
-    "id": "eclipse",
-    "label": "An eclipse",
-    "levels": [
-     "capture",
-     "follow",
-     "handsoff",
-     "eclipse"
-    ]
-   },
-   {
-    "id": "all",
-    "label": "Show me everything",
-    "levels": [
-     "capture",
-     "picture",
-     "follow",
-     "handsoff",
-     "many",
-     "calibrated",
-     "optics",
-     "hdr",
-     "planets",
-     "eclipse"
-    ]
-   }
+  },
+  "levels": [
+    {
+      "id": "capture",
+      "title": "Capture a video",
+      "goal": "All you need to record: the camera and a drive. No mount, no optics.",
+      "needs": "a camera",
+      "steps": [
+        {
+          "id": "picture",
+          "title": "The live picture",
+          "text": "This is what the camera sees. It never scrolls, and the controls sit under it in six tabs.",
+          "target": "[data-tour='picture']",
+          "tab": "camera"
+        },
+        {
+          "id": "exposure",
+          "title": "Brightness",
+          "text": "Raise the [[exposure]] until the picture is bright, but keep the [[histogram]] off the right edge: that is [[clipping]]. Use [[gain]] only if exposure alone is not enough.",
+          "target": "[data-tour='exposure']",
+          "tab": "camera",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "focus",
+          "title": "Focus",
+          "text": "Focus by eye, or turn Focus assist on and turn the focuser until the score peaks. With a focuser connected it is on this tab too: small steps, a position to go to, and the position that was in focus with this optical setup.",
+          "target": "[data-tour='focus']",
+          "tab": "focus",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "record",
+          "title": "What to record",
+          "text": "On the Record tab pick frames or seconds. This records a raw [[ser|SER]] video.",
+          "target": "[aria-label='What to record']",
+          "tab": "record"
+        },
+        {
+          "id": "start",
+          "title": "Start",
+          "text": "Start is always on screen. Its second line says what the recording keeps.",
+          "target": ".quick",
+          "tab": "record"
+        },
+        {
+          "id": "files",
+          "title": "Your files",
+          "text": "Files shows the drive. Open a folder to download it, or copy the whole drive to your computer.",
+          "target": ".hfiles"
+        },
+        {
+          "id": "help",
+          "title": "Help is always here",
+          "text": "The ? opens these guides again, from the simplest to the most advanced, and a glossary. A word with a small i after it opens a one-sentence meaning.",
+          "target": ".helpbtn",
+          "needs": "the screen is wide enough for the ? button (it is also in More)"
+        }
+      ]
+    },
+    {
+      "id": "picture",
+      "title": "A sharper, cleaner picture",
+      "goal": "Exposure, focus, frame rate and bit depth.",
+      "needs": "level 1",
+      "steps": [
+        {
+          "id": "histogram",
+          "title": "Read the histogram",
+          "text": "Aim for the brightest part about two thirds of the way across. Touching the right edge means [[clipping]].",
+          "target": "[data-tour='histogram']",
+          "tab": "camera",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "region",
+          "title": "Frame size",
+          "text": "A smaller [[region]] reads out part of the sensor for a much higher [[fps|frame rate]] and smaller files. Drag a box on the picture to choose it.",
+          "target": "[data-tour='frame-size']",
+          "tab": "camera",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "depth",
+          "title": "8-bit or 16-bit",
+          "text": "Under Extra controls: [[bit-depth|16-bit]] keeps faint detail for stacking. Set the [[offset]] so the dark part of the histogram sits just off the left edge.",
+          "target": "[data-tour='extra-controls']",
+          "tab": "camera",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "usb",
+          "title": "USB speed",
+          "text": "If the frame rate in the Status overlay is far lower than expected, the camera may be on a slow link. A note appears in the status bar; use a blue [[usb3|USB 3]] port and the camera's own cable.",
+          "target": "[aria-label^='Status overlay']",
+          "tab": "camera",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "focus2",
+          "title": "Focus assist",
+          "text": "It scores the sharpness of the Sun's surface detail or a planet's edges while you turn the focuser. Pass the peak and come back to the dashed best line.",
+          "target": "[data-tour='focus']",
+          "tab": "focus",
+          "needs": "a camera is open"
+        }
+      ]
+    },
+    {
+      "id": "follow",
+      "title": "Point and follow",
+      "goal": "Connect a mount, send it the time and place, go to the target and keep it in view.",
+      "needs": "a mount",
+      "steps": [
+        {
+          "id": "connect",
+          "title": "Connect the mount",
+          "text": "Choose the mount's type and press Connect (USB or Bluetooth).",
+          "target": "[data-tour='connect']",
+          "tab": "aim",
+          "needs": "the mount is disconnected"
+        },
+        {
+          "id": "clock",
+          "title": "Time and place",
+          "text": "Send the mount the time and your place. Some mounts forget the time when switched off, and [[go-to|Go to]] is then wrong.",
+          "target": "[data-tour='clock']",
+          "tab": "aim",
+          "needs": "a mount is connected"
+        },
+        {
+          "id": "profile",
+          "title": "What are you imaging?",
+          "text": "The [[profile]] (Sun, Moon, planet, other) sets what the tracker looks for and how files are named.",
+          "target": ".profile-pick",
+          "tab": "camera",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "optics",
+          "title": "Telescope",
+          "text": "Enter the focal length and any [[barlow]] or [[reducer]], so the app knows how large the target should look.",
+          "target": "[data-tour='more-optics']",
+          "tab": "more"
+        },
+        {
+          "id": "goto",
+          "title": "Go to",
+          "text": "Pick the Sun, Moon or a planet. The mount slews there and starts [[tracking]].",
+          "target": "[data-tour='goto']",
+          "tab": "aim",
+          "needs": "a mount is connected"
+        },
+        {
+          "id": "where",
+          "title": "Where is it pointing?",
+          "text": "This overlay on the picture shows the mount's own coordinates, with altitude and azimuth once your site is saved, and the time until it crosses the [[meridian]]: that is when the flip comes. Tap it to open or minimise, drag it anywhere.",
+          "target": "[aria-label^='Mount position overlay']",
+          "needs": "a mount is connected and reports its position"
+        },
+        {
+          "id": "pad",
+          "title": "Nudge",
+          "text": "The slew pad moves the mount by hand. Hold a direction, release to stop.",
+          "target": ".pad",
+          "tab": "aim",
+          "needs": "a mount is connected"
+        }
+      ]
+    },
+    {
+      "id": "handsoff",
+      "title": "Hands-off",
+      "goal": "Calibrate, hold position, meridian flips and what happens when the target is lost.",
+      "needs": "level 3",
+      "steps": [
+        {
+          "id": "start-tracking",
+          "title": "Start tracking",
+          "text": "Pick what to follow (the whole disc, a partial disc or a feature) and press Start tracking. Calibrate and Hold position appear once it is running.",
+          "target": "[aria-label='Tracking target']",
+          "tab": "track",
+          "needs": "a mount is connected"
+        },
+        {
+          "id": "calibrate",
+          "title": "Calibrate",
+          "text": "The mount nudges the picture so the app learns which way each axis moves. Do it once per session and after a [[meridian-flip|meridian flip]].",
+          "target": "[data-tour='calibrate']",
+          "tab": "track",
+          "needs": "tracking is running"
+        },
+        {
+          "id": "hold",
+          "title": "Hold position",
+          "text": "Now the app corrects slow drift only. It averages out the [[seeing]] and does not chase it ([[guiding]]).",
+          "target": "[data-tour='hold']",
+          "tab": "track",
+          "needs": "tracking is running"
+        },
+        {
+          "id": "deadband",
+          "title": "Guiding settings",
+          "text": "The [[dead-band|dead band]] and the strength of the pulses are here. The defaults suit most nights.",
+          "target": "[data-tour='guiding-settings']",
+          "tab": "track",
+          "needs": "tracking is running"
+        },
+        {
+          "id": "flip",
+          "title": "Meridian flip",
+          "text": "At the mount's limit the app can flip it, recalibrate and carry on. The [[meridian]] is where the target crosses from east to west.",
+          "target": "[data-tour='flip']",
+          "tab": "aim",
+          "needs": "a mount is connected"
+        },
+        {
+          "id": "lost",
+          "title": "When the target is lost",
+          "text": "Cloud or darkness is called lost within seconds, guiding pauses and the status bar says so. It resumes when the target returns.",
+          "target": ".sbar"
+        }
+      ]
+    },
+    {
+      "id": "many",
+      "title": "Many recordings",
+      "goal": "Bursts, what happens after each, stacking and the limits of the drive.",
+      "needs": "level 1",
+      "steps": [
+        {
+          "id": "bursts",
+          "title": "Bursts",
+          "text": "Repeat a recording on a schedule, for example 100 frames every 30 seconds. Each [[burst]] is another chance at good [[seeing]].",
+          "target": "[aria-label='What to record']",
+          "tab": "record"
+        },
+        {
+          "id": "plan",
+          "title": "Will the drive keep up?",
+          "text": "This line says how big the recording is and after how long the [[ram-buffer|RAM buffer]] is full against the drive's speed.",
+          "target": ".plan",
+          "tab": "record"
+        },
+        {
+          "id": "after",
+          "title": "After each burst",
+          "text": "Keep the video, stack it, stack only or keep the best frames and stack. A trade between disk space and processor time ([[stacking]], [[lucky-imaging|lucky imaging]]).",
+          "target": "[data-tour='after-burst']",
+          "tab": "record"
+        },
+        {
+          "id": "stack",
+          "title": "The stacker",
+          "text": "Stacking runs in a separate low-priority program. Its settings live in More.",
+          "target": "[data-tour='more-stacking']",
+          "tab": "more"
+        },
+        {
+          "id": "files2",
+          "title": "Results",
+          "text": "Files groups recordings by target, camera and setup, and shows stacks as thumbnails.",
+          "target": ".hfiles"
+        }
+      ]
+    },
+    {
+      "id": "calibrated",
+      "title": "Calibrated data",
+      "goal": "Darks, flats, black level and how files and calibration are organised.",
+      "needs": "level 5",
+      "steps": [
+        {
+          "id": "offset",
+          "title": "Black level",
+          "text": "Set the [[offset]] first: a [[dark]] taken at another offset does not fit.",
+          "target": "[data-tour='extra-controls']",
+          "tab": "camera",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "darks",
+          "title": "Darks",
+          "text": "Cap on, the exposure and gain you will use, then capture. Each camera keeps its own dark and the app says what differs from the camera now.",
+          "target": "[data-tour='darks']",
+          "tab": "record"
+        },
+        {
+          "id": "flats",
+          "title": "Flats",
+          "text": "An evenly lit surface or diffuser on the telescope. A [[flat]] belongs to the whole optical train, so take one for each.",
+          "target": "[data-tour='flats']",
+          "tab": "record"
+        },
+        {
+          "id": "folders",
+          "title": "Folders",
+          "text": "Recordings go to a folder per target, camera and setup; darks and flats to a library per camera. The folder names carry the tags.",
+          "target": ".hfiles"
+        },
+        {
+          "id": "tags",
+          "title": "Folder names",
+          "text": "The camera and setup parts of the names can be renamed here. Each folder also has a [[catalog]] naming its dark and flat.",
+          "target": "[data-tour='more-foldernames']",
+          "tab": "more"
+        }
+      ]
+    },
+    {
+      "id": "optics",
+      "title": "Optics in depth",
+      "goal": "What the optical setup is, why the app wants it and where it is used.",
+      "needs": "level 3",
+      "steps": [
+        {
+          "id": "what",
+          "title": "The optical setup",
+          "text": "Focal length, [[barlow]] or [[reducer]] and the camera's [[pixel-size|pixel size]] give the [[image-scale|image scale]]: the arcseconds each pixel covers.",
+          "target": "[data-tour='more-optics']",
+          "tab": "more"
+        },
+        {
+          "id": "why",
+          "title": "Why it matters",
+          "text": "The scale tells the tracker how big the Sun, Moon or planet should look, sizes the outline overlay and goes into the file headers.",
+          "target": "[data-tour='more-optics']",
+          "tab": "more"
+        },
+        {
+          "id": "measured",
+          "title": "Barlow measured",
+          "text": "The app compares the real disc to the expected size and suggests the true factor. A Barlow gives more than its label when the camera sits well behind it.",
+          "target": "[data-tour='more-optics']",
+          "tab": "more"
+        },
+        {
+          "id": "saved",
+          "title": "Saved setups",
+          "text": "Save each train. Applying one switches the optics, the [[profile]] and its dark and flat in one tap ([[optical-setup|optical setup]]).",
+          "target": "[data-tour='more-optics']",
+          "tab": "more"
+        }
+      ]
+    },
+    {
+      "id": "hdr",
+      "title": "HDR and prominences",
+      "goal": "Several exposures in one session, and a mask for the bright disc.",
+      "needs": "levels 3 and 5",
+      "steps": [
+        {
+          "id": "lanes",
+          "title": "HDR lanes",
+          "text": "[[hdr-lanes|HDR lanes]] cycle through several exposures so bright and faint parts are each well exposed: eclipses, the Moon, [[prominence]]s.",
+          "target": "[aria-label='What to record']",
+          "tab": "record"
+        },
+        {
+          "id": "prom",
+          "title": "Prominence view",
+          "text": "The [[coronagraph|coronagraph]] mask blacks out the disc so you can judge the exposure for prominences. Recordings stay raw.",
+          "target": ".tools-toggle"
+        },
+        {
+          "id": "ha",
+          "title": "H-alpha and white light",
+          "text": "The profile ([[h-alpha|H-alpha]] or [[white-light|white light]]) changes the words and what is scored.",
+          "target": ".profile-pick",
+          "tab": "camera",
+          "needs": "a camera is open"
+        }
+      ]
+    },
+    {
+      "id": "planets",
+      "title": "Moon and planets",
+      "goal": "What changes for the Moon and for planets.",
+      "needs": "level 3",
+      "steps": [
+        {
+          "id": "p-profile",
+          "title": "Choose the profile",
+          "text": "Moon and Planet change the target the tracker finds, the expected size and the rate the mount tracks at.",
+          "target": ".profile-pick",
+          "tab": "camera",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "p-region",
+          "title": "A small region",
+          "text": "A planet is a few hundred pixels across: use a small [[region]] for a high [[fps|frame rate]].",
+          "target": "[data-tour='frame-size']",
+          "tab": "camera",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "p-focus",
+          "title": "Focus on a planet",
+          "text": "Focus assist scores the planet's edge and bands. Keep it from [[clipping]]: a white planet scores lower than it should.",
+          "target": "[data-tour='focus']",
+          "tab": "focus",
+          "needs": "a camera is open"
+        }
+      ]
+    },
+    {
+      "id": "stars",
+      "title": "Stars and plate solving",
+      "goal": "See stars with a long exposure, give the camera more light with binning, and let the stars tell you where the telescope really points.",
+      "needs": "level 3",
+      "steps": [
+        {
+          "id": "long-exposure",
+          "title": "Long exposure",
+          "text": "Choose [[long-exposure|Long exposure]] to see stars: one picture every few seconds (5 to 30 s), stretched so faint things show. A bar on the picture shows how far into the exposure you are.",
+          "target": "[data-tour='exposure-mode']",
+          "tab": "camera",
+          "needs": "a camera is open"
+        },
+        {
+          "id": "binning",
+          "title": "Binning",
+          "text": "Open Frame size: [[binning]] adds up neighbouring pixels in the camera, so each one collects more light. Useful for faint stars at a long focal length; a colour camera loses its colour.",
+          "target": "[data-tour='frame-size']",
+          "tab": "camera",
+          "needs": "a camera that can bin"
+        },
+        {
+          "id": "solve-setup",
+          "title": "Plate solving setup",
+          "text": "Tell it your longest focal length and the storage you can spare. The star [[index-files|index files]] download in the background, continue after a restart and pause while you record.",
+          "target": "[data-tour='more-platesolve']",
+          "tab": "more"
+        },
+        {
+          "id": "solve",
+          "title": "Plate solve",
+          "text": "For the Moon, Planet and Other profiles this button on the picture [[plate-solving|solves]] a long-exposure star picture. It says how far the mount is from where it really points, then offers Sync, and Sync and go to: nothing moves until you confirm.",
+          "target": "[data-tour='solve']",
+          "tab": "camera",
+          "needs": "the Moon, Planet or Other profile, and a camera"
+        }
+      ]
+    },
+    {
+      "id": "eclipse",
+      "title": "An eclipse",
+      "goal": "How the app handles an eclipse of the Sun, and the trace to keep for afterwards.",
+      "steps": [
+        {
+          "id": "mode",
+          "title": "Eclipse mode",
+          "text": "In Auto the app fits the Moon across the Sun and draws it once three fits agree, and a chip on the picture says what it believes and why. Off never does; Force draws from the first fit (a filter, a partial Moon, a test). See [[eclipse-mode|eclipse mode]].",
+          "target": "[data-tour='more-eclipse']",
+          "tab": "more"
+        },
+        {
+          "id": "trace",
+          "title": "Keep the trace",
+          "text": "When an eclipse becomes possible the app starts an [[eclipse-trace|eclipse trace]] by itself: what it saw and believed, once a second, with pictures. Keep it after the eclipse and send it if anything looked wrong. It needs the site and the clock to be right.",
+          "target": "[data-tour='more-eclipse']",
+          "tab": "more"
+        },
+        {
+          "id": "rehearse",
+          "title": "Rehearse",
+          "text": "Practise before the day: with the simulated solar camera open, a rehearsal plays a Moon across the simulated Sun through the real tracker and Moon model, at the pace of a real eclipse or faster. Try a shallow partial one: it is the hardest to see.",
+          "target": "[data-tour='more-eclipse']",
+          "tab": "more"
+        }
+      ]
+    }
   ]
- },
- "levels": [
-  {
-   "id": "capture",
-   "title": "Capture a video",
-   "goal": "All you need to record: the camera and a drive. No mount, no optics.",
-   "needs": "a camera",
-   "steps": [
-    {
-     "id": "picture",
-     "title": "The live picture",
-     "text": "This is what the camera sees. It never scrolls, and the controls sit under it in six tabs.",
-     "target": "[data-tour='picture']",
-     "tab": "camera"
-    },
-    {
-     "id": "exposure",
-     "title": "Brightness",
-     "text": "Raise the [[exposure]] until the picture is bright, but keep the [[histogram]] off the right edge: that is [[clipping]]. Use [[gain]] only if exposure alone is not enough.",
-     "target": "[data-tour='exposure']",
-     "tab": "camera",
-     "needs": "a camera is open"
-    },
-    {
-     "id": "focus",
-     "title": "Focus",
-     "text": "Focus by eye, or turn Focus assist on and turn the focuser until the score peaks. With a focuser connected it is on this tab too: small steps, a position to go to, and the position that was in focus with this optical setup.",
-     "target": "[data-tour='focus']",
-     "tab": "focus",
-     "needs": "a camera is open"
-    },
-    {
-     "id": "record",
-     "title": "What to record",
-     "text": "On the Record tab pick frames or seconds. This records a raw [[ser|SER]] video.",
-     "target": "[aria-label='What to record']",
-     "tab": "record"
-    },
-    {
-     "id": "start",
-     "title": "Start",
-     "text": "Start is always on screen. Its second line says what the recording keeps.",
-     "target": ".quick",
-     "tab": "record"
-    },
-    {
-     "id": "files",
-     "title": "Your files",
-     "text": "Files shows the drive. Open a folder to download it, or copy the whole drive to your computer.",
-     "target": ".hfiles"
-    },
-    {
-     "id": "help",
-     "title": "Help is always here",
-     "text": "The ? opens these guides again, from the simplest to the most advanced, and a glossary. A word with a small i after it opens a one-sentence meaning.",
-     "target": ".helpbtn",
-     "needs": "the screen is wide enough for the ? button (it is also in More)"
-    }
-   ]
-  },
-  {
-   "id": "picture",
-   "title": "A sharper, cleaner picture",
-   "goal": "Exposure, focus, frame rate and bit depth.",
-   "needs": "level 1",
-   "steps": [
-    {
-     "id": "histogram",
-     "title": "Read the histogram",
-     "text": "Aim for the brightest part about two thirds of the way across. Touching the right edge means [[clipping]].",
-     "target": "[data-tour='histogram']",
-     "tab": "camera",
-     "needs": "a camera is open"
-    },
-    {
-     "id": "region",
-     "title": "Frame size",
-     "text": "A smaller [[region]] reads out part of the sensor for a much higher [[fps|frame rate]] and smaller files. Drag a box on the picture to choose it.",
-     "target": "[data-tour='frame-size']",
-     "tab": "camera",
-     "needs": "a camera is open"
-    },
-    {
-     "id": "depth",
-     "title": "8-bit or 16-bit",
-     "text": "Under Extra controls: [[bit-depth|16-bit]] keeps faint detail for stacking. Set the [[offset]] so the dark part of the histogram sits just off the left edge.",
-     "target": "[data-tour='extra-controls']",
-     "tab": "camera",
-     "needs": "a camera is open"
-    },
-    {
-     "id": "usb",
-     "title": "USB speed",
-     "text": "If the frame rate in the Status overlay is far lower than expected, the camera may be on a slow link. A note appears in the status bar; use a blue [[usb3|USB 3]] port and the camera's own cable.",
-     "target": "[aria-label^='Status overlay']",
-     "tab": "camera",
-     "needs": "a camera is open"
-    },
-    {
-     "id": "focus2",
-     "title": "Focus assist",
-     "text": "It scores the sharpness of the Sun's surface detail or a planet's edges while you turn the focuser. Pass the peak and come back to the dashed best line.",
-     "target": "[data-tour='focus']",
-     "tab": "focus",
-     "needs": "a camera is open"
-    }
-   ]
-  },
-  {
-   "id": "follow",
-   "title": "Point and follow",
-   "goal": "Connect a mount, send it the time and place, go to the target and keep it in view.",
-   "needs": "a mount",
-   "steps": [
-    {
-     "id": "connect",
-     "title": "Connect the mount",
-     "text": "Choose the mount's type and press Connect (USB or Bluetooth).",
-     "target": "[data-tour='connect']",
-     "tab": "aim",
-     "needs": "the mount is disconnected"
-    },
-    {
-     "id": "clock",
-     "title": "Time and place",
-     "text": "Send the mount the time and your place. Some mounts forget the time when switched off, and [[go-to|Go to]] is then wrong.",
-     "target": "[data-tour='clock']",
-     "tab": "aim",
-     "needs": "a mount is connected"
-    },
-    {
-     "id": "profile",
-     "title": "What are you imaging?",
-     "text": "The [[profile]] (Sun, Moon, planet, other) sets what the tracker looks for and how files are named.",
-     "target": ".profile-pick",
-     "tab": "camera",
-     "needs": "a camera is open"
-    },
-    {
-     "id": "optics",
-     "title": "Telescope",
-     "text": "Enter the focal length and any [[barlow]] or [[reducer]], so the app knows how large the target should look.",
-     "target": "[data-tour='more-optics']",
-     "tab": "more"
-    },
-    {
-     "id": "goto",
-     "title": "Go to",
-     "text": "Pick the Sun, Moon or a planet. The mount slews there and starts [[tracking]].",
-     "target": "[data-tour='goto']",
-     "tab": "aim",
-     "needs": "a mount is connected"
-    },
-    {
-     "id": "where",
-     "title": "Where is it pointing?",
-     "text": "This overlay on the picture shows the mount's own coordinates, with altitude and azimuth once your site is saved, and the time until it crosses the [[meridian]]: that is when the flip comes. Tap it to open or minimise, drag it anywhere.",
-     "target": "[aria-label^='Mount position overlay']",
-     "needs": "a mount is connected and reports its position"
-    },
-    {
-     "id": "pad",
-     "title": "Nudge",
-     "text": "The slew pad moves the mount by hand. Hold a direction, release to stop.",
-     "target": ".pad",
-     "tab": "aim",
-     "needs": "a mount is connected"
-    }
-   ]
-  },
-  {
-   "id": "handsoff",
-   "title": "Hands-off",
-   "goal": "Calibrate, hold position, meridian flips and what happens when the target is lost.",
-   "needs": "level 3",
-   "steps": [
-    {
-     "id": "start-tracking",
-     "title": "Start tracking",
-     "text": "Pick what to follow (the whole disc, a partial disc or a feature) and press Start tracking. Calibrate and Hold position appear once it is running.",
-     "target": "[aria-label='Tracking target']",
-     "tab": "track",
-     "needs": "a mount is connected"
-    },
-    {
-     "id": "calibrate",
-     "title": "Calibrate",
-     "text": "The mount nudges the picture so the app learns which way each axis moves. Do it once per session and after a [[meridian-flip|meridian flip]].",
-     "target": "[data-tour='calibrate']",
-     "tab": "track",
-     "needs": "tracking is running"
-    },
-    {
-     "id": "hold",
-     "title": "Hold position",
-     "text": "Now the app corrects slow drift only. It averages out the [[seeing]] and does not chase it ([[guiding]]).",
-     "target": "[data-tour='hold']",
-     "tab": "track",
-     "needs": "tracking is running"
-    },
-    {
-     "id": "deadband",
-     "title": "Guiding settings",
-     "text": "The [[dead-band|dead band]] and the strength of the pulses are here. The defaults suit most nights.",
-     "target": "[data-tour='guiding-settings']",
-     "tab": "track",
-     "needs": "tracking is running"
-    },
-    {
-     "id": "flip",
-     "title": "Meridian flip",
-     "text": "At the mount's limit the app can flip it, recalibrate and carry on. The [[meridian]] is where the target crosses from east to west.",
-     "target": "[data-tour='flip']",
-     "tab": "aim",
-     "needs": "a mount is connected"
-    },
-    {
-     "id": "lost",
-     "title": "When the target is lost",
-     "text": "Cloud or darkness is called lost within seconds, guiding pauses and the status bar says so. It resumes when the target returns.",
-     "target": ".sbar"
-    }
-   ]
-  },
-  {
-   "id": "many",
-   "title": "Many recordings",
-   "goal": "Bursts, what happens after each, stacking and the limits of the drive.",
-   "needs": "level 1",
-   "steps": [
-    {
-     "id": "bursts",
-     "title": "Bursts",
-     "text": "Repeat a recording on a schedule, for example 100 frames every 30 seconds. Each [[burst]] is another chance at good [[seeing]].",
-     "target": "[aria-label='What to record']",
-     "tab": "record"
-    },
-    {
-     "id": "plan",
-     "title": "Will the drive keep up?",
-     "text": "This line says how big the recording is and after how long the [[ram-buffer|RAM buffer]] is full against the drive's speed.",
-     "target": ".plan",
-     "tab": "record"
-    },
-    {
-     "id": "after",
-     "title": "After each burst",
-     "text": "Keep the video, stack it, stack only or keep the best frames and stack. A trade between disk space and processor time ([[stacking]], [[lucky-imaging|lucky imaging]]).",
-     "target": "[data-tour='after-burst']",
-     "tab": "record"
-    },
-    {
-     "id": "stack",
-     "title": "The stacker",
-     "text": "Stacking runs in a separate low-priority program. Its settings live in More.",
-     "target": "[data-tour='more-stacking']",
-     "tab": "more"
-    },
-    {
-     "id": "files2",
-     "title": "Results",
-     "text": "Files groups recordings by target, camera and setup, and shows stacks as thumbnails.",
-     "target": ".hfiles"
-    }
-   ]
-  },
-  {
-   "id": "calibrated",
-   "title": "Calibrated data",
-   "goal": "Darks, flats, black level and how files and calibration are organised.",
-   "needs": "level 5",
-   "steps": [
-    {
-     "id": "offset",
-     "title": "Black level",
-     "text": "Set the [[offset]] first: a [[dark]] taken at another offset does not fit.",
-     "target": "[data-tour='extra-controls']",
-     "tab": "camera",
-     "needs": "a camera is open"
-    },
-    {
-     "id": "darks",
-     "title": "Darks",
-     "text": "Cap on, the exposure and gain you will use, then capture. Each camera keeps its own dark and the app says what differs from the camera now.",
-     "target": "[data-tour='darks']",
-     "tab": "record"
-    },
-    {
-     "id": "flats",
-     "title": "Flats",
-     "text": "An evenly lit surface or diffuser on the telescope. A [[flat]] belongs to the whole optical train, so take one for each.",
-     "target": "[data-tour='flats']",
-     "tab": "record"
-    },
-    {
-     "id": "folders",
-     "title": "Folders",
-     "text": "Recordings go to a folder per target, camera and setup; darks and flats to a library per camera. The folder names carry the tags.",
-     "target": ".hfiles"
-    },
-    {
-     "id": "tags",
-     "title": "Folder names",
-     "text": "The camera and setup parts of the names can be renamed here. Each folder also has a [[catalog]] naming its dark and flat.",
-     "target": "[data-tour='more-foldernames']",
-     "tab": "more"
-    }
-   ]
-  },
-  {
-   "id": "optics",
-   "title": "Optics in depth",
-   "goal": "What the optical setup is, why the app wants it and where it is used.",
-   "needs": "level 3",
-   "steps": [
-    {
-     "id": "what",
-     "title": "The optical setup",
-     "text": "Focal length, [[barlow]] or [[reducer]] and the camera's [[pixel-size|pixel size]] give the [[image-scale|image scale]]: the arcseconds each pixel covers.",
-     "target": "[data-tour='more-optics']",
-     "tab": "more"
-    },
-    {
-     "id": "why",
-     "title": "Why it matters",
-     "text": "The scale tells the tracker how big the Sun, Moon or planet should look, sizes the outline overlay and goes into the file headers.",
-     "target": "[data-tour='more-optics']",
-     "tab": "more"
-    },
-    {
-     "id": "measured",
-     "title": "Barlow measured",
-     "text": "The app compares the real disc to the expected size and suggests the true factor. A Barlow gives more than its label when the camera sits well behind it.",
-     "target": "[data-tour='more-optics']",
-     "tab": "more"
-    },
-    {
-     "id": "saved",
-     "title": "Saved setups",
-     "text": "Save each train. Applying one switches the optics, the [[profile]] and its dark and flat in one tap ([[optical-setup|optical setup]]).",
-     "target": "[data-tour='more-optics']",
-     "tab": "more"
-    }
-   ]
-  },
-  {
-   "id": "hdr",
-   "title": "HDR and prominences",
-   "goal": "Several exposures in one session, and a mask for the bright disc.",
-   "needs": "levels 3 and 5",
-   "steps": [
-    {
-     "id": "lanes",
-     "title": "HDR lanes",
-     "text": "[[hdr-lanes|HDR lanes]] cycle through several exposures so bright and faint parts are each well exposed: eclipses, the Moon, [[prominence]]s.",
-     "target": "[aria-label='What to record']",
-     "tab": "record"
-    },
-    {
-     "id": "prom",
-     "title": "Prominence view",
-     "text": "The [[coronagraph|coronagraph]] mask blacks out the disc so you can judge the exposure for prominences. Recordings stay raw.",
-     "target": ".tools-toggle"
-    },
-    {
-     "id": "ha",
-     "title": "H-alpha and white light",
-     "text": "The profile ([[h-alpha|H-alpha]] or [[white-light|white light]]) changes the words and what is scored.",
-     "target": ".profile-pick",
-     "tab": "camera",
-     "needs": "a camera is open"
-    }
-   ]
-  },
-  {
-   "id": "planets",
-   "title": "Moon and planets",
-   "goal": "What changes for the Moon and for planets.",
-   "needs": "level 3",
-   "steps": [
-    {
-     "id": "p-profile",
-     "title": "Choose the profile",
-     "text": "Moon and Planet change the target the tracker finds, the expected size and the rate the mount tracks at.",
-     "target": ".profile-pick",
-     "tab": "camera",
-     "needs": "a camera is open"
-    },
-    {
-     "id": "p-region",
-     "title": "A small region",
-     "text": "A planet is a few hundred pixels across: use a small [[region]] for a high [[fps|frame rate]].",
-     "target": "[data-tour='frame-size']",
-     "tab": "camera",
-     "needs": "a camera is open"
-    },
-    {
-     "id": "p-focus",
-     "title": "Focus on a planet",
-     "text": "Focus assist scores the planet's edge and bands. Keep it from [[clipping]]: a white planet scores lower than it should.",
-     "target": "[data-tour='focus']",
-     "tab": "focus",
-     "needs": "a camera is open"
-    }
-   ]
-  },
-  {
-   "id": "eclipse",
-   "title": "An eclipse",
-   "goal": "How the app handles an eclipse of the Sun, and the trace to keep for afterwards.",
-   "steps": [
-    {
-     "id": "mode",
-     "title": "Eclipse mode",
-     "text": "In Auto the app fits the Moon across the Sun and draws it once three fits agree, and a chip on the picture says what it believes and why. Off never does; Force draws from the first fit (a filter, a partial Moon, a test). See [[eclipse-mode|eclipse mode]].",
-     "target": "[data-tour='more-eclipse']",
-     "tab": "more"
-    },
-    {
-     "id": "trace",
-     "title": "Keep the trace",
-     "text": "When an eclipse becomes possible the app starts an [[eclipse-trace|eclipse trace]] by itself: what it saw and believed, once a second, with pictures. Keep it after the eclipse and send it if anything looked wrong. It needs the site and the clock to be right.",
-     "target": "[data-tour='more-eclipse']",
-     "tab": "more"
-    },
-    {
-     "id": "rehearse",
-     "title": "Rehearse",
-     "text": "Practise before the day: with the simulated solar camera open, a rehearsal plays a Moon across the simulated Sun through the real tracker and Moon model, at the pace of a real eclipse or faster. Try a shallow partial one: it is the hardest to see.",
-     "target": "[data-tour='more-eclipse']",
-     "tab": "more"
-    }
-   ]
-  }
- ]
 }

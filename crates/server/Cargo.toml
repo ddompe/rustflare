@@ -52,8 +52,8 @@ extended-description = "Headless web-controlled solar and planetary imaging for 
 section = "science"
 priority = "optional"
 depends = "libc6 (>= 2.35), libusb-1.0-0, python3, curl, ca-certificates"
-# libasi (ZWO cameras and the EAF) is in Debian non-free and Ubuntu multiverse; bluez is for a Bluetooth mount; avahi-daemon gives the <name>.local address
-recommends = "libasi, bluez, avahi-daemon"
+# libasi (ZWO cameras and the EAF) is in Debian non-free and Ubuntu multiverse; bluez is for a Bluetooth mount; avahi-daemon gives the <name>.local address; astrometry.net is the plate solver (its index files are downloaded from More, Plate solving)
+recommends = "libasi, bluez, avahi-daemon, astrometry.net"
 maintainer-scripts = "../../packaging/"
 conf-files = ["/etc/default/rustflare"]
 assets = [
