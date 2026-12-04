@@ -440,6 +440,7 @@ impl Drop for AsiCam {
 }
 
 impl Camera for AsiCam {
+    fn halt_stream(&mut self) { self.stop_stream() }
     fn bayer(&self) -> Option<rustflare_core::BayerPattern> { self.bayer_pattern() }
 
     fn info(&self) -> CameraInfo { info_of(&self.prop) }

@@ -86,6 +86,7 @@ impl Camera for PoaCam {
         }
     }
 
+    fn halt_stream(&mut self) { self.stop_stream() }
     fn bayer(&self) -> Option<rustflare_core::BayerPattern> {
         use playerone_sdk::BayerPattern as B;
         let p = self.cam.properties();

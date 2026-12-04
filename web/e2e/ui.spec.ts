@@ -65,7 +65,7 @@ test('Go to Sun: needs a site, asks for confirmation, ends with solar tracking o
   const dialog = page.getByRole('alertdialog', { name: 'Go to the Sun' })
   await expect(dialog).toBeVisible()
   await dialog.getByRole('button', { name: 'Go to Sun' }).click()
-  await expect(page.getByText(/Going to the Sun/)).toBeVisible()
+  await expect(page.getByText(/Going to the Sun/).first()).toBeVisible()
   await expect.poll(async () => (await (await page.request.get('/api/status')).json()).mount.tracking, { timeout: 15_000 }).toBe(true)
 })
 
@@ -153,9 +153,8 @@ test('Prominence view toggles from the live view tools', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('tab', { name: /^Camera/ }).click() // the picture tools sit on the picture of the Camera tab
   await expect.poll(async () => !!(await (await page.request.get('/api/status')).json()).sun, { timeout: 10_000 }).toBe(true).catch(() => {})
-  await page.getByRole('button', { name: 'Picture tools' }).click()
-  const btn = page.getByRole('group', { name: 'Picture tools' }).getByRole('button', { name: 'Prominence' })
-  if (await btn.isDisabled()) test.skip(true, 'the simulator scene has no Sun in view')
+  const btn = page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('button', { name: 'Prominence' })
+  if ((await btn.getAttribute('aria-disabled')) === 'true') test.skip(true, 'the simulator scene has no Sun in view')
   await btn.click()
   await expect.poll(async () => (await (await page.request.get('/api/status')).json()).coronagraph.enabled).toBe(true)
   await expect(btn).toHaveAttribute('aria-pressed', 'true') // the UI follows the server
@@ -815,8 +814,7 @@ test('auto-stretch is a button on the live view and stays in step with More > Di
   await page.request.put('/api/preview', { data: { stretch: false } })
   await page.goto('/')
   await page.getByRole('tab', { name: /^Camera/ }).click()
-  await page.getByRole('button', { name: 'Picture tools' }).click()
-  const btn = page.getByRole('group', { name: 'Picture tools' }).getByRole('button', { name: 'Stretch' })
+  const btn = page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('button', { name: 'Stretch' })
   await expect(btn).toHaveAttribute('aria-pressed', 'false')
   await btn.click()
   await expect(btn).toHaveAttribute('aria-pressed', 'true')
@@ -826,7 +824,6 @@ test('auto-stretch is a button on the live view and stays in step with More > Di
   await expect(page.getByRole('switch', { name: 'Auto-stretch' })).toBeChecked()
   await page.getByRole('switch', { name: 'Auto-stretch' }).uncheck()
   await page.getByRole('tab', { name: /^Camera/ }).click()
-  await page.getByRole('button', { name: 'Picture tools' }).click()
   await expect(btn).toHaveAttribute('aria-pressed', 'false')
   await expect.poll(stretch).toBe(false)
 })

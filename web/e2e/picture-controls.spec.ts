@@ -1,0 +1,201 @@
+import { expect, Page, test } from '@playwright/test'
+import { resetSimulators } from './reset'
+
+// Controls on the picture (docs/project/proposal-picture-controls.md): the slew pad, the Go to card, one card at a time, the mode switch and
+// the record control. On the simulators.
+
+const noonSite = () => {
+  const utcH = (Date.now() % 86_400_000) / 3_600_000
+  const lon = (((11 - utcH) * 15 + 180) % 360 + 360) % 360 - 180
+  return { latitude: 20, longitude: lon }
+}
+const status = async (page: Page) => (await (await page.request.get('/api/status')).json()) as { goto: unknown }
+
+test.describe('Controls on the picture', () => {
+  test.beforeEach(async ({ page }) => { await resetSimulators(page) })
+  test.afterEach(async ({ page }) => {
+    await page.request.post('/api/mount/stop')
+    await page.request.put('/api/profile', { data: { id: 'sun_ha' } })
+    await page.request.put('/api/ui', { data: { key: 'ui.tab', value: 'camera' } })
+    await page.request.post('/api/notices/ack', { data: {} })
+  })
+
+  test('the slew pad is on the picture on every tab, closes with Close and Escape, and the Aim tab points to it', async ({ page }) => {
+    await page.goto('/')
+    const chip = page.getByRole('button', { name: 'Slew pad' })
+    await expect(chip).toBeVisible()
+    await chip.click()
+    const card = page.getByRole('dialog', { name: 'Slew pad' })
+    await expect(card).toBeVisible()
+    await expect(card.getByRole('button', { name: 'STOP' })).toBeVisible()
+    await expect(card.getByRole('button', { name: 'North: hold to move' })).toBeEnabled()
+    await card.getByRole('button', { name: 'Close' }).click()
+    await expect(card).toBeHidden()
+    await chip.click()
+    await expect(card).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(card).toBeHidden()
+    await page.getByRole('tab', { name: /^Aim/ }).click()
+    await expect(page.getByRole('button', { name: 'Slew pad', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Open the slew pad' }).click()
+    await expect(card).toBeVisible()
+  })
+
+  test('only one card is open on the picture: opening the plate solve card closes the slew pad', async ({ page }) => {
+    await page.request.put('/api/profile', { data: { id: 'moon' } })
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Slew pad' }).click()
+    await expect(page.getByRole('dialog', { name: 'Slew pad' })).toBeVisible()
+    await page.getByTestId('solve-open').click()
+    await expect(page.getByTestId('solve-card')).toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Slew pad' })).toBeHidden()
+  })
+
+  test('a Go to shows its card with where it goes and how far is left; Close keeps the rail icon with its distance; STOP ends it', async ({ page }) => {
+    test.setTimeout(60_000)
+    expect((await page.request.put('/api/site', { data: noonSite() })).ok()).toBe(true)
+    await page.goto('/')
+    expect((await page.request.post('/api/mount/goto', { data: { target: 'sun', confirm: true, allow_unsynced_clock: true, allow_below_horizon: false } })).ok()).toBe(true)
+    const card = page.getByRole('dialog', { name: 'Go to' })
+    await expect(card).toBeVisible({ timeout: 10_000 })
+    await expect(card).toContainText('Going to the Sun')
+    await expect(card.getByText('Left')).toBeVisible()
+    await expect(card.getByRole('button', { name: 'STOP' })).toBeVisible()
+    // Close hides the card, the Go to goes on, a chip stays
+    await card.getByRole('button', { name: 'Close' }).click()
+    await expect(card).toBeHidden()
+    expect((await status(page)).goto).not.toBeNull()
+    const chip = page.getByTestId('goto-open')
+    await expect(chip).toHaveAttribute('aria-pressed', 'false')
+    await expect(chip.locator('.rail-badge')).toBeVisible()
+    await chip.click()
+    await expect(card).toBeVisible()
+    await card.getByRole('button', { name: 'STOP' }).click()
+    await expect.poll(async () => (await status(page)).goto, { timeout: 10_000 }).toBeNull()
+  })
+
+  test('the mode switch is beside the record button on every tab, and Snap is only there in video mode', async ({ page }) => {
+    await page.goto('/')
+    await page.evaluate(() => localStorage.removeItem('rf.exposureMode'))
+    await page.reload()
+    const mode = page.getByRole('radiogroup', { name: 'Exposure mode' })
+    await expect(mode).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Snap', exact: true })).toBeVisible()
+    await mode.getByRole('radio', { name: 'Long exposure' }).click()
+    await expect(page.getByRole('button', { name: 'Snap', exact: true })).toHaveCount(0)
+    await page.getByRole('tab', { name: /^Aim/ }).click()
+    await expect(mode).toBeVisible()
+    await mode.getByRole('radio', { name: 'Video' }).click()
+    await expect(page.getByRole('button', { name: 'Snap', exact: true })).toBeVisible()
+  })
+
+  test('the rail is left of the picture on every tab; Go to and Focus are always there and grey out, with their reason, without a mount or a focuser', async ({ page }, info) => {
+    await page.request.post('/api/mount/disconnect')
+    await page.goto('/')
+    const rail = page.getByRole('navigation', { name: 'Picture panels and tools' })
+    await expect(rail).toBeVisible()
+    const live = (await page.locator('.live').boundingBox())!
+    expect((await rail.boundingBox())!.x + (await rail.boundingBox())!.width, 'the rail is outside the picture').toBeLessThanOrEqual(live.x + 1)
+    const goto = page.getByTestId('goto-open')
+    // the rail scrolls when it is taller than its room (a phone in portrait): an arrow says so
+    if (info.project.name === 'phone') {
+      await expect(rail.getByRole('button', { name: /More below/ })).toBeVisible()
+      await rail.getByRole('button', { name: /More below/ }).click()
+      await expect(rail.getByRole('button', { name: /More above/ })).toBeVisible({ timeout: 3000 })
+    }
+    await goto.scrollIntoViewIfNeeded()
+    await expect(goto).toHaveAttribute('aria-disabled', 'true')
+    await goto.click({ force: true })
+    await expect(rail.getByRole('status')).toContainText('Connect the mount')
+    const focus = page.getByTestId('focus-open')
+    await focus.scrollIntoViewIfNeeded()
+    await expect(focus).toHaveAttribute('aria-disabled', 'true')
+    await focus.click({ force: true })
+    await expect(rail.getByRole('status')).toContainText('No focuser')
+    for (const t of ['Aim', 'Track', 'Record', 'More']) {
+      await page.getByRole('tab', { name: new RegExp('^' + t) }).click()
+      await expect(rail).toBeVisible()
+    }
+  })
+
+  test('a card can be dragged over the stage, outside the picture box, never over the panel or the tab bar, and is kept after a reload', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await page.goto('/')
+    await page.evaluate(() => localStorage.removeItem('rf.cardpos.slew'))
+    await page.reload()
+    await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
+    const card = page.getByRole('dialog', { name: 'Slew pad' })
+    await expect(card).toBeVisible()
+    const stage = (await page.locator('.stage').boundingBox())!
+    const live = (await page.locator('.live').boundingBox())!
+    const head = (await card.locator('.solve-head').boundingBox())!
+    // far past the stage's left edge and top: it is stopped at the edge of the stage
+    await page.mouse.move(head.x + 40, head.y + head.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(stage.x - 400, stage.y - 400, { steps: 8 })
+    await page.mouse.up()
+    const box = (await card.boundingBox())!
+    expect(box.x).toBeGreaterThanOrEqual(stage.x - 1)
+    expect(box.y).toBeGreaterThanOrEqual(stage.y - 1)
+    expect(box.x, 'the stage is at least as wide as the picture box').toBeLessThanOrEqual(live.x + 1)
+    const panel = (await page.locator('.panel').boundingBox())!
+    const tabs = (await page.locator('.tabs').boundingBox())!
+    const hit = (r: { x: number; y: number; width: number; height: number }) => box.x < r.x + r.width && box.x + box.width > r.x && box.y < r.y + r.height && box.y + box.height > r.y
+    expect(hit(panel), 'the card does not cover the panel').toBe(false)
+    expect(hit(tabs), 'the card does not cover the tab bar').toBe(false)
+    // the panel and the tab bar are drawn above anything on the stage
+    const top = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.panel, .tabs') != null, { x: panel.x + 20, y: panel.y + 20 })
+    expect(top).toBe(true)
+    await page.reload()
+    await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
+    const again = (await page.getByRole('dialog', { name: 'Slew pad' }).boundingBox())!
+    expect(Math.abs(again.x - box.x)).toBeLessThan(2)
+  })
+
+  test('the record button is still while nothing records (also in Long mode), and Region steps out of Hide controls', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('radio', { name: 'Long exposure' }).click()
+    await page.waitForTimeout(2500)
+    const glyph = page.locator('.quick-rec .rec-glyph')
+    await expect(glyph).toBeVisible()
+    await expect(glyph).not.toHaveClass(/pulse/)
+    await expect(glyph.locator('circle[stroke-dasharray]')).toHaveCount(0)
+    await page.getByRole('radio', { name: 'Video' }).click()
+    await page.getByRole('button', { name: 'Hide controls' }).click()
+    await expect(page.locator('.tabs')).toBeHidden()
+    await page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('button', { name: 'Region…' }).click()
+    await expect(page.getByTestId('region-panel')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Hide controls' })).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+  })
+
+  test('no word on the rail overflows its icon', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 }) // tall enough for the words
+    await page.goto('/')
+    // the wide fonts of other systems (a Raspberry Pi's DejaVu, Windows' Verdana) are what overflowed first
+    await page.addStyleTag({ content: '* { font-family: Verdana, "DejaVu Sans", sans-serif !important; letter-spacing: .02em !important }' })
+    await expect(page.locator('.rail-label').first()).toBeVisible()
+    const bad = await page.evaluate(() => [...document.querySelectorAll('.rail-label')].filter((e) => (e as HTMLElement).scrollWidth > (e as HTMLElement).clientWidth + 0.5).map((e) => e.textContent))
+    expect(bad).toEqual([])
+  })
+
+  test('a chip can be discarded, and comes back when its condition ends and happens again', async ({ page }) => {
+    await page.request.put('/api/mount/auto-site-time', { data: { enabled: false } })
+    await page.goto('/')
+    await page.evaluate(() => sessionStorage.removeItem('rf.chipsGone'))
+    await page.request.post('/api/debug/sim-mount-clock', { data: { time_offset_s: 600, latitude_deg: 40, longitude_east_deg: -105 } })
+    const chip = page.locator('.chip.notes')
+    await expect(chip).toBeVisible()
+    await page.getByRole('button', { name: 'Hide the notes chip' }).click()
+    await expect(chip).toHaveCount(0)
+    await page.reload()
+    await expect(page.locator('.chips-wrap .chip.notes')).toHaveCount(0) // still discarded after a reload
+    // the condition ends and happens again: the chip is back
+    await page.request.post('/api/mount/sync-site-time')
+    await expect.poll(async () => page.evaluate(() => sessionStorage.getItem('rf.chipsGone')), { timeout: 15_000 }).toBe('[]')
+    await page.request.post('/api/debug/sim-mount-clock', { data: { time_offset_s: 600, latitude_deg: 40, longitude_east_deg: -105 } })
+    await expect(page.locator('.chip.notes')).toBeVisible({ timeout: 15_000 })
+    await page.request.post('/api/mount/sync-site-time')
+    await page.request.put('/api/mount/auto-site-time', { data: { enabled: true } })
+  })
+})

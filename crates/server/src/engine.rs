@@ -111,6 +111,9 @@ struct GotoState {
     /// The Moon or planet it goes to (None for the Sun, which does not move enough to matter), and how many times it has been sent again.
     body: Option<rustflare_tracking::bodies::Body>,
     attempt: u8,
+    /// Where the mount pointed when it was sent, and where it was sent (the target's place then): for the card on the picture.
+    from: Option<(f64, f64)>,
+    to: (f64, f64),
 }
 
 /// After a Go to to the Moon or a planet: how far (arcseconds) the mount's own reading may be from where the target is now before it is sent again,
@@ -220,6 +223,12 @@ pub enum Command {
     SetRoi { fraction: Option<f64>, region: Option<rustflare_core::Roi> },
     /// The camera's hardware binning (1, 2, 3 or 4 where it accepts them). Reads out the whole sensor again; not while recording.
     SetBinning { bin: u32 },
+    /// Long exposure mode: the camera exposes only when asked (`Expose`), not continuously. Refused while tracking or guiding runs (they need the live picture).
+    SetManualExposure { enabled: bool },
+    /// One exposure at the current settings, shown on the live view and kept as the picture a plate solve uses. Needs manual exposure on.
+    Expose,
+    /// Saves the picture the last exposure gave (no new exposure), as FITS or PNG.
+    SaveLastExposure { format: Option<String> },
     /// Opt-in session log (JSON lines plus small frames) for regression fixtures.
     SetSessionLog { enabled: bool, frame_every_s: Option<f64> },
     /// Disc frame plus a `factor` times longer exposure for prominences, and their composite.
@@ -668,6 +677,7 @@ pub struct Engine {
     solver_installed: Vec<crate::solverdata::Installed>,
     solve_job: Option<solve::SolveJob>,
     last_solve: Option<solve::SolvedPosition>,
+    exposure_astrometry: Option<solve::ExposureAstrometry>,
     mount_poll_failures: u32,
     site: Option<Site>,
     guide_params: GuideParams,
@@ -803,6 +813,9 @@ pub struct Engine {
     last_frame: Option<Frame>,
     /// When the last frame came (or the camera was opened): a camera that sends none for twice the exposure and ten seconds has failed.
     frame_wait: Instant,
+    /// Manual (long) exposure: the live loop waits for `Expose` instead of exposing all the time.
+    manual_exposure: bool,
+    expose_pending: bool,
     /// When `last_frame` was taken: it is refreshed at most twice a second (a 5.7 MB copy), which is plenty for snapshots and flats.
     last_frame_saved: Instant,
     /// Counts analyses, to run the Sun detector now and then while the tracker is on.
@@ -934,6 +947,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         solver_installed: Vec::new(),
         solve_job: None,
         last_solve: None,
+        exposure_astrometry: None,
         mount_poll_failures: 0,
         site: crate::config::read(storage.config_file()).get("site").and_then(|v| serde_json::from_value(v.clone()).ok()),
         goto: None,
@@ -1032,6 +1046,8 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_mean: 0.0,
         last_frame: None,
         frame_wait: Instant::now(),
+        manual_exposure: false,
+        expose_pending: false,
         last_frame_saved: Instant::now(),
         analysis_n: 0,
         optics: rustflare_config_optics(&storage),
@@ -1164,6 +1180,15 @@ impl Engine {
                 }
                 continue;
             }
+            // Manual exposure: nothing is exposed until `Expose` (tracking, guiding, autofocus and recordings need frames and run as usual)
+            if self.manual_exposure && !self.expose_pending && matches!(self.job, Job::Idle) && self.tracker.is_none() && matches!(self.guide, GuideState::Off) && self.autofocus.is_none() && self.rehearsal.is_none() {
+                match rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(r) => self.dispatch(r),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return self.shutdown(),
+                }
+                continue;
+            }
             // Wait for a frame in one-second slices, so commands (a mount STOP, a new exposure) are served within a second while a long exposure runs;
             // the camera only counts as failed when no frame has come for twice the exposure and ten seconds. The slice must stay well above the time a
             // frame takes to come over the cable: the Player One SDK answers "operation failed" when a wait ends in the middle of a transfer (seen with
@@ -1172,11 +1197,18 @@ impl Engine {
                 Err(Error::Timeout) if self.frame_wait.elapsed() < Duration::from_secs_f64((self.exposure() / 1e6) * 2.0 + 10.0) => {}
                 Ok(mut frame) => {
                     self.frame_wait = Instant::now();
+                    let was_manual = self.expose_pending;
                     frame.bayer = self.camera.as_ref().and_then(|c| c.bayer());
                     if let Some(c) = self.status.camera.as_mut() {
                         c.bayer = frame.bayer.map(|b| b.name());
                     }
-                    self.on_frame(frame)
+                    self.on_frame(frame);
+                    if was_manual {
+                        // one picture per trigger: the camera stops exposing until the next one
+                        self.expose_pending = false;
+                        if let Some(c) = self.camera.as_mut() { c.halt_stream(); }
+                        self.publish();
+                    }
                 }
                 Err(e) => self.camera_failed(e),
             }
@@ -1356,6 +1388,7 @@ impl Engine {
         }
         if st.slewing == Some(false) && (moved || started.elapsed() > Duration::from_secs(8)) {
             if self.goto_second_look() {
+                self.publish(); // the card on the picture shows the second step
                 return;
             }
             let Some(m) = self.mount.as_mut() else { self.goto = None; return };
@@ -1392,6 +1425,7 @@ impl Engine {
             self.mount_tracking = false;
             if let Some(g) = self.goto.as_mut() {
                 g.attempt += 1;
+                g.to = (ra, dec);
                 g.moved = false;
                 g.started = Instant::now();
                 g.last_check = Instant::now();
@@ -1755,6 +1789,8 @@ impl Engine {
         self.refresh_optics();
         self.refresh_solver_status(false);
         self.refresh_ntp(false);
+        let (manual, exposing) = (self.manual_exposure, self.expose_pending);
+        if let Some(c) = self.status.camera.as_mut() { c.manual_exposure = manual; c.exposing = exposing; }
         {
             let (dark_name, flat_name) = { let s = self.flat.lock().unwrap(); (s.dark_name.clone(), s.name.clone()) };
             let now = self.cal_key();
@@ -1854,7 +1890,16 @@ impl Engine {
                 SkyTarget { id: b.id(), name: b.name(), altitude_deg: alt, azimuth_deg: az, ra_hours: ra, dec_deg: dec }
             }).collect()
         }).unwrap_or_default();
-        self.status.goto = self.goto.as_ref().map(|g| GotoStatus { target: g.target, phase: if g.moved { "slewing" } else { "starting" } });
+        self.status.goto = self.goto.as_ref().map(|g| GotoStatus {
+            target: g.target,
+            phase: if g.moved { "slewing" } else { "starting" },
+            ra_hours: g.to.0,
+            dec_deg: g.to.1,
+            from_ra_hours: g.from.map(|f| f.0),
+            from_dec_deg: g.from.map(|f| f.1),
+            distance_deg: self.mount_pointing.map(|((ra, dec), _)| rustflare_tracking::solar::angular_separation_deg(ra, dec, g.to.0, g.to.1)),
+            attempt: g.attempt,
+        });
         self.status.startup = StartupStatus {
             enabled: self.startup.enabled,
             camera: self.startup.camera.as_ref().map(|(d, id)| format!("{d} {id}")),
@@ -2582,6 +2627,43 @@ impl Engine {
                 self.refresh_roi();
                 Ok(json!({ "width": roi.width, "height": roi.height, "x": roi.x, "y": roi.y }))
             }
+            Command::SetManualExposure { enabled } => {
+                let cam_open = self.camera.is_some();
+                if enabled && cam_open && (self.tracker.is_some() || !matches!(self.guide, GuideState::Off)) {
+                    return Err("tracking and guiding need the live picture: stop tracking first, then use long exposures".into());
+                }
+                self.manual_exposure = enabled && cam_open;
+                self.expose_pending = false;
+                self.last_frame = None; // the picture of the last exposure is what a plate solve and Save use: not one from the live view before
+                if let Some(c) = self.camera.as_mut() { c.halt_stream(); }
+                self.frame_wait = Instant::now();
+                Ok(json!({ "manual_exposure": self.manual_exposure }))
+            }
+            Command::SaveLastExposure { format } => {
+                if !self.manual_exposure { return Err("this saves the picture of the last exposure: choose Long mode and press Expose first".into()); }
+                let fits = match format.as_deref() {
+                    None | Some("fits") => true,
+                    Some("png") => false,
+                    Some(o) => return Err(format!("unknown format {o} (use fits or png)")),
+                };
+                let frame = self.last_frame.clone().ok_or("no picture yet: press Expose first")?;
+                self.require_capture_ready()?;
+                self.job = Job::Single { stem: self.new_stem("exposure", None), fits };
+                self.set_capture("single", "saving the last exposure", None);
+                let mean = frame.mean_fraction();
+                self.step_job(frame, mean);
+                Ok(json!({}))
+            }
+            Command::Expose => {
+                if self.camera.is_none() { return Err("no camera open".into()); }
+                if !self.manual_exposure { return Err("long exposure mode is off: the camera is exposing all the time".into()); }
+                if !matches!(self.job, Job::Idle) { return Err("a recording is running".into()); }
+                if self.expose_pending { return Ok(json!({ "exposing": true })); }
+                if let Some(c) = self.camera.as_mut() { c.halt_stream(); } // a fresh exposure, started now
+                self.expose_pending = true;
+                self.frame_wait = Instant::now();
+                Ok(json!({ "exposing": true }))
+            }
             Command::SetBinning { bin } => {
                 self.require_idle()?;
                 self.require_not_flats()?;
@@ -2751,6 +2833,10 @@ impl Engine {
                 self.stop_guiding_quietly();
                 let st = SiteTime { latitude_deg: site.latitude, longitude_east_deg: site.longitude, unix_secs: now as i64, utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60 };
                 let m = self.mount.as_mut().ok_or("no mount connected")?;
+                let from = match self.mount_pointing {
+                    Some((p, at)) if at.elapsed() < Duration::from_secs(10) => Some(p),
+                    _ => m.equatorial().ok().flatten(),
+                };
                 m.set_site_time(&st).map_err(s)?;
                 m.goto_equatorial(ra, dec).map_err(s)?;
                 self.mount_tracking = false; // the mount stops for the slew; tracking is switched on at arrival
@@ -2758,7 +2844,7 @@ impl Engine {
                     self.planet_target = Some(b); // the planet profile's flip follows this one
                     let _ = crate::config::set(self.storage.config_file(), "planet_target", json!(b.id()));
                 }
-                self.goto = Some(GotoState { started: Instant::now(), moved: false, last_check: Instant::now(), target: id, rate, body, attempt: 0 });
+                self.goto = Some(GotoState { started: Instant::now(), moved: false, last_check: Instant::now(), target: id, rate, body, attempt: 0, from, to: (ra, dec) });
                 self.sync_ha_ref = Some(hour_angle_wrapped(rustflare_tracking::solar::local_sidereal_hours(now, site.longitude), ra)); // the side the mount takes for this target
                 self.event("goto", json!({ "target": id, "ra_hours": ra, "dec_deg": dec, "altitude_deg": alt }));
                 Ok(json!({ "target": id, "ra_hours": ra, "dec_deg": dec, "altitude_deg": alt }))
@@ -3484,6 +3570,8 @@ impl Engine {
         if let Some(c) = self.status.camera.as_mut() {
             c.usb = usb.map(|speed_mbps| crate::status::UsbLinkStatus { speed_mbps, slow: crate::storage::usb_link_is_slow(&c.name, speed_mbps) });
         }
+        self.manual_exposure = false;
+        self.expose_pending = false;
         self.camera = Some(cam);
         self.cooler_warmup = None;
         self.refresh_roi();
@@ -5455,7 +5543,7 @@ impl Engine {
             Job::Single { stem, fits } => {
                 let path = stem.with_extension(if fits { "fits" } else { "png" });
                 let ctl = |id: &str| self.status.camera.as_ref().and_then(|c| c.controls.iter().find(|c| c.id == id)).map(|c| c.value);
-                let meta = rustflare_capture::FitsMeta { instrument: self.status.camera.as_ref().map(|c| c.name.clone()), exposure_us: ctl(CTRL_EXPOSURE_US), gain: ctl("gain"), object: crate::status::profile_object(self.status.profile), sensor_temp_c: self.sensor_temps().0, set_temp_c: self.sensor_temps().1, comments: vec![] };
+                let meta = rustflare_capture::FitsMeta { instrument: self.status.camera.as_ref().map(|c| c.name.clone()), exposure_us: ctl(CTRL_EXPOSURE_US), gain: ctl("gain"), object: crate::status::profile_object(self.status.profile), sensor_temp_c: self.sensor_temps().0, set_temp_c: self.sensor_temps().1, comments: self.astrometry_comments(&frame), wcs: self.astrometry_wcs(&frame) };
                 let gains = { let c = self.colour.lock().unwrap(); match c.mode { "off" => [1.0; 3], "manual" => [c.r, 1.0, c.b], _ => frame.bayer.map(|p| rustflare_capture::debayer::auto_white_balance(&frame, p)).unwrap_or([1.0; 3]) } };
                 let r = std::fs::create_dir_all(path.parent().unwrap()).map_err(s).and_then(|_| {
                     if fits {
@@ -5539,6 +5627,7 @@ impl Engine {
                 sensor_temp_c: self.sensor_temps().0,
                 set_temp_c: self.sensor_temps().1,
                 comments: vec![format!("flat applied to preview only: {}", if self.status.flats.applied { "yes" } else { "no" }), "frames are raw".into()],
+                wcs: None,
             };
             let spec = BurstSpec { stem: stem.clone(), format: job.format, instrument, max_file_bytes: job.max_file, fits_meta };
             if self.plan_burst(&mut job) {
@@ -6572,6 +6661,42 @@ mod roi_tests {
 
     /// Binning through the real engine and the simulator: the picture follows, the scale follows, the sensor stays the same size, tracking starts over,
     /// and a binning the camera does not list is refused.
+    #[tokio::test]
+    async fn manual_exposure_takes_one_picture_per_trigger_and_not_continuously() {
+        let (h, dir) = engine();
+        assert!(h.call(Command::Expose).await.unwrap_err().contains("no camera"));
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        assert!(h.call(Command::Expose).await.unwrap_err().contains("exposing all the time"));
+        let frames = |h: &Handle| h.status.borrow().camera.as_ref().map(|c| c.frames).unwrap_or(0);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(frames(&h) > 0, "continuous by default");
+        h.call(Command::SetManualExposure { enabled: true }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let n = frames(&h);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert_eq!(frames(&h), n, "nothing is exposed until asked");
+        assert!(h.status.borrow().camera.as_ref().unwrap().manual_exposure);
+        h.call(Command::Expose).await.unwrap();
+        let t0 = Instant::now();
+        while frames(&h) == n && t0.elapsed() < Duration::from_secs(5) { tokio::time::sleep(Duration::from_millis(50)).await; }
+        assert_eq!(frames(&h), n + 1, "one picture for one trigger");
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert_eq!(frames(&h), n + 1, "and then it stops again");
+        // the picture of the last exposure can be saved, without exposing again
+        let n_before = frames(&h);
+        h.call(Command::SaveLastExposure { format: None }).await.unwrap();
+        assert_eq!(frames(&h), n_before, "saving does not expose");
+        let mut found = false;
+        fn walk(d: &std::path::Path, found: &mut bool) { if let Ok(rd) = std::fs::read_dir(d) { for e in rd.flatten() { let p = e.path(); if p.is_dir() { walk(&p, found) } else if p.extension().is_some_and(|x| x == "fits") && p.to_string_lossy().contains("exposure") { *found = true } } } }
+        walk(&dir, &mut found);
+        assert!(found, "a FITS file of the exposure is on disk");
+        assert!(!h.status.borrow().camera.as_ref().unwrap().exposing);
+        h.call(Command::SetManualExposure { enabled: false }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(frames(&h) > n + 1, "continuous again");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[tokio::test]
     async fn binning_changes_the_picture_and_the_scale_and_is_refused_when_not_listed() {
         let (h, dir) = engine();

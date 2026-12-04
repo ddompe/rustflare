@@ -6,6 +6,9 @@ import { clipping, isSun, noun, profileOf } from '../profile'
 import { AFTER_MODE_NAME } from '../vocab'
 import { clockNote, clockShort, sendReason } from '../mountclock'
 import { Saved, sizeText } from '../saved'
+import { RecordGlyph } from './RecordButton'
+import { ModeSwitch, useExposureProgress } from './LongExposure'
+import { useExposureMode } from '../exposureMode'
 
 export type TabId = 'camera' | 'focus' | 'aim' | 'track' | 'record' | 'more'
 
@@ -88,6 +91,11 @@ function keepText(status: Status): { text: string; warn: boolean } {
 
 /** The one Start button: always visible when the camera is open and idle, and says what one tap will do. */
 export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpen, noQuick, setup, saved, onSavedOpen, onSavedDismiss }: { status: Status | null; goto: (t: TabId, focus?: string) => void; onStop: () => void; hideRec?: boolean; hide?: string[]; /** the Mount time and place section on Aim is open: it has the Send control */ clockOpen?: boolean; noQuick?: boolean; /** the collapsed set-up chip, shown with the other chips */ setup?: React.ReactNode; /** what the last recording saved: a note for a few minutes, with the way to it */ saved?: Saved | null; onSavedOpen?: () => void; onSavedDismiss?: () => void }) {
+  const [mode] = useExposureMode()
+  const expProgress = useExposureProgress(status)
+  const exposing = !!status?.camera?.exposing
+  const longExpose = mode === 'long' && !!status?.camera?.manual_exposure
+  const expSeconds = status?.camera?.controls.find((c) => c.id === 'exposure_us')?.value
   const quick = !!status?.camera && status.capture.state === 'idle' && !status.capture.paused && !noQuick
   const [qerr, setQerr] = useState('')
   const quickCall = (path: string, body?: unknown) => { setQerr(''); api('POST', path, body).catch((e: Error) => setQerr(e.message)) }
@@ -97,7 +105,20 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
     ...notesFor(status),
     ...(saved ? [{ key: 'saved', text: `Saved ${saved.name}${saved.size != null ? ` · ${sizeText(saved.size)}` : ''}${saved.early ? ' · stopped early' : ''}.`, short: `Saved ${saved.name}`, word: 'saved', level: 'info' as const, saved: true } as NoteSpec] : []),
   ].filter((x) => !hide.includes(x.key))
+  // a chip can be discarded; it comes back when its condition has ended and happens again, or (the notes chip) when a different note arrives
+  const [gone, setGone] = useState<string[]>(() => { try { return JSON.parse(sessionStorage.getItem('rf.chipsGone') ?? '[]') } catch { return [] } })
+  const noteSig = 'notes:' + notes.map((n) => n.key).sort().join(',')
+  const live = [...chips.map((x) => x.key), ...(notes.length ? [noteSig] : [])]
+  useEffect(() => {
+    // forget what no longer shows, so it can be seen again next time
+    if (!status) return
+    const keep = gone.filter((g) => live.includes(g))
+    if (keep.length !== gone.length) { setGone(keep); sessionStorage.setItem('rf.chipsGone', JSON.stringify(keep)) }
+  }, [live.join('|'), !!status]) // eslint-disable-line react-hooks/exhaustive-deps
+  const discard = (key: string) => { const next = [...gone, key]; setGone(next); sessionStorage.setItem('rf.chipsGone', JSON.stringify(next)); setSheet(false) }
   const [sheet, setSheet] = useState(false)
+  const shownChips = chips.filter((x) => !gone.includes(x.key))
+  const showNotes = notes.length > 0 && !gone.includes(noteSig)
   const box = useRef<HTMLElement>(null)
   const noteBtn = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -108,7 +129,7 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
     document.addEventListener('keydown', esc)
     return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc) }
   }, [sheet])
-  useEffect(() => { if (sheet && notes.length === 0) setSheet(false) }, [sheet, notes.length])
+  useEffect(() => { if (sheet && !showNotes) setSheet(false) }, [sheet, showNotes])
   const [sending, setSending] = useState(false)
   const c = status?.capture
   const recording = !!c && c.state !== 'idle' && !hideRec
@@ -122,25 +143,27 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
   return (
     <div className="strip">
       <span className="sr-only" role="status" aria-live="polite">{alerts}</span>
-      {!!status?.camera && (chips.length > 0 || notes.length > 0 || !!setup) && (
+      {!!status?.camera && (shownChips.length > 0 || showNotes || !!setup) && (
         <div className="chips-wrap">
           <ul className="chips" aria-label="Warnings and notes">
             {!!setup && <li>{setup}</li>}
-            {chips.map((x) => (
-              <li key={x.key}>
+            {shownChips.map((x) => (
+              <li key={x.key} className="chip-item">
                 <button type="button" className={`chip ${x.tone} ${x.key}`} title={x.title} onClick={() => goto(x.tab)}>
                   <ToneIcon tone={x.tone} />
                   {x.value && <span className="cv">{x.value}</span>}
                   <span className="cl">{x.label}</span>
                 </button>
+                <button type="button" className="chip-x" aria-label={`Hide the ${x.key.replace(/_/g, ' ')} chip`} title="Discard this (it comes back if it happens again)" onClick={() => discard(x.key)}>×</button>
               </li>
             ))}
-            {notes.length > 0 && (
-              <li ref={box as React.RefObject<HTMLLIElement>}>
+            {showNotes && (
+              <li ref={box as React.RefObject<HTMLLIElement>} className="chip-item">
                 <button ref={noteBtn} type="button" className={`chip ${noteLevel} notes`} aria-expanded={sheet} aria-controls="notes-sheet" onClick={() => setSheet(!sheet)}>
                   <ToneIcon tone={noteLevel} />
                   <span className="cl">{noteLabel}</span>
                 </button>
+                <button type="button" className="chip-x" aria-label="Hide the notes chip" title="Discard (a new note brings it back)" onClick={() => discard(noteSig)}>×</button>
                 {sheet && notes.length > 0 && (
             <div className="notes-sheet" id="notes-sheet" role="region" aria-label="Notes">
               <ul>
@@ -168,11 +191,26 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
       {qerr && <div className="err" role="alert">{qerr}</div>}
       {quick && keep && (
         <div className="quick" role="group" aria-label="Quick capture">
-          <button type="button" className={`quick-rec ${keep.warn && !calibrating ? 'warn' : ''}`} disabled={calibrating} aria-describedby={calibrating ? 'start-why' : undefined} onClick={startQuick}>
-            <span className="qr-main"><svg className="qr-play" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true"><path d="M2.5 1.5v9l8-4.5z" fill="currentColor" /></svg>Start <span className="muted">{recipeLabel(savedRecipe())}{quickSize(savedRecipe())}</span></span>
-            <span className="qr-keep" id={calibrating ? 'start-why' : undefined}>{calibrating ? 'Calibrating: the mount is moving the picture' : keep.text}</span>
+          <ModeSwitch status={status} />
+          {longExpose ? (
+            <button type="button" className="quick-rec" disabled={exposing || calibrating} title="One picture at the current exposure. It is shown here and used by Plate solve; it is not saved." onClick={() => quickCall('/camera/expose')}>
+              <RecordGlyph fraction={expProgress ? expProgress.into / expProgress.total : null} />
+              <span className="qr-text">
+                <span className="qr-main">{exposing ? 'Exposing…' : 'Expose'} <span className="muted">{expSeconds != null ? (expSeconds >= 1e6 ? `${(expSeconds / 1e6).toFixed(expSeconds < 1e7 ? 1 : 0)} s` : `${(expSeconds / 1000).toFixed(0)} ms`) : ''}</span></span>
+                <span className="qr-keep">Shown here, not saved: Save keeps it</span>
+              </span>
+            </button>
+          ) : (
+          <button type="button" title={`Start ${recipeLabel(savedRecipe())}${quickSize(savedRecipe())}. ${keep.text}`} className={`quick-rec ${keep.warn && !calibrating ? 'warn' : ''}`} disabled={calibrating} aria-describedby={calibrating ? 'start-why' : undefined} onClick={startQuick}>
+            <RecordGlyph />
+            <span className="qr-text">
+              <span className="qr-main">Start <span className="muted">{recipeLabel(savedRecipe())}{quickSize(savedRecipe())}</span></span>
+              <span className="qr-keep" id={calibrating ? 'start-why' : undefined}>{calibrating ? 'Calibrating: the mount is moving the picture' : keep.text}</span>
+            </span>
           </button>
-          <button type="button" onClick={() => quickCall('/capture/single', {})}>Snap</button>
+          )}
+          {mode === 'video' && <button type="button" onClick={() => quickCall('/capture/single', {})}>Snap</button>}
+          {longExpose && <button type="button" disabled={exposing} title="Save the picture of the last exposure as a FITS file (no new exposure)" onClick={() => quickCall('/capture/last-exposure', { format: 'fits' })}>Save</button>}
         </div>
       )}
       {!recording && c?.paused && !hideRec && (
@@ -184,8 +222,10 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
       )}
       {recording && c && (
         <div className="recbar">
+          {['single', 'sequence', 'bursts', 'flats'].includes(c.state)
+            ? <button type="button" className="rec-stop" aria-label="Stop" onClick={onStop}><RecordGlyph stop fraction={c.total ? c.done / c.total : null} pulse /></button>
+            : <span className="rec-stop" aria-hidden="true"><RecordGlyph stop fraction={c.total ? c.done / c.total : null} pulse /></span>}
           <div className="rec-text">
-            <span className="rec-dot" aria-hidden="true" />
             <b>{c.state === 'flushing' ? 'Saving' : c.state === 'flats' ? 'Flats' : 'Recording'}</b>
             <span className="cv">{c.done}{c.total != null ? `/${c.total}` : ''}</span><span className="cl">frames</span>
             <span className="muted rec-sub">
@@ -194,7 +234,6 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
             {c.total != null && c.state !== 'flushing' && <progress max={c.total} value={c.done} aria-label="Frames captured" />}
           </div>
           {['sequence', 'bursts'].includes(c.state) && <button type="button" onClick={() => api('POST', '/capture/pause').catch((e) => reportError(e, 'Pause'))}>Pause</button>}
-          {['single', 'sequence', 'bursts', 'flats'].includes(c.state) && <button type="button" className="danger" onClick={onStop}>Stop</button>}
         </div>
       )}
     </div>

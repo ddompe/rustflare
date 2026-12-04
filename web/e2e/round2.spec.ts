@@ -99,20 +99,21 @@ test.describe('phone landscape and every size: nothing important is clipped (P3a
       if (v.width > v.height) {
         await tab(page, 'Camera')
         const live = (await page.locator('.live').boundingBox())!
-        const toggle = page.getByRole('button', { name: 'Picture tools' })
-        expect(overlap((await toggle.boundingBox())!, live), 'the tools button on the picture').toBe(0)
-        await toggle.click()
-        for (const b of await page.getByRole('group', { name: 'Picture tools' }).getByRole('button').all()) expect(overlap((await b.boundingBox())!, live), (await b.innerText()).trim()).toBe(0)
-        await toggle.click()
+        // the rail is beside the picture, never on it
+        for (const b of await page.locator('.rail-btn').all()) expect(overlap((await b.boundingBox())!, live), 'a rail icon on the picture').toBe(0)
         const picShare = (live.width * live.height)
         expect(picShare, 'the picture is not tiny').toBeGreaterThan(150 * 110)
-        // all four directions of the pad are on screen at once (without scrolling the page)
-        await tab(page, 'Aim')
+        // all four directions of the pad are on the picture at once, inside the screen, when the Slew pad is opened
+        await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
+        const picture = (await page.locator('.live').boundingBox())!
         for (const n of ['North', 'South', 'East', 'West']) {
           const box = await page.getByRole('button', { name: new RegExp(`^${n}: hold`) }).boundingBox()
           expect(box, n).not.toBeNull()
           expect(box!.y + box!.height, `${n} inside the screen`).toBeLessThanOrEqual(v.height + 1)
+          expect(box!.y + box!.height, `${n} inside the picture`).toBeLessThanOrEqual(picture.y + picture.height + 1)
+          expect(box!.y, `${n} inside the picture (top)`).toBeGreaterThanOrEqual(picture.y - 1)
         }
+        await page.keyboard.press('Escape')
       }
     })
   }
@@ -406,11 +407,7 @@ test.describe('tap targets and legibility (accessibility)', () => {
       await small('.hud-w', 'status overlay')
       await small('.chip', 'chip')
       await small('.panel summary', 'summary')
-      await small('.tools-toggle', 'picture tools button')
-      await page.getByRole('button', { name: 'Picture tools' }).click()
-      await small('.tools-sheet button', 'picture tool')
-      for (const b of await page.locator('.tools-sheet button').all()) expect((await b.boundingBox())!.width, 'tool width').toBeGreaterThanOrEqual(43.5)
-      await page.getByRole('button', { name: 'Picture tools' }).click()
+      await small('.rail-btn', 'rail icon')
     }
     const ver = await page.locator('.sbar-ver').evaluate((e) => parseFloat(getComputedStyle(e).fontSize))
     expect(ver).toBeGreaterThanOrEqual(12)

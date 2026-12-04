@@ -24,6 +24,35 @@ pub struct Solution {
     pub stars: Option<u32>,
     /// The index file that solved it (names the scale).
     pub index: Option<String>,
+    /// The solver's own world coordinate system for the picture it was given (its pixels), when it wrote one.
+    pub wcs: Option<Wcs>,
+}
+
+/// A tangent-plane WCS as the solver writes it: reference sky position (degrees, J2000), reference pixel (FITS numbering), CD matrix (degrees per
+/// pixel) and the size of the picture it belongs to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wcs {
+    pub crval: (f64, f64),
+    pub crpix: (f64, f64),
+    pub cd: [f64; 4],
+    pub width: f64,
+    pub height: f64,
+}
+
+/// Reads the cards of the `.wcs` file the solver writes (a FITS header: 80-character cards).
+pub fn parse_wcs(bytes: &[u8]) -> Option<Wcs> {
+    let text = String::from_utf8_lossy(bytes);
+    let mut v = std::collections::HashMap::new();
+    for card in text.as_bytes().chunks(80) {
+        let c = String::from_utf8_lossy(card);
+        if c.starts_with("END") { break; }
+        if c.len() > 10 && &c[8..10] == "= " {
+            let val = c[10..].split('/').next().unwrap_or("").trim().to_string();
+            if let Ok(n) = val.parse::<f64>() { v.insert(c[..8].trim().to_string(), n); }
+        }
+    }
+    let g = |k: &str| v.get(k).copied();
+    Some(Wcs { crval: (g("CRVAL1")?, g("CRVAL2")?), crpix: (g("CRPIX1")?, g("CRPIX2")?), cd: [g("CD1_1")?, g("CD1_2")?, g("CD2_1")?, g("CD2_2")?], width: g("IMAGEW")?, height: g("IMAGEH")? })
 }
 
 /// The `solve-field` program on this computer.
@@ -125,7 +154,7 @@ pub fn parse_output(text: &str) -> Result<Solution, String> {
     let stars = after(text, "simplexy: found ").and_then(|t| t.split_whitespace().next()).and_then(|n| n.parse::<u32>().ok());
     let index = after(text, "Field 1: solved with index ").map(|t| t.trim_end_matches('.').to_string());
     let scale = text.lines().find_map(|l| l.split("pixel scale ").nth(1)).and_then(|t| t.split_whitespace().next()).and_then(|n| n.parse::<f64>().ok());
-    Ok(Solution { ra_j2000_hours: ra / 15.0, dec_j2000_deg: dec, scale_arcsec_px: scale, rotation_deg: rotation, stars, index })
+    Ok(Solution { ra_j2000_hours: ra / 15.0, dec_j2000_deg: dec, scale_arcsec_px: scale, rotation_deg: rotation, stars, index, wcs: None })
 }
 
 /// What to give the solver besides the picture.
@@ -194,11 +223,23 @@ pub fn solve(solver: &Path, frame: &Frame, req: &Request, workdir: &Path) -> Res
         }
     }
     let (o, e) = (t_out.join().unwrap_or_default(), t_err.join().unwrap_or_default());
-    parse_output(&o).map_err(|m| if o.is_empty() && !e.trim().is_empty() { format!("the solver failed: {}", e.trim().lines().last().unwrap_or("")) } else { m })
+    let wcs = std::fs::read(workdir.join("solve.wcs")).ok().and_then(|b| parse_wcs(&b));
+    parse_output(&o).map(|mut sol| { sol.wcs = wcs; sol }).map_err(|m| if o.is_empty() && !e.trim().is_empty() { format!("the solver failed: {}", e.trim().lines().last().unwrap_or("")) } else { m })
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_solvers_wcs_file_is_read() {
+        let card = |k: &str, v: &str| format!("{k:<8}= {v:>20} / x{:<46}", "");
+        let hdr = [card("CRVAL1", "123.456"), card("CRVAL2", "-12.5"), card("CRPIX1", "500.5"), card("CRPIX2", "400.5"), card("CD1_1", "-1.0E-04"), card("CD1_2", "2.0E-06"), card("CD2_1", "2.5E-06"), card("CD2_2", "1.0E-04"), card("IMAGEW", "1000"), card("IMAGEH", "800"), format!("{:<80}", "END")].concat();
+        let w = super::parse_wcs(hdr.as_bytes()).expect("parsed");
+        assert_eq!(w.crval, (123.456, -12.5));
+        assert_eq!((w.crpix, w.width, w.height), ((500.5, 400.5), 1000.0, 800.0));
+        assert_eq!(w.cd, [-1.0e-4, 2.0e-6, 2.5e-6, 1.0e-4]);
+        assert!(super::parse_wcs(b"SIMPLE  =                    T").is_none());
+    }
+
     use super::*;
 
     const OUT: &str = "Extracting sources...\nsimplexy: found 18 sources.\nSolving...\nField 1: solved with index index-4204-27.fits.\nField: x.fits\nField center: (RA,Dec) = (190.000219, 10.000075) deg.\nField size: 12.0149 x 12.0031 arcminutes\nField rotation angle: up is -179.93 degrees E of N\n  RA,Dec = (190,10.0002), pixel scale 0.553995 arcsec/pix.\n";
@@ -252,13 +293,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         // a stand-in for solve-field: prints the answer, and records the command line it was given
         let script = dir.join("solve-field");
-        std::fs::write(&script, format!("#!/bin/sh\necho \"$@\" > \"{}/args\"\ncat <<'X'\n{}X\n", dir.display(), OUT)).unwrap();
+        let card = |k: &str, v: &str| format!("{k:<8}= {v:>20} / x{:<46}", "");
+        let wcs = [card("CRVAL1", "190.0"), card("CRVAL2", "10.0"), card("CRPIX1", "2.5"), card("CRPIX2", "2.5"), card("CD1_1", "-1.0E-04"), card("CD1_2", "0.0"), card("CD2_1", "0.0"), card("CD2_2", "1.0E-04"), card("IMAGEW", "4"), card("IMAGEH", "4"), format!("{:<80}", "END")].concat();
+        std::fs::write(&script, format!("#!/bin/sh\necho \"$@\" > \"{0}/args\"\nprintf '%s' '{1}' > \"{0}/work/solve.wcs\"\ncat <<'X'\n{2}X\n", dir.display(), wcs, OUT)).unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
         let frame = Frame::new(4, 4, PixelFormat::Mono16, vec![0; 32]);
         let work = dir.join("work");
         let req = Request { hint: Some((12.6667, 10.0)), scale_arcsec_px: Some(0.554), radius_deg: 3.0, timeout: Duration::from_secs(10), config: Some(dir.join("cfg")) };
         let s = solve(&script, &frame, &req, &work).unwrap();
         assert_eq!(s.stars, Some(18));
+        assert_eq!(s.wcs.as_ref().map(|w| (w.crval, w.cd[0])), Some(((190.0, 10.0), -1.0e-4)), "the solver's WCS file is picked up");
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(args.contains("--scale-low 0.4875") && args.contains("--scale-high 0.6205") && args.contains("--ra 190.00050") && args.contains("--dec 10.00000") && args.contains("--radius 3.0") && args.contains("--config") && args.contains("--no-plots"), "{args}");
         // one that never answers

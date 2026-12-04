@@ -77,19 +77,18 @@ test.describe('P1a: the header never covers the tab bar', () => {
 
 test.describe('P1b: the Aim picture keeps its size', () => {
   for (const v of [{ w: 390, h: 844 }, { w: 375, h: 667 }]) for (const wide of [false, true]) {
-    test(`${v.w}x${v.h}${wide ? ' wide font' : ''}: constant while notes come and go, as big as the width allows, the whole pad on screen`, async ({ page }) => {
+    test(`${v.w}x${v.h}${wide ? ' wide font' : ''}: constant while notes come and go, as big as the width allows, the whole pad on the picture`, async ({ page }) => {
       await put(page, '/mount/auto-site-time', { enabled: false })
       await page.setViewportSize({ width: v.w, height: v.h })
       await page.goto('/')
       if (wide) await page.addStyleTag({ content: WIDE })
       await tab(page, 'Aim')
       await expect(page.locator('.live')).toBeVisible()
-      await expect(page.locator('.pad')).toBeVisible()
       const live = async () => (await page.locator('.live').boundingBox())!
       const before = await live()
       const s = await status(page)
       const ar = s.camera.width / s.camera.height
-      expect(before.height, 'picture height: at least 40% of the screen, or the full width of a 4:3 frame').toBeGreaterThanOrEqual(Math.min(v.h * 0.4, v.w / ar) - 2)
+      expect(before.height, 'picture height: at least 40% of the screen, or the full width of a 4:3 frame beside the rail').toBeGreaterThanOrEqual(Math.min(v.h * 0.4, (v.w - 84) / ar) - 2)
       // a mount clock that differs brings a note; sending it clears it
       await post(page, '/debug/sim-mount-clock', { time_offset_s: 600, latitude_deg: 40, longitude_east_deg: -105 })
       await expect(page.locator('.chip.notes')).toBeVisible()
@@ -100,13 +99,16 @@ test.describe('P1b: the Aim picture keeps its size', () => {
       await expect(page.locator('.chip.notes')).toHaveCount(0)
       const after = await live()
       expect(after.height, 'picture height after the note clears').toBeCloseTo(before.height, 0)
-      // the five pad buttons are inside the visible panel, no scrolling
-      const panel = (await page.locator('.panel').boundingBox())!
+      // the five pad buttons are on the picture (Slew opens the pad over it), no scrolling
+      await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
+      const pic = (await page.locator('.stage').boundingBox())!
       for (const b of await page.locator('.pad button').all()) {
         const r = (await b.boundingBox())!
-        expect(r.y, 'pad button top').toBeGreaterThanOrEqual(panel.y - 0.5)
-        expect(r.y + r.height, 'pad button bottom').toBeLessThanOrEqual(panel.y + panel.height + 0.5)
+        expect(r.y, 'pad button top').toBeGreaterThanOrEqual(pic.y - 0.5)
+        expect(r.y + r.height, 'pad button bottom').toBeLessThanOrEqual(pic.y + pic.height + 0.5)
       }
+      await page.keyboard.press('Escape')
+      expect((await live()).height, 'picture height with the pad open and closed').toBeCloseTo(before.height, 0)
       await put(page, '/mount/auto-site-time', { enabled: true })
     })
   }
@@ -343,44 +345,41 @@ test.describe('P2d: tab marks and the notes chip agree with the content', () => 
 })
 
 test.describe('P3a: the picture tools say what they are', () => {
-  test('the sheet names every tool, and on a phone it is not over the middle of the picture', async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 })
+  test('the rail names every tool (words where there is room, labels always), greyed ones say why', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/')
     await tab(page, 'Aim')
-    await page.getByRole('button', { name: 'Picture tools' }).click()
-    const sheet = page.getByRole('group', { name: 'Picture tools' })
-    for (const name of ['Zoom in', 'Zoom out', 'Prominence', 'Stretch', 'Overlays', 'Widgets', 'Display']) await expect(sheet.getByRole('button', { name })).toBeVisible()
-    // the label is visible text, not only a tooltip
-    for (const name of ['Zoom in', 'Stretch']) await expect(sheet.locator('button', { hasText: name })).toHaveText(name)
-    const live = (await page.locator('.live').boundingBox())!
-    const sb = (await sheet.boundingBox())!
-    const centre = { x: live.x + live.width / 2, y: live.y + live.height / 2 }
-    const covers = centre.x >= sb.x && centre.x <= sb.x + sb.width && centre.y >= sb.y && centre.y <= sb.y + sb.height
-    expect(covers, 'the tools sheet covers the centre of the picture').toBe(false)
-    expect(overlap(sb, live), 'the tools sheet over the picture').toBe(0)
-    // the buttons that do not apply say why
-    const zoomOut = sheet.getByRole('button', { name: 'Zoom out' })
-    await expect(zoomOut).toBeDisabled()
-    await expect(zoomOut).toHaveAttribute('aria-describedby', 'why-zoomout')
-    await expect(page.locator('#why-zoomout')).toBeVisible()
-    await sheet.getByRole('button', { name: 'Zoom in' }).click()
-    await expect(zoomOut).toBeEnabled()
-    await sheet.getByRole('button', { name: 'Widgets' }).click()
+    const rail = page.getByRole('navigation', { name: 'Picture panels and tools' })
+    for (const name of ['Slew pad', 'Go to', 'Focus', 'Zoom in', 'Zoom out', 'Stretch', 'Prominence', 'Overlays', 'Region…', 'Display', 'Overlay widgets']) await expect(rail.getByRole('button', { name })).toBeVisible()
+    // the label is visible text where the slot is tall enough
+    for (const name of ['Zoom +', 'Stretch', 'Prominence']) await expect(rail.locator('button', { hasText: name })).toContainText(name)
+    // the buttons that do not apply say why when touched
+    const zoomOut = rail.getByRole('button', { name: 'Zoom out' })
+    await expect(zoomOut).toHaveAttribute('aria-disabled', 'true')
+    await zoomOut.click({ force: true })
+    await expect(rail.getByRole('status')).toContainText('not zoomed in')
+    await rail.getByRole('button', { name: 'Zoom in' }).click()
+    await expect(zoomOut).not.toHaveAttribute('aria-disabled', 'true')
+    await rail.getByRole('button', { name: 'Overlay widgets' }).click()
     await expect(page.getByRole('dialog', { name: 'Overlay widgets' })).toBeVisible()
+    await expect(page.getByRole('slider', { name: 'Overlay opacity' })).toBeVisible()
   })
 
-  for (const v of [{ w: 844, h: 390 }, { w: 1280, h: 800 }]) {
-    test(`${v.w}x${v.h}: the same sheet, labelled`, async ({ page }) => {
+  for (const v of [{ w: 390, h: 844 }, { w: 844, h: 390 }]) {
+    test(`${v.w}x${v.h}: every rail icon is reachable (the rail scrolls) and inside the screen`, async ({ page }) => {
       await page.setViewportSize({ width: v.w, height: v.h })
       await page.goto('/')
-      await page.getByRole('button', { name: 'Picture tools' }).click()
-      const sheet = page.getByRole('group', { name: 'Picture tools' })
-      for (const name of ['Zoom in', 'Zoom out', 'Prominence', 'Stretch', 'Overlays', 'Widgets', 'Display']) await expect(sheet.getByRole('button', { name })).toBeVisible()
-      const live = (await page.locator('.live').boundingBox())!
-      const sb = (await sheet.boundingBox())!
+      const rail = page.getByRole('navigation', { name: 'Picture panels and tools' })
+      const box = (await rail.boundingBox())!
+      expect(box.x + box.width).toBeLessThanOrEqual(v.w + 0.5)
+      expect(box.y + box.height).toBeLessThanOrEqual(v.h + 0.5)
+      const last = rail.getByRole('button', { name: 'Overlay widgets' })
+      await last.scrollIntoViewIfNeeded()
+      await last.click()
+      await expect(page.getByRole('dialog', { name: 'Overlay widgets' })).toBeVisible()
+      const sb = (await page.getByRole('dialog', { name: 'Overlay widgets' }).boundingBox())!
       expect(sb.x + sb.width).toBeLessThanOrEqual(v.w + 0.5)
       expect(sb.y + sb.height).toBeLessThanOrEqual(v.h + 0.5)
-      if (v.w < 900) expect(overlap(sb, live), 'sheet over the picture').toBe(0)
     })
   }
 })

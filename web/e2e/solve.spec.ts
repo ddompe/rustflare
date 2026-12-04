@@ -32,7 +32,7 @@ test.describe('Plate solve on the picture', () => {
     await chip.click()
     const card = page.getByRole('dialog', { name: 'Plate solve' })
     await expect(card).toBeVisible()
-    await expect(card).toContainText('long exposure')
+    await expect(card).toContainText('Expose')
     await page.keyboard.press('Escape')
     await expect(card).toHaveCount(0)
     await chip.click()
@@ -127,14 +127,34 @@ test.describe('Long exposure', () => {
     await page.reload()
     const mode = page.getByRole('radiogroup', { name: 'Exposure mode' })
     await expect(mode).toBeVisible()
-    await mode.getByText('Long exposure').click()
+    await mode.getByRole('radio', { name: 'Long exposure' }).click()
     // the simulated camera exposes up to 2 s: the exposure is a long one, the stretch is on, and the picture says how far it is
     await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { controls: { id: string; value: number }[] } }).camera.controls.find((c) => c.id === 'exposure_us')?.value, { timeout: 10_000 }).toBeGreaterThanOrEqual(1_000_000)
     expect(((await (await page.request.get('/api/preview')).json()) as { stretch: boolean }).stretch).toBe(true)
+    // the camera does not expose until asked: no picture arrives by itself; Expose takes one
+    const frames = async () => ((await (await page.request.get('/api/status')).json()) as { camera: { frames: number; manual_exposure: boolean } }).camera
+    await expect.poll(async () => (await frames()).manual_exposure).toBe(true)
+    await page.waitForTimeout(1500)
+    const f0 = (await frames()).frames
+    await page.waitForTimeout(1500)
+    expect((await frames()).frames, 'nothing is exposed until asked').toBe(f0)
+    await expect(page.getByRole('button', { name: 'Snap', exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: /^Expose/ }).click()
     await expect(page.getByTestId('exposure-progress')).toBeVisible({ timeout: 10_000 })
+    await expect.poll(async () => (await frames()).frames, { timeout: 15_000 }).toBe(f0 + 1)
     await expect(page.getByRole('radiogroup', { name: 'Long exposure time' })).toBeVisible()
-    await expect(page.getByRole('button', { name: /Keep the next picture/ })).toBeEnabled()
-    await mode.getByText('Video').click()
+    // Save keeps the picture of the last exposure as a file, without exposing again
+    const f1 = (await frames()).frames
+    // the plate solution of this picture goes into the saved file (the simulated solve has no WCS, but says what was measured and what the mount said)
+    expect((await page.request.post('/api/solve')).ok()).toBe(true)
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { solve?: { phase: string } }).solve?.phase, { timeout: 15_000 }).toBe('solved')
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { capture: { last_file: string | null } }).capture.last_file, { timeout: 10_000 }).toMatch(/exposure_.*\.fits$/)
+    const saved = ((await (await page.request.get('/api/status')).json()) as { capture: { last_file: string } }).capture.last_file
+    const header = await (await page.request.get(`/files/${saved}`)).body()
+    expect(header.subarray(0, 8000).toString('latin1')).toContain('plate solved by astrometry.net')
+    expect((await frames()).frames, 'saving does not expose').toBe(f1)
+    await mode.getByRole('radio', { name: 'Video' }).click()
     await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { controls: { id: string; value: number }[] } }).camera.controls.find((c) => c.id === 'exposure_us')?.value, { timeout: 10_000 }).toBe(5000)
     expect(((await (await page.request.get('/api/preview')).json()) as { stretch: boolean }).stretch).toBe(false)
     await expect(page.getByTestId('exposure-progress')).toHaveCount(0)

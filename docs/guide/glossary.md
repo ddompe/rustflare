@@ -92,7 +92,7 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 :   The edge of the Sun, Moon or a planet's disc.
 
 **Long exposure**
-:   One picture every few seconds instead of many a second: it shows faint stars, which plate solving needs. The picture on the screen is stretched so they are visible.
+:   One picture of several seconds, taken when you press Expose, instead of many a second: it shows faint stars, which plate solving needs. The picture on the screen is stretched so they are visible.
 
 **Lucky imaging**
 :   Recording thousands of frames and keeping only the sharpest few percent, which the seeing happened to hold still. They are aligned and added together.

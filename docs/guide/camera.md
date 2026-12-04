@@ -21,15 +21,16 @@ Under the gain slider, **HCG** and **Unity** marks show where the camera's high 
 
 ### Long exposure
 
-Under the exposure and gain, **Exposure mode** switches between **Video** (the live view as always: short exposures, many pictures a second) and **Long exposure**, for stars: one picture every few seconds, shown stretched so faint stars are visible.
+The switch beside the round record button (on every tab) chooses **Video** (the live view as always: short exposures, many pictures a second) or **Long**, for stars. **In Long mode the camera does not expose all the time.** The record button becomes **Expose**: each press takes one picture at the current exposure (a ring around the button fills while it is exposed), shows it stretched so faint stars are visible, and the camera then rests until the next press. The picture is shown, not saved (use it to look at the star field and to focus); **Plate solve** uses it too. **Save**, where Snap is in Video mode, keeps the picture of the last exposure as a FITS file with the camera's settings in its header (and, if you plate solved that picture, its [WCS and the solution](plate-solving.md#what-goes-into-the-saved-picture)), without exposing again. The presets (2, 5, 10, 20, 30, 60 s) and the FITS button are under the exposure and gain on the Camera tab.
 
-- Choosing **Long exposure** sets the exposure to what you used last time in that mode (10 s the first time) and turns the auto-stretch on; choosing **Video** puts the video exposure and the stretch back. The presets are 2, 5, 10, 20, 30 and 60 seconds; the exposure slider covers longer.
-- A **bar on the picture** shows how far into the exposure you are, and *Waiting for the picture* when it should be arriving. The picture updates after each exposure.
-- **Keep the next picture (FITS)** saves one picture as a FITS file with the camera's settings in its header.
+- Choosing **Long** sets the exposure to what you used last time in that mode (10 s the first time) and turns the auto-stretch on; choosing **Video** puts the video exposure and the stretch back and the live view runs again.
+- A **Long exposure progress** widget on the picture shows how far into the exposure you are. **Snap** is only there in Video mode; in Long mode it is **Save**.
+- **Save** (beside Expose) is the only way a long exposure reaches the disk: a recording or a sequence started from the Record tab exposes as usual whatever the mode.
+- Tracking and guiding need the live picture: Long mode is refused while they run (stop tracking first), and starting tracking or autofocus takes the live picture back.
 - The program stays responsive during a long exposure: a mount STOP, a change of settings, or leaving the mode acts at once (the camera is asked for the picture in short slices). A camera counts as failed only when no picture has come for twice the exposure plus ten seconds.
-- The exposure is not tracked or guided: for a long exposure the mount has to track well, and a longer exposure shows fainter stars but trails if it drifts.
+- The exposure is not tracked or guided: the mount has to track well, and a longer exposure shows fainter stars but trails if it drifts.
 
-The mode is a screen choice, remembered in this browser. Used with **Plate solve** (Aim and the Moon, Planet and Other profiles): see [Plate solving](plate-solving.md).
+The mode is a screen choice, remembered in this browser; the server follows it. Used with **Plate solve** (the rail, for the Moon, Planet and Other profiles): see [Plate solving](plate-solving.md).
 
 ## Cooler (cooled cameras)
 
@@ -62,7 +63,7 @@ Tested on the simulators; the real cameras are in the [hardware checklist](../pr
 
 ### Choosing a region
 
-**Region...** (here, and in the picture's **Tools** sheet) lets you drag the window you want on the picture:
+**Region...** (here, and the **Region** icon in the rail) lets you drag the window you want on the picture:
 
 1. The camera switches to its whole sensor (the earlier region is remembered) and a box appears over the picture, starting where the earlier region was, or as the centred half.
 2. Drag the box to move it (the offset). Drag a corner or an edge handle to resize it; the handles have 44 px touch areas. The area outside is dimmed and a label gives the size and offset in sensor pixels. With a keyboard: arrows move the box by the camera's step, Shift+arrows resize it, Enter applies, Escape cancels.
@@ -125,3 +126,13 @@ The **Focus** tab also holds the electronic focuser when one is connected (it is
 - *Focuser settings* holds the maximum position, backlash, direction, the beep and *Set the present position as zero*.
 - **Autofocus** moves the focuser through nine positions either side of where it is (choose ±200 to ±1600 steps), scores the picture at each with the focus assist, fits the peak and goes there, always arriving from below so the backlash does not matter. A small graph shows the score at each position with the chosen one marked. Have the Sun (or planet) in view, tracking, the cap off and the exposure right, and start close to focus: if the sharpest point is at the end of the range, it says so and you run it again from there. It stops if a recording starts. It takes about a minute. When the top of the curve is flat (the best points are within each other's error bars, which happens on a planet in poor seeing), press **Finer pass**: it sweeps ±100 around the result with six scores averaged at each point instead of two.
 - The focuser does not move while a recording runs, because the focus would change under the frames: the controls are greyed with the reason, and the server refuses too.
+
+## The rail beside the picture
+
+At the left of the picture, on every tab, a rail of icons (with a word under each when there is room; there is no separate Tools menu):
+
+- **Slew**, **Solve** (Moon, Planet and Other profiles), **Go to** and **Focus** open a card. The cards float: drag one by its header anywhere on the area beside the rail, collapse it to its header, close it with **Close ✕**, Escape or its icon. A card never covers the controls below the picture, the tab bar or the status line. The rail remembers where you put each card.
+- **Zoom +**, **Zoom −**, **Stretch**, **Prominence** (the Sun's disc blacked out, to judge the exposure for prominences), **Overlays** (crosshair, rings and Sun marks) act at once. **Region** starts choosing a part of the sensor; **Display** opens More, Display. **Widgets** opens the list of overlay widgets (the status, histogram, mount position and the others: see [the screen](screen.md)) with the one **Overlay opacity** slider for every widget and card.
+- An icon that does not apply stays, greyed: **Go to** and **Slew** until a mount is connected, **Focus** until a ZWO EAF is, **Zoom −** while the picture is not zoomed. Touch it and it says why.
+- On a small screen the rail scrolls; an arrow at its top or bottom says there is more.
+- The **Focus** card moves the EAF in and out by 10 to 1000 steps and stops it; autofocus and the saved position are on the Focus tab.

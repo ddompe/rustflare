@@ -9,6 +9,8 @@ use std::path::PathBuf;
 
 pub(super) struct SolveJob {
     rx: Receiver<Result<Solution, String>>,
+    /// When the picture being solved was taken: a saved exposure carries the solution only if it is this very picture.
+    frame_at: std::time::SystemTime,
     started: Instant,
     /// Where the mount said it pointed when the picture was taken (equinox of date).
     mount_date: Option<(f64, f64)>,
@@ -21,6 +23,40 @@ pub(super) struct SolvedPosition {
     dec_date: f64,
     mount_date: Option<(f64, f64)>,
     at: Instant,
+}
+
+/// The plate solution of one picture, kept for as long as that picture can still be saved (a sync does not clear it): the saved FITS gets the
+/// world coordinate system and a few lines saying what was measured and what the mount said.
+pub(super) struct ExposureAstrometry {
+    frame_at: std::time::SystemTime,
+    wcs: Option<platesolve::Wcs>,
+    mount_date: Option<(f64, f64)>,
+    solved_date: (f64, f64),
+    stars: Option<u32>,
+    offset_arcmin: Option<f64>,
+}
+
+impl Engine {
+    /// The WCS cards for `frame`, if it is the picture that was plate solved. The solver saw a colour mosaic added up in 2x2 blocks, so its pixels are
+    /// twice the size of the saved file's: the reference pixel and the matrix are scaled to the file.
+    pub(super) fn astrometry_wcs(&self, frame: &Frame) -> Option<rustflare_capture::FitsWcs> {
+        let a = self.exposure_astrometry.as_ref().filter(|a| a.frame_at == frame.captured_at)?;
+        let w = a.wcs.as_ref()?;
+        let f = if w.width > 0.0 { frame.width as f64 / w.width } else { 1.0 };
+        Some(rustflare_capture::FitsWcs { crval: w.crval, crpix: ((w.crpix.0 - 0.5) * f + 0.5, (w.crpix.1 - 0.5) * f + 0.5), cd: [w.cd[0] / f, w.cd[1] / f, w.cd[2] / f, w.cd[3] / f] })
+    }
+
+    /// Lines for the FITS header saying what the sky says and what the mount said (the mount's reading is of date, the solution J2000).
+    pub(super) fn astrometry_comments(&self, frame: &Frame) -> Vec<String> {
+        let Some(a) = self.exposure_astrometry.as_ref().filter(|a| a.frame_at == frame.captured_at) else { return vec![] };
+        let hms = |h: f64| { let t = (h * 3600.0).round() as i64; format!("{}h{:02}m{:02}s", t / 3600, t % 3600 / 60, t % 60) };
+        let dms = |d: f64| { let t = (d.abs() * 3600.0).round() as i64; format!("{}{}d{:02}m{:02}s", if d < 0.0 { "-" } else { "+" }, t / 3600, t % 3600 / 60, t % 60) };
+        let mut v = vec![format!("plate solved by astrometry.net{}: centre {} {} (equinox of date)", a.stars.map(|n| format!(", {n} stars")).unwrap_or_default(), hms(a.solved_date.0), dms(a.solved_date.1))];
+        if let Some((r, d)) = a.mount_date { v.push(format!("mount reported {} {} (of date)", hms(r), dms(d))); }
+        if let Some(o) = a.offset_arcmin { v.push(format!("mount was {o:.1} arcmin from the solved position")); }
+        if a.wcs.is_some() { v.push("WCS: tangent projection, J2000, from the plate solve of this picture".into()); }
+        v
+    }
 }
 
 /// A solution is good for this long: the mount must not have moved since, and the picture should be fresh.
@@ -170,6 +206,7 @@ impl Engine {
     pub(super) fn cmd_plate_solve(&mut self) -> Reply {
         if self.solve_job.is_some() { return Err("a solve is already running".into()); }
         let frame = self.last_frame.clone().ok_or("no picture yet: open the camera")?;
+        let frame_at = frame.captured_at;
         let simulated = self.simulated_camera();
         let now = unix_now();
         let mount_date = self.mount.as_mut().and_then(|m| m.equatorial().ok().flatten());
@@ -179,7 +216,7 @@ impl Engine {
             // no solver and no stars: the answer is where the simulated sky says (a test hook) or where the mount says
             let truth = platesolve::sim_sky().or(mount_date).ok_or("the simulated solve needs a mount: connect one")?;
             let (ra, dec) = platesolve::date_to_j2000(truth.0, truth.1, now);
-            let _ = tx.send(Ok(Solution { ra_j2000_hours: ra, dec_j2000_deg: dec, scale_arcsec_px: self.status.optics.scale_arcsec_per_px, rotation_deg: Some(0.0), stars: Some(25), index: None }));
+            let _ = tx.send(Ok(Solution { ra_j2000_hours: ra, dec_j2000_deg: dec, scale_arcsec_px: self.status.optics.scale_arcsec_per_px, rotation_deg: Some(0.0), stars: Some(25), index: None, wcs: None }));
         } else {
             let solver = self.solver_program.clone().ok_or("Plate solving needs the astrometry.net program: sudo apt install astrometry.net")?;
             let installed = solverdata::installed(&self.solver_dirs());
@@ -193,9 +230,10 @@ impl Engine {
             let work = dir.join("work");
             std::thread::Builder::new().name("plate-solve".into()).spawn(move || { let _ = tx.send(platesolve::solve(&solver, &frame, &req, &work)); }).map_err(|e| format!("cannot start the solver: {e}"))?;
         }
-        self.solve_job = Some(SolveJob { rx, started: Instant::now(), mount_date, simulated });
+        self.solve_job = Some(SolveJob { rx, frame_at: frame_at, started: Instant::now(), mount_date, simulated });
         self.status.solve = Some(SolveStatus { phase: "solving", message: "Solving the picture…".into(), at_unix: now, seconds: None, stars: None, ra_hours: None, dec_deg: None, ra_j2000_hours: None, dec_j2000_deg: None, offset_arcmin: None, rotation_deg: None, scale_arcsec_px: None, synced: false, simulated });
         self.last_solve = None;
+        self.exposure_astrometry = None;
         self.event("plate_solve", json!({ "started": true, "simulated": simulated, "mount_date": mount_date }));
         self.publish();
         Ok(json!({}))
@@ -220,6 +258,7 @@ impl Engine {
                     "ra_j2000_hours": sol.ra_j2000_hours, "dec_j2000_deg": sol.dec_j2000_deg, "mount_date": job.mount_date,
                     "offset_arcmin": offset, "offset_arcmin_if_mount_is_j2000": offset_if_j2000, "rotation_deg": sol.rotation_deg, "scale_arcsec_px": sol.scale_arcsec_px, "simulated": job.simulated }));
                 self.last_solve = Some(SolvedPosition { ra_date: ra, dec_date: dec, mount_date: job.mount_date, at: Instant::now() });
+                self.exposure_astrometry = Some(ExposureAstrometry { frame_at: job.frame_at, wcs: sol.wcs.clone(), mount_date: job.mount_date, solved_date: (ra, dec), stars: sol.stars, offset_arcmin: offset });
                 let message = match offset {
                     Some(o) => format!("Solved in {seconds:.0} s: the mount is {} from where the picture points.", if o < 100.0 { format!("{o:.1}′") } else { format!("{:.2}°", o / 60.0) }),
                     None => format!("Solved in {seconds:.0} s."),

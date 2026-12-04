@@ -266,6 +266,9 @@
           "driver": {
             "type": "string"
           },
+          "exposing": {
+            "type": "boolean"
+          },
           "fps": {
             "format": "double",
             "type": "number"
@@ -307,6 +310,10 @@
           },
           "id": {
             "type": "string"
+          },
+          "manual_exposure": {
+            "description": "Long exposure mode: the camera exposes only when asked, and whether an exposure is running now.",
+            "type": "boolean"
           },
           "mean": {
             "description": "Mean level, 0..1 of full scale.",
@@ -370,11 +377,13 @@
           "controls",
           "cooler",
           "driver",
+          "exposing",
           "fps",
           "frames",
           "height",
           "histogram",
           "id",
+          "manual_exposure",
           "mean",
           "name",
           "peak",
@@ -1262,16 +1271,56 @@
       },
       "GotoStatus": {
         "properties": {
+          "attempt": {
+            "description": "0 for the first move; 1 and up after the mount was sent again to correct a miss (the second step).",
+            "format": "uint8",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "dec_deg": {
+            "format": "double",
+            "type": "number"
+          },
+          "distance_deg": {
+            "description": "How far the mount's own reading is from the target now (None until it has been read).",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "from_dec_deg": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "from_ra_hours": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
           "phase": {
             "description": "\"starting\" until the mount reports motion, then \"slewing\".",
             "type": "string"
+          },
+          "ra_hours": {
+            "description": "Where it is sent (of date) and where the mount pointed when it was sent.",
+            "format": "double",
+            "type": "number"
           },
           "target": {
             "type": "string"
           }
         },
         "required": [
+          "attempt",
+          "dec_deg",
           "phase",
+          "ra_hours",
           "target"
         ],
         "type": "object"
@@ -3267,6 +3316,90 @@
         "x-safety": "moves"
       }
     },
+    "/api/camera/expose": {
+      "post": {
+        "description": "One picture at the current exposure, gain and binning: shown on the live view and kept as the picture a plate solve uses; not saved to disk (use `/api/capture/single` for a file). Needs `PUT /api/camera/manual-exposure` first; refused while a recording runs. The camera stops exposing afterwards.",
+        "operationId": "post_api_camera_expose",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Takes one exposure at the current settings (long exposure mode only).",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/camera/manual-exposure": {
+      "put": {
+        "description": "Body `{\"enabled\": true}`. In long exposure mode the camera does not expose continuously; `POST /api/camera/expose` takes one picture. Refused while tracking or guiding runs (they need the live picture). `status.camera.manual_exposure` and `status.camera.exposing` say where it stands. Recordings, autofocus and tracking expose as usual whatever this is set to. It is off after a camera is opened.",
+        "operationId": "put_api_camera_manual_exposure",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Long exposure mode on or off: the camera exposes only when asked, not all the time.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
     "/api/camera/open": {
       "post": {
         "description": "Camera: open. Body: `{\"driver\",\"id\"}`",
@@ -3670,6 +3803,48 @@
           }
         },
         "summary": "Capture: lanes",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/capture/last-exposure": {
+      "post": {
+        "description": "Long exposure mode only. Writes the picture the last `POST /api/camera/expose` gave, with the camera's settings in the FITS header. Body (optional) `{\"format\": \"fits\"|\"png\"}`. Refused with no exposure yet, or while a recording runs.",
+        "operationId": "post_api_capture_last_exposure",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Saves the picture of the last long exposure to a file (FITS by default), without exposing again.",
         "tags": [
           "session"
         ],

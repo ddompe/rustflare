@@ -7,6 +7,7 @@ import { clipping, profileOf } from '../profile'
 import { useSetting } from '../settings'
 import { HOLD_WORD, holdLevel } from '../vocab'
 import { dms, hms, meridianText, spanText } from './MountPosition'
+import { ExposureBar, useExposureProgress } from './LongExposure'
 
 /**
  * Overlay widgets on top of the live view: recording, RAM buffer, guiding (with an error sparkline), histogram, and a
@@ -17,7 +18,7 @@ import { dms, hms, meridianText, spanText } from './MountPosition'
  * size or the screen shape: left = fx * (W - w), top = fy * (H - h). Widgets only react to their own pointer events and
  * stop them there, so dragging one never pans the image and a drag on the picture never moves one.
  */
-export type HudId = 'rec' | 'buffer' | 'guide' | 'hist' | 'strip' | 'mask' | 'focus' | 'flip' | 'mount'
+export type HudId = 'rec' | 'buffer' | 'guide' | 'hist' | 'strip' | 'mask' | 'focus' | 'flip' | 'mount' | 'exposure'
 interface W { on: boolean; fx: number; fy: number; min: boolean }
 type Layout = Record<HudId, W>
 
@@ -31,6 +32,7 @@ export const HUD_ITEMS: { id: HudId; label: string; short: string; when: string 
   { id: 'focus', label: 'Focus score', short: 'Focus score', when: 'shows with focus assist' },
   { id: 'flip', label: 'Meridian flip', short: 'Meridian flip', when: 'shows when a flip is near or running' },
   { id: 'mount', label: 'Mount position and meridian', short: 'Mount position', when: 'shows while a mount reports where it points' },
+  { id: 'exposure', label: 'Long exposure progress', short: 'Exposure', when: 'shows in Long mode' },
 ]
 
 /** Corners and edges, so nothing sits over the middle of the picture by default. Phones start with none. */
@@ -49,6 +51,7 @@ const defaults = (on: boolean): Layout => ({
   flip: { on, fx: 0.5, fy: on ? 0.92 : 0.1, min: false },
   // wide screens: top right (the guiding graph is top left, the status strip top middle). Phones: bottom left, as the one-line meridian countdown (tap for the rest): the top row is the status strip's, and the recording and buffer widgets that would use the bottom are off on phones
   mount: { on: true, fx: on ? 1 : 0, fy: on ? 0 : 1, min: !on },
+  exposure: { on: true, fx: 0.5, fy: 0.8, min: false },
 })
 
 const small = () => typeof matchMedia === 'function' && matchMedia('(max-width: 699px), (max-height: 520px)').matches
@@ -66,11 +69,11 @@ export interface HudApi {
 export function useHudLayout(): HudApi {
   const phone = useRef(small()).current
   const [layout, setLayout] = useSetting<Layout>(phone ? 'hud.layout.phone' : 'hud.layout.wide', defaults(!phone))
-  const [opacity, setOpacity] = useSetting<number>('hud.opacity', 0.55)
+  const [opacity, setOpacity] = useSetting<number>('hud.opacity', 0.8)
   const def = defaults(!phone)
   const get = (id: HudId): W => ({ ...def[id], ...layout[id] })
   const patch = (id: HudId, p: Partial<W>) => setLayout({ ...layout, [id]: { ...get(id), ...p } })
-  return { get, toggle: (id) => patch(id, { on: !get(id).on }), move: (id, fx, fy) => patch(id, { fx, fy }), setMin: (id, min) => patch(id, { min }), reset: () => { setLayout(defaults(!phone)); setOpacity(0.55) }, opacity, setOpacity }
+  return { get, toggle: (id) => patch(id, { on: !get(id).on }), move: (id, fx, fy) => patch(id, { fx, fy }), setMin: (id, min) => patch(id, { min }), reset: () => { setLayout(defaults(!phone)); setOpacity(0.8) }, opacity, setOpacity }
 }
 
 const clamp = (v: number) => Math.max(0, Math.min(1, v))
@@ -163,6 +166,7 @@ const expo = (us: number) => (us >= 1e6 ? `${(us / 1e6).toFixed(2)} s` : us >= 1
 
 export function HudLayer({ status, api, previewFps }: { status: Status | null; api: HudApi; previewFps?: number }) {
   const errHist = useErrorHistory(status)
+  const expProgress = useExposureProgress(status)
   const cam = status?.camera
   const c = status?.capture
   if (!status || !cam || !c) return null
@@ -275,6 +279,14 @@ export function HudLayer({ status, api, previewFps }: { status: Status | null; a
       </Widget>,
     )
   }
+  if (w('exposure').on && expProgress) {
+    out.push(
+      <Widget key="exposure" id="exposure" label="Long exposure progress" w={w('exposure')} api={api}
+        mini={<span>Exposing <b className="cv">{expProgress.into.toFixed(0)}</b>/{expProgress.total.toFixed(0)} s</span>}>
+        <ExposureBar p={expProgress} />
+      </Widget>,
+    )
+  }
   const corona = status.coronagraph
   if (w('mask').on && corona?.enabled) {
     const pct = Math.round(corona.scale * 100)
@@ -299,36 +311,33 @@ export function HudLayer({ status, api, previewFps }: { status: Status | null; a
   return <div className="hud-layer" style={{ '--hud-a': api.opacity } as React.CSSProperties}>{out}</div>
 }
 
-/** The menu button (for the live-view tool column) and its popover with one switch per widget. */
-export function HudMenu({ api, open, onClose }: { api: HudApi; open: boolean; onClose: () => void }) {
-  const box = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const away = (e: Event) => { if (!box.current?.contains(e.target as Node)) onClose() }
-    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    document.addEventListener('pointerdown', away)
-    document.addEventListener('keydown', esc)
-    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc) }
-  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+/** The Widgets card's content: one switch per widget, the transparency of every overlay and card, and a reset. */
+export function WidgetsPanel({ api, onClose }: { api: HudApi; onClose: () => void }) {
   return (
-    <div ref={box} className="hud-menu-wrap">
-      {open && (
-        <div className="hud-menu" role="dialog" aria-label="Overlay widgets">
-          <b>Overlay widgets</b>
-          <div className="hud-toggles">
-            {HUD_ITEMS.map((i) => (
-              <button key={i.id} type="button" aria-pressed={api.get(i.id).on} className={api.get(i.id).on ? 'on' : ''} title={i.when || undefined} onClick={() => api.toggle(i.id)}>
-                <span className="hud-check" aria-hidden="true">{api.get(i.id).on ? <svg viewBox="0 0 12 12" width="12" height="12"><path d="M2.4 6.3l2.4 2.4 4.8-5.2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg> : null}</span>{i.short}
-              </button>
-            ))}
-          </div>
-          <div className="ctl"><div className="ctl-head"><label htmlFor="hud-op">Opacity</label><output htmlFor="hud-op" className="ctl-val">{Math.round(api.opacity * 100)}%</output></div>
-            <input id="hud-op" type="range" min={0.2} max={1} step={0.05} value={api.opacity} onChange={(e) => api.setOpacity(parseFloat(e.target.value))} /></div>
-          <p className="hint-text">Drag to move, tap to shrink to one line. Recording and guiding widgets appear when there is something to show.</p>
-          <button type="button" className="wide" onClick={api.reset}>Reset layout</button>
-          <button type="button" className="wide" onClick={onClose}>Done</button>
-        </div>
-      )}
+    <div className="hud-menu-body">
+      <div className="hud-toggles">
+        {HUD_ITEMS.map((i) => (
+          <button key={i.id} type="button" aria-pressed={api.get(i.id).on} className={api.get(i.id).on ? 'on' : ''} title={i.when || undefined} onClick={() => api.toggle(i.id)}>
+            <span className="hud-check" aria-hidden="true">{api.get(i.id).on ? <svg viewBox="0 0 12 12" width="12" height="12"><path d="M2.4 6.3l2.4 2.4 4.8-5.2" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg> : null}</span>
+            {i.short}
+          </button>
+        ))}
+      </div>
+      <TransparencySlider api={api} />
+      <p className="hint-text">Drag to move, tap to shrink to one line. Recording and guiding widgets appear when there is something to show.</p>
+      <div className="btnrow tight">
+        <button type="button" className="grow" onClick={api.reset}>Reset layout</button>
+        <button type="button" className="grow" onClick={onClose}>Done</button>
+      </div>
     </div>
+  )
+}
+
+/** One transparency for every widget and card on the stage. */
+export function TransparencySlider({ api }: { api: HudApi }) {
+  return (
+    <div className="ctl"><div className="ctl-head"><label htmlFor="hud-op">Overlay opacity</label><output htmlFor="hud-op" className="ctl-val">{Math.round(api.opacity * 100)}%</output></div>
+      <input id="hud-op" type="range" min={0.25} max={1} step={0.05} value={api.opacity} onChange={(e) => api.setOpacity(parseFloat(e.target.value))} aria-describedby="hud-op-note" />
+      <p className="hint-text" id="hud-op-note">Applies to the widgets and to every card on the picture.</p></div>
   )
 }
