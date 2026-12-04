@@ -1164,9 +1164,11 @@ impl Engine {
                 }
                 continue;
             }
-            // Wait for a frame in short slices, so commands (a mount STOP, a new exposure) are served while a long exposure runs; the camera only
-            // counts as failed when no frame has come for twice the exposure and ten seconds.
-            match self.camera.as_mut().unwrap().capture(Duration::from_millis(250)) {
+            // Wait for a frame in one-second slices, so commands (a mount STOP, a new exposure) are served within a second while a long exposure runs;
+            // the camera only counts as failed when no frame has come for twice the exposure and ten seconds. The slice must stay well above the time a
+            // frame takes to come over the cable: the Player One SDK answers "operation failed" when a wait ends in the middle of a transfer (seen with
+            // 250 ms on a USB 2 port, where a full frame takes about 200 ms), which is why it is not shorter.
+            match self.camera.as_mut().unwrap().capture(Duration::from_millis(1000)) {
                 Err(Error::Timeout) if self.frame_wait.elapsed() < Duration::from_secs_f64((self.exposure() / 1e6) * 2.0 + 10.0) => {}
                 Ok(mut frame) => {
                     self.frame_wait = Instant::now();
