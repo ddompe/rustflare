@@ -2,37 +2,58 @@ import { useEffect, useState } from 'react'
 import { api, reportError } from './api'
 
 /**
- * Video or long exposure. Video is the live view as it always was: short exposures, many pictures a second. A long exposure is for finding stars
- * (plate solving, framing a dim object): one picture every few seconds, stretched so faint things show. It is a screen choice, kept in this
- * browser: switching remembers the video exposure and the stretch and puts them back when you come back.
+ * Video or Still. Video is the live view as it always was: short exposures, many pictures a second. Still is for finding stars (plate solving,
+ * framing a dim object): the camera rests until Expose, one long exposure, stretched so faint things show. It is a screen choice, kept in this
+ * browser; the server follows it (`PUT /api/camera/manual-exposure`).
+ *
+ * Each mode has its own exposure and stretch, **remembered per camera** (an ASI533 and a Player One do not share them): switching puts back what that
+ * camera used last time in that mode, and every change made while in a mode is remembered for it.
  */
 export type ExposureMode = 'video' | 'long'
+export interface ModeSetting { exposureUs: number; stretch: boolean }
+type Memory = Record<string, Partial<Record<ExposureMode, ModeSetting>>>
+
 const KEY = 'rf.exposureMode'
+const MEM = 'rf.exposureMemory'
 let mode: ExposureMode = (localStorage.getItem(KEY) as ExposureMode) === 'long' ? 'long' : 'video'
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())
 
-export function useExposureMode(): [ExposureMode, (m: ExposureMode, exposureUs?: number | null, stretch?: boolean) => void] {
+/** What a camera's modes first start with: a still is a long exposure, stretched; video leaves the camera as it is. */
+const FIRST_STILL: ModeSetting = { exposureUs: 10_000_000, stretch: true }
+
+function load(): Memory { try { return JSON.parse(localStorage.getItem(MEM) ?? '{}') as Memory } catch { return {} } }
+export const cameraKey = (c: { driver: string; id: string } | null | undefined) => (c ? `${c.driver}:${c.id}` : null)
+export const remembered = (cam: string, m: ExposureMode): ModeSetting | null => load()[cam]?.[m] ?? null
+export function remember(cam: string, m: ExposureMode, s: ModeSetting) {
+  const all = load()
+  const cur = all[cam]?.[m]
+  if (cur && cur.exposureUs === s.exposureUs && cur.stretch === s.stretch) return
+  all[cam] = { ...all[cam], [m]: s }
+  localStorage.setItem(MEM, JSON.stringify(all))
+}
+/** What to put back when `m` starts on this camera: what it used last time in that mode, else the first-time setting (None: leave the camera as it is). */
+export const settingFor = (cam: string, m: ExposureMode): ModeSetting | null => remembered(cam, m) ?? (m === 'long' ? FIRST_STILL : null)
+
+/** Puts a mode's exposure and stretch on the camera (only what differs from what the screen shows now, or everything when forced: the screen may lag). */
+export function applySetting(s: ModeSetting, now: { exposureUs: number; stretch: boolean }, force = false) {
+  if (force || Math.abs(s.exposureUs - now.exposureUs) > 0.5) api('PUT', '/camera/control', { id: 'exposure_us', value: s.exposureUs }).catch((e) => reportError(e, 'Setting the exposure'))
+  if (force || s.stretch !== now.stretch) api('PUT', '/preview', { stretch: s.stretch }).catch((e) => reportError(e, 'Changing auto-stretch'))
+}
+
+export function useExposureMode(): [ExposureMode, (m: ExposureMode, now?: { exposureUs: number; stretch: boolean }, camera?: string | null) => void] {
   const [, force] = useState(0)
   useEffect(() => { const l = () => force((n) => n + 1); listeners.add(l); return () => { listeners.delete(l) } }, [])
-  /** Switches the mode and sets the exposure of the new one (the one given, else the one used last time in that mode). */
-  const set = (m: ExposureMode, exposureUs?: number | null, stretch?: boolean) => {
+  /** Switches the mode: what the camera had in the mode being left is remembered, and the new mode's own exposure and stretch are put back. */
+  const set = (m: ExposureMode, now?: { exposureUs: number; stretch: boolean }, camera?: string | null) => {
     const was = mode
     mode = m
     localStorage.setItem(KEY, m)
     emit()
-    const store = (k: string, v: number) => localStorage.setItem(k, String(v))
-    const get = (k: string, d: number) => { const v = parseFloat(localStorage.getItem(k) ?? ''); return Number.isFinite(v) ? v : d }
-    if (was !== m && exposureUs != null && stretch != null) {
-      // leaving a mode remembers its exposure; entering one restores the last used there
-      store(was === 'long' ? 'rf.longExposureUs' : 'rf.videoExposureUs', exposureUs)
-      localStorage.setItem(was === 'long' ? 'rf.longStretch' : 'rf.videoStretch', stretch ? '1' : '0')
-      const next = get(m === 'long' ? 'rf.longExposureUs' : 'rf.videoExposureUs', m === 'long' ? 10_000_000 : 5_000)
-      const nextStretch = localStorage.getItem(m === 'long' ? 'rf.longStretch' : 'rf.videoStretch')
-      const wantStretch = nextStretch == null ? m === 'long' : nextStretch === '1'
-      api('PUT', '/camera/control', { id: 'exposure_us', value: next }).catch((e) => reportError(e, 'Setting the exposure'))
-      api('PUT', '/preview', { stretch: wantStretch }).catch((e) => reportError(e, 'Changing auto-stretch'))
-    }
+    if (was === m || !now || !camera) return
+    remember(camera, was, now)
+    const next = settingFor(camera, m)
+    if (next) applySetting(next, now, true)
   }
   return [mode, set]
 }
