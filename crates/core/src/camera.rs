@@ -137,6 +137,9 @@ pub trait Camera: Send {
     fn roi(&self) -> Option<Roi> { None }
     /// The multiples and minimum size this camera takes for a region (see [`fit_roi`]).
     fn roi_limits(&self) -> RoiLimits { RoiLimits::default() }
+    /// Stops the camera exposing: the next `capture` starts a fresh exposure (a manually triggered long exposure must not show a frame that began
+    /// before the trigger, and must not keep exposing afterwards). A camera that only exposes when asked does nothing.
+    fn halt_stream(&mut self) {}
     /// The hardware binning factors the camera accepts (1 = none). A camera that cannot bin lists only 1.
     fn binning_modes(&self) -> Vec<u32> { vec![1] }
     /// The binning now. Regions stay in sensor pixels whatever the binning is; a frame is the region divided by the binning on each side.

@@ -46,7 +46,7 @@ export function SolveOverlay({ status }: { status: Status | null }) {
     <>
       {open && (
         <PictureCard id="solve" home="right" title="Plate solve" testId="solve-card" onClose={() => { closeIt(); setAsk(null) }}>
-          <p className="hint-text">Solves the picture on the screen against the stars to find where the telescope really points. Take a long exposure first (5 to 30 seconds){expS != null ? <>; now <b>{expS >= 1 ? `${expS.toFixed(expS < 10 ? 1 : 0)} s` : `${(expS * 1000).toFixed(0)} ms`}</b>{expS < 1 ? ': too short to show stars' : ''}</> : null}.</p>
+          <p className="hint-text">Solves the picture on the screen against the stars to find where the telescope really points. Choose Long beside the record button and press <b>Expose</b> first (a 5 to 30 second picture){expS != null ? <>; now <b>{expS >= 1 ? `${expS.toFixed(expS < 10 ? 1 : 0)} s` : `${(expS * 1000).toFixed(0)} ms`}</b>{expS < 1 ? ': too short to show stars' : ''}</> : null}.</p>
           <button type="button" className="wide" disabled={busy || solving || !sv?.ready} onClick={solveNow} aria-describedby={!sv?.ready ? 'why-solve' : undefined}>{solving ? 'Solving…' : solve?.phase === 'solved' ? 'Solve again' : 'Solve'}</button>
           {!sv?.ready && sv?.reason && <p className="gate-why hint-text" id="why-solve" role="note">{sv.reason}</p>}
           {solve?.phase === 'failed' && <p className="solve-fail" role="alert">{solve.message}</p>}

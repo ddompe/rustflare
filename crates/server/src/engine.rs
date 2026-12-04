@@ -223,6 +223,10 @@ pub enum Command {
     SetRoi { fraction: Option<f64>, region: Option<rustflare_core::Roi> },
     /// The camera's hardware binning (1, 2, 3 or 4 where it accepts them). Reads out the whole sensor again; not while recording.
     SetBinning { bin: u32 },
+    /// Long exposure mode: the camera exposes only when asked (`Expose`), not continuously. Refused while tracking or guiding runs (they need the live picture).
+    SetManualExposure { enabled: bool },
+    /// One exposure at the current settings, shown on the live view and kept as the picture a plate solve uses. Needs manual exposure on.
+    Expose,
     /// Opt-in session log (JSON lines plus small frames) for regression fixtures.
     SetSessionLog { enabled: bool, frame_every_s: Option<f64> },
     /// Disc frame plus a `factor` times longer exposure for prominences, and their composite.
@@ -806,6 +810,9 @@ pub struct Engine {
     last_frame: Option<Frame>,
     /// When the last frame came (or the camera was opened): a camera that sends none for twice the exposure and ten seconds has failed.
     frame_wait: Instant,
+    /// Manual (long) exposure: the live loop waits for `Expose` instead of exposing all the time.
+    manual_exposure: bool,
+    expose_pending: bool,
     /// When `last_frame` was taken: it is refreshed at most twice a second (a 5.7 MB copy), which is plenty for snapshots and flats.
     last_frame_saved: Instant,
     /// Counts analyses, to run the Sun detector now and then while the tracker is on.
@@ -1035,6 +1042,8 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_mean: 0.0,
         last_frame: None,
         frame_wait: Instant::now(),
+        manual_exposure: false,
+        expose_pending: false,
         last_frame_saved: Instant::now(),
         analysis_n: 0,
         optics: rustflare_config_optics(&storage),
@@ -1167,6 +1176,15 @@ impl Engine {
                 }
                 continue;
             }
+            // Manual exposure: nothing is exposed until `Expose` (tracking, guiding, autofocus and recordings need frames and run as usual)
+            if self.manual_exposure && !self.expose_pending && matches!(self.job, Job::Idle) && self.tracker.is_none() && matches!(self.guide, GuideState::Off) && self.autofocus.is_none() && self.rehearsal.is_none() {
+                match rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(r) => self.dispatch(r),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return self.shutdown(),
+                }
+                continue;
+            }
             // Wait for a frame in one-second slices, so commands (a mount STOP, a new exposure) are served within a second while a long exposure runs;
             // the camera only counts as failed when no frame has come for twice the exposure and ten seconds. The slice must stay well above the time a
             // frame takes to come over the cable: the Player One SDK answers "operation failed" when a wait ends in the middle of a transfer (seen with
@@ -1175,11 +1193,18 @@ impl Engine {
                 Err(Error::Timeout) if self.frame_wait.elapsed() < Duration::from_secs_f64((self.exposure() / 1e6) * 2.0 + 10.0) => {}
                 Ok(mut frame) => {
                     self.frame_wait = Instant::now();
+                    let was_manual = self.expose_pending;
                     frame.bayer = self.camera.as_ref().and_then(|c| c.bayer());
                     if let Some(c) = self.status.camera.as_mut() {
                         c.bayer = frame.bayer.map(|b| b.name());
                     }
-                    self.on_frame(frame)
+                    self.on_frame(frame);
+                    if was_manual {
+                        // one picture per trigger: the camera stops exposing until the next one
+                        self.expose_pending = false;
+                        if let Some(c) = self.camera.as_mut() { c.halt_stream(); }
+                        self.publish();
+                    }
                 }
                 Err(e) => self.camera_failed(e),
             }
@@ -1760,6 +1785,8 @@ impl Engine {
         self.refresh_optics();
         self.refresh_solver_status(false);
         self.refresh_ntp(false);
+        let (manual, exposing) = (self.manual_exposure, self.expose_pending);
+        if let Some(c) = self.status.camera.as_mut() { c.manual_exposure = manual; c.exposing = exposing; }
         {
             let (dark_name, flat_name) = { let s = self.flat.lock().unwrap(); (s.dark_name.clone(), s.name.clone()) };
             let now = self.cal_key();
@@ -2595,6 +2622,27 @@ impl Engine {
                 self.last_frame = None;
                 self.refresh_roi();
                 Ok(json!({ "width": roi.width, "height": roi.height, "x": roi.x, "y": roi.y }))
+            }
+            Command::SetManualExposure { enabled } => {
+                let cam_open = self.camera.is_some();
+                if enabled && cam_open && (self.tracker.is_some() || !matches!(self.guide, GuideState::Off)) {
+                    return Err("tracking and guiding need the live picture: stop tracking first, then use long exposures".into());
+                }
+                self.manual_exposure = enabled && cam_open;
+                self.expose_pending = false;
+                if let Some(c) = self.camera.as_mut() { c.halt_stream(); }
+                self.frame_wait = Instant::now();
+                Ok(json!({ "manual_exposure": self.manual_exposure }))
+            }
+            Command::Expose => {
+                if self.camera.is_none() { return Err("no camera open".into()); }
+                if !self.manual_exposure { return Err("long exposure mode is off: the camera is exposing all the time".into()); }
+                if !matches!(self.job, Job::Idle) { return Err("a recording is running".into()); }
+                if self.expose_pending { return Ok(json!({ "exposing": true })); }
+                if let Some(c) = self.camera.as_mut() { c.halt_stream(); } // a fresh exposure, started now
+                self.expose_pending = true;
+                self.frame_wait = Instant::now();
+                Ok(json!({ "exposing": true }))
             }
             Command::SetBinning { bin } => {
                 self.require_idle()?;
@@ -3502,6 +3550,8 @@ impl Engine {
         if let Some(c) = self.status.camera.as_mut() {
             c.usb = usb.map(|speed_mbps| crate::status::UsbLinkStatus { speed_mbps, slow: crate::storage::usb_link_is_slow(&c.name, speed_mbps) });
         }
+        self.manual_exposure = false;
+        self.expose_pending = false;
         self.camera = Some(cam);
         self.cooler_warmup = None;
         self.refresh_roi();
@@ -6590,6 +6640,34 @@ mod roi_tests {
 
     /// Binning through the real engine and the simulator: the picture follows, the scale follows, the sensor stays the same size, tracking starts over,
     /// and a binning the camera does not list is refused.
+    #[tokio::test]
+    async fn manual_exposure_takes_one_picture_per_trigger_and_not_continuously() {
+        let (h, dir) = engine();
+        assert!(h.call(Command::Expose).await.unwrap_err().contains("no camera"));
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        assert!(h.call(Command::Expose).await.unwrap_err().contains("exposing all the time"));
+        let frames = |h: &Handle| h.status.borrow().camera.as_ref().map(|c| c.frames).unwrap_or(0);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(frames(&h) > 0, "continuous by default");
+        h.call(Command::SetManualExposure { enabled: true }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let n = frames(&h);
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert_eq!(frames(&h), n, "nothing is exposed until asked");
+        assert!(h.status.borrow().camera.as_ref().unwrap().manual_exposure);
+        h.call(Command::Expose).await.unwrap();
+        let t0 = Instant::now();
+        while frames(&h) == n && t0.elapsed() < Duration::from_secs(5) { tokio::time::sleep(Duration::from_millis(50)).await; }
+        assert_eq!(frames(&h), n + 1, "one picture for one trigger");
+        tokio::time::sleep(Duration::from_millis(800)).await;
+        assert_eq!(frames(&h), n + 1, "and then it stops again");
+        assert!(!h.status.borrow().camera.as_ref().unwrap().exposing);
+        h.call(Command::SetManualExposure { enabled: false }).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        assert!(frames(&h) > n + 1, "continuous again");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[tokio::test]
     async fn binning_changes_the_picture_and_the_scale_and_is_refused_when_not_listed() {
         let (h, dir) = engine();

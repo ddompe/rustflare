@@ -21,15 +21,16 @@ Under the gain slider, **HCG** and **Unity** marks show where the camera's high 
 
 ### Long exposure
 
-The switch beside the round record button (on every tab) chooses **Video** (the live view as always: short exposures, many pictures a second) or **Long**, for stars: one picture every few seconds, shown stretched so faint stars are visible. The presets and the FITS button are here, under the exposure and gain.
+The switch beside the round record button (on every tab) chooses **Video** (the live view as always: short exposures, many pictures a second) or **Long**, for stars. **In Long mode the camera does not expose all the time.** The record button becomes **Expose**: each press takes one picture at the current exposure (a ring around the button fills while it is exposed), shows it stretched so faint stars are visible, and the camera then rests until the next press. The picture is not saved; **Plate solve** uses it. The presets (2, 5, 10, 20, 30, 60 s) and the FITS button are under the exposure and gain on the Camera tab.
 
-- Choosing **Long** sets the exposure to what you used last time in that mode (10 s the first time) and turns the auto-stretch on; choosing **Video** puts the video exposure and the stretch back. The presets are 2, 5, 10, 20, 30 and 60 seconds; the exposure slider covers longer.
-- A **Long exposure progress** widget on the picture shows how far into the exposure you are, and *Waiting for the picture* when it should be arriving. The record button's ring and animation run only while something is recording. **Snap** is only there in Video mode. The picture updates after each exposure.
-- **Keep the next picture (FITS)** saves one picture as a FITS file with the camera's settings in its header.
+- Choosing **Long** sets the exposure to what you used last time in that mode (10 s the first time) and turns the auto-stretch on; choosing **Video** puts the video exposure and the stretch back and the live view runs again.
+- A **Long exposure progress** widget on the picture shows how far into the exposure you are. **Snap** is only there in Video mode.
+- **Keep the next picture (FITS)** saves one picture as a FITS file with the camera's settings in its header. A recording or a sequence started from the Record tab exposes as usual whatever the mode.
+- Tracking and guiding need the live picture: Long mode is refused while they run (stop tracking first), and starting tracking or autofocus takes the live picture back.
 - The program stays responsive during a long exposure: a mount STOP, a change of settings, or leaving the mode acts at once (the camera is asked for the picture in short slices). A camera counts as failed only when no picture has come for twice the exposure plus ten seconds.
-- The exposure is not tracked or guided: for a long exposure the mount has to track well, and a longer exposure shows fainter stars but trails if it drifts.
+- The exposure is not tracked or guided: the mount has to track well, and a longer exposure shows fainter stars but trails if it drifts.
 
-The mode is a screen choice, remembered in this browser. Used with **Plate solve** (Aim and the Moon, Planet and Other profiles): see [Plate solving](plate-solving.md).
+The mode is a screen choice, remembered in this browser; the server follows it. Used with **Plate solve** (the rail, for the Moon, Planet and Other profiles): see [Plate solving](plate-solving.md).
 
 ## Cooler (cooled cameras)
 

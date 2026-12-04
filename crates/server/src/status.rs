@@ -19,6 +19,9 @@ pub struct CameraStatus {
     pub binning_modes: Vec<u32>,
     /// Pictures received since the camera was opened: a screen that shows a long exposure counts from the change.
     pub frames: u64,
+    /// Long exposure mode: the camera exposes only when asked, and whether an exposure is running now.
+    pub manual_exposure: bool,
+    pub exposing: bool,
     pub fps: f64,
     /// Colour filter layout of a one-shot-colour camera ("RGGB" ...); frames are raw mosaics. None for mono.
     pub bayer: Option<&'static str>,

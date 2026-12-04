@@ -7,7 +7,7 @@ import { AFTER_MODE_NAME } from '../vocab'
 import { clockNote, clockShort, sendReason } from '../mountclock'
 import { Saved, sizeText } from '../saved'
 import { RecordGlyph } from './RecordButton'
-import { ModeSwitch } from './LongExposure'
+import { ModeSwitch, useExposureProgress } from './LongExposure'
 import { useExposureMode } from '../exposureMode'
 
 export type TabId = 'camera' | 'focus' | 'aim' | 'track' | 'record' | 'more'
@@ -92,6 +92,10 @@ function keepText(status: Status): { text: string; warn: boolean } {
 /** The one Start button: always visible when the camera is open and idle, and says what one tap will do. */
 export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpen, noQuick, setup, saved, onSavedOpen, onSavedDismiss }: { status: Status | null; goto: (t: TabId, focus?: string) => void; onStop: () => void; hideRec?: boolean; hide?: string[]; /** the Mount time and place section on Aim is open: it has the Send control */ clockOpen?: boolean; noQuick?: boolean; /** the collapsed set-up chip, shown with the other chips */ setup?: React.ReactNode; /** what the last recording saved: a note for a few minutes, with the way to it */ saved?: Saved | null; onSavedOpen?: () => void; onSavedDismiss?: () => void }) {
   const [mode] = useExposureMode()
+  const expProgress = useExposureProgress(status)
+  const exposing = !!status?.camera?.exposing
+  const longExpose = mode === 'long' && !!status?.camera?.manual_exposure
+  const expSeconds = status?.camera?.controls.find((c) => c.id === 'exposure_us')?.value
   const quick = !!status?.camera && status.capture.state === 'idle' && !status.capture.paused && !noQuick
   const [qerr, setQerr] = useState('')
   const quickCall = (path: string, body?: unknown) => { setQerr(''); api('POST', path, body).catch((e: Error) => setQerr(e.message)) }
@@ -173,6 +177,15 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
       {quick && keep && (
         <div className="quick" role="group" aria-label="Quick capture">
           <ModeSwitch status={status} />
+          {longExpose ? (
+            <button type="button" className="quick-rec" disabled={exposing || calibrating} title="One picture at the current exposure. It is shown here and used by Plate solve; it is not saved." onClick={() => quickCall('/camera/expose')}>
+              <RecordGlyph fraction={expProgress ? expProgress.into / expProgress.total : null} />
+              <span className="qr-text">
+                <span className="qr-main">{exposing ? 'Exposing…' : 'Expose'} <span className="muted">{expSeconds != null ? (expSeconds >= 1e6 ? `${(expSeconds / 1e6).toFixed(expSeconds < 1e7 ? 1 : 0)} s` : `${(expSeconds / 1000).toFixed(0)} ms`) : ''}</span></span>
+                <span className="qr-keep">One picture, not saved: Plate solve uses it</span>
+              </span>
+            </button>
+          ) : (
           <button type="button" title={`Start ${recipeLabel(savedRecipe())}${quickSize(savedRecipe())}. ${keep.text}`} className={`quick-rec ${keep.warn && !calibrating ? 'warn' : ''}`} disabled={calibrating} aria-describedby={calibrating ? 'start-why' : undefined} onClick={startQuick}>
             <RecordGlyph />
             <span className="qr-text">
@@ -180,6 +193,7 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
               <span className="qr-keep" id={calibrating ? 'start-why' : undefined}>{calibrating ? 'Calibrating: the mount is moving the picture' : keep.text}</span>
             </span>
           </button>
+          )}
           {mode === 'video' && <button type="button" onClick={() => quickCall('/capture/single', {})}>Snap</button>}
         </div>
       )}

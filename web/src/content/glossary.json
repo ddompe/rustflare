@@ -247,7 +247,7 @@
   {
     "id": "long-exposure",
     "term": "Long exposure",
-    "short": "One picture every few seconds instead of many a second: it shows faint stars, which plate solving needs. The picture on the screen is stretched so they are visible."
+    "short": "One picture of several seconds, taken when you press Expose, instead of many a second: it shows faint stars, which plate solving needs. The picture on the screen is stretched so they are visible."
   },
   {
     "id": "plate-solving",

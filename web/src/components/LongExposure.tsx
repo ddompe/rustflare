@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { api, Status } from '../api'
+import { api, reportError, Status } from '../api'
 import { useExposureMode } from '../exposureMode'
 import { useStretch } from '../stretch'
 import { ErrorLine, Segmented, useAction } from './ui'
@@ -23,7 +23,7 @@ export function LongExposure({ status }: { status: Status | null }) {
         <>
           <Segmented<string> label="Long exposure time" value={PRESETS.includes(Math.round(seconds * 10) / 10) ? String(Math.round(seconds * 10) / 10) : ''} onChange={(v) => void setExposure(parseFloat(v))}
             options={PRESETS.map((p) => ({ id: String(p), label: label(p) }))} />
-          <p className="hint-text">One picture every {label(seconds)}, stretched so faint stars show. Use it to find stars for a plate solve, or to frame a dim object. The mount keeps tracking; a longer exposure shows fainter stars but trails if the tracking drifts.</p>
+          <p className="hint-text">Press <b>Expose</b> (the record button) for one {label(seconds)} picture, stretched so faint stars show. Use it to find stars for a plate solve, or to frame a dim object. The mount keeps tracking; a longer exposure shows fainter stars but trails if the tracking drifts.</p>
           <div className="btnrow">
             <button type="button" className="grow" disabled={!idle || busy} onClick={() => void run(() => api('POST', '/capture/single', { format: 'fits' }))}>Keep the next picture (FITS)</button>
           </div>
@@ -36,20 +36,20 @@ export function LongExposure({ status }: { status: Status | null }) {
   )
 }
 
-/** How far into the picture being exposed: seconds in and the whole exposure, or null in video mode and for short exposures. */
+/** How far into the exposure the camera is, while one runs (long exposure mode, after Expose): seconds in and the whole exposure; otherwise null. */
 export function useExposureProgress(status: Status | null): { into: number; total: number } | null {
-  const [mode] = useExposureMode()
   const cam = status?.camera
   const exp = cam?.controls.find((c) => c.id === 'exposure_us')
-  const lastFrames = useRef<number | undefined>(undefined)
-  const arrived = useRef(Date.now())
+  const exposing = !!cam?.exposing
+  const since = useRef(Date.now())
+  const was = useRef(false)
   const [, tick] = useState(0)
-  const on = mode === 'long' && !!exp && exp.value >= 1e6
-  useEffect(() => { if (!on) return; const t = setInterval(() => tick((n) => n + 1), 250); return () => clearInterval(t) }, [on])
-  if (cam?.frames !== lastFrames.current) { lastFrames.current = cam?.frames; arrived.current = Date.now() }
-  if (!on || !exp) return null
+  if (exposing && !was.current) since.current = Date.now()
+  was.current = exposing
+  useEffect(() => { if (!exposing) return; const t = setInterval(() => tick((n) => n + 1), 250); return () => clearInterval(t) }, [exposing])
+  if (!exposing || !exp) return null
   const total = exp.value / 1e6
-  return { into: Math.min(total, (Date.now() - arrived.current) / 1000), total }
+  return { into: Math.min(total, (Date.now() - since.current) / 1000), total }
 }
 
 /** The bar's content, for the Exposure widget on the stage. */
@@ -68,6 +68,16 @@ export function ModeSwitch({ status }: { status: Status | null }) {
   const [stretch] = useStretch()
   const exp = status?.camera?.controls.find((c) => c.id === 'exposure_us')
   const idle = status?.capture.state === 'idle'
+  // the server follows this browser's choice (it is off after a camera is opened, and another browser may have changed it)
+  const want = mode === 'long'
+  const have = status?.camera?.manual_exposure
+  const sent = useRef<boolean | null>(null)
+  useEffect(() => {
+    if (!status?.camera || have === undefined || have === want || !idle) { if (have === want) sent.current = null; return }
+    if (sent.current === want) return
+    sent.current = want
+    api('PUT', '/camera/manual-exposure', { enabled: want }).catch((e) => { reportError(e, 'Long exposure mode'); if (want) setMode('video') })
+  }, [want, have, idle, !!status?.camera]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!exp) return null
   const opt = (id: 'video' | 'long', text: string, name: string) => (
     <button type="button" role="radio" aria-checked={mode === id} aria-label={name} className={mode === id ? 'on' : ''} disabled={!idle} onClick={() => setMode(id, exp.value, stretch)}>{text}</button>

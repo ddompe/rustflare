@@ -105,6 +105,8 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/stream.mjpg", get(mjpeg))
         .route("/snapshot.jpg", get(snapshot))
         .route("/files/*path", get(download))
+        .route("/api/camera/manual-exposure", put(camera_manual_exposure))
+        .route("/api/camera/expose", post(camera_expose))
         .route("/api/storage", get(storage_get).put(storage_put))
         .route("/api/storage/reserve", put(storage_reserve))
         .route("/api/storage/eject", post(storage_eject))
@@ -552,6 +554,17 @@ async fn download(State(st): State<AppState>, axum::extract::Path(path): axum::e
         Ok(r) => r.into_response(),
         Err(e) => match e {},
     }
+}
+
+#[derive(Deserialize)]
+struct ManualExposure { enabled: bool }
+/// Long exposure mode on or off: the camera exposes only when asked, or all the time.
+async fn camera_manual_exposure(s: State<AppState>, Json(b): Json<ManualExposure>) -> Res {
+    run(s, Command::SetManualExposure { enabled: b.enabled }).await
+}
+/// One exposure (long exposure mode): shown on the live view, kept for a plate solve.
+async fn camera_expose(s: State<AppState>) -> Res {
+    run(s, Command::Expose).await
 }
 
 async fn storage_get(State(st): State<AppState>) -> Json<Value> {

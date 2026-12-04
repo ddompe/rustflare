@@ -32,7 +32,7 @@ test.describe('Plate solve on the picture', () => {
     await chip.click()
     const card = page.getByRole('dialog', { name: 'Plate solve' })
     await expect(card).toBeVisible()
-    await expect(card).toContainText('long exposure')
+    await expect(card).toContainText('Expose')
     await page.keyboard.press('Escape')
     await expect(card).toHaveCount(0)
     await chip.click()
@@ -131,7 +131,17 @@ test.describe('Long exposure', () => {
     // the simulated camera exposes up to 2 s: the exposure is a long one, the stretch is on, and the picture says how far it is
     await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { controls: { id: string; value: number }[] } }).camera.controls.find((c) => c.id === 'exposure_us')?.value, { timeout: 10_000 }).toBeGreaterThanOrEqual(1_000_000)
     expect(((await (await page.request.get('/api/preview')).json()) as { stretch: boolean }).stretch).toBe(true)
+    // the camera does not expose until asked: no picture arrives by itself; Expose takes one
+    const frames = async () => ((await (await page.request.get('/api/status')).json()) as { camera: { frames: number; manual_exposure: boolean } }).camera
+    await expect.poll(async () => (await frames()).manual_exposure).toBe(true)
+    await page.waitForTimeout(1500)
+    const f0 = (await frames()).frames
+    await page.waitForTimeout(1500)
+    expect((await frames()).frames, 'nothing is exposed until asked').toBe(f0)
+    await expect(page.getByRole('button', { name: 'Snap', exact: true })).toHaveCount(0)
+    await page.getByRole('button', { name: /^Expose/ }).click()
     await expect(page.getByTestId('exposure-progress')).toBeVisible({ timeout: 10_000 })
+    await expect.poll(async () => (await frames()).frames, { timeout: 15_000 }).toBe(f0 + 1)
     await expect(page.getByRole('radiogroup', { name: 'Long exposure time' })).toBeVisible()
     await expect(page.getByRole('button', { name: /Keep the next picture/ })).toBeEnabled()
     await mode.getByRole('radio', { name: 'Video' }).click()
