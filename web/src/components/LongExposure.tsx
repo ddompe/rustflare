@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, reportError, Status } from '../api'
-import { useExposureMode } from '../exposureMode'
+import { applySetting, cameraKey, remember, settingFor, useExposureMode } from '../exposureMode'
 import { useStretch } from '../stretch'
 import { ErrorLine, Segmented, useAction } from './ui'
 
@@ -74,9 +74,30 @@ export function ModeSwitch({ status }: { status: Status | null }) {
     sent.current = want
     api('PUT', '/camera/manual-exposure', { enabled: want }).catch((e) => { reportError(e, 'Still mode'); if (want) setMode('video') })
   }, [want, have, idle, !!status?.camera]) // eslint-disable-line react-hooks/exhaustive-deps
+  // each mode keeps its own exposure and stretch for this camera: a change made while in the mode is remembered, and when the mode and the server agree
+  // (a camera just opened, a page just loaded) the mode's own setting is put back once
+  const camKey = cameraKey(status?.camera)
+  const inSync = have === want
+  const put = useRef<string | null>(null)
+  const justPut = useRef(false)
+  useEffect(() => {
+    if (!camKey || !exp || !inSync || !idle) return
+    const k = `${camKey}|${mode}`
+    if (put.current === k) return
+    put.current = k
+    justPut.current = true // the exposure shown now is the one before this was put back: not what to remember
+    const s = settingFor(camKey, mode)
+    if (s) applySetting(s, { exposureUs: exp.value, stretch })
+    else remember(camKey, mode, { exposureUs: exp.value, stretch })
+  }, [camKey, mode, inSync, idle]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    // what is set while in a mode is that mode's setting (not before its own has been put back above)
+    if (justPut.current) { justPut.current = false; return }
+    if (camKey && exp && inSync && idle && put.current === `${camKey}|${mode}`) remember(camKey, mode, { exposureUs: exp.value, stretch })
+  }, [camKey, mode, exp?.value, stretch, inSync, idle]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!exp) return null
   const opt = (id: 'video' | 'long', text: string, name: string) => (
-    <button type="button" role="radio" aria-checked={mode === id} aria-label={name} className={mode === id ? 'on' : ''} disabled={!idle} onClick={() => setMode(id, exp.value, stretch)}>{text}</button>
+    <button type="button" role="radio" aria-checked={mode === id} aria-label={name} className={mode === id ? 'on' : ''} disabled={!idle} onClick={() => setMode(id, { exposureUs: exp.value, stretch }, camKey)}>{text}</button>
   )
   return (
     <div className="seg mode-seg" role="radiogroup" aria-label="Exposure mode" data-tour="exposure-mode">
