@@ -156,6 +156,12 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
         <RegionSelect rect={region.sel.rect} limits={region.limits} sensor={region.view ?? region.sensor} ratio={region.sel.ratio} onChange={region.update} onConfirm={region.apply} onCancel={region.cancel} />
       )}
       <div className="hud" data-testid="size-label">{status?.roi ? regionLabel({ x: status.roi.x, y: status.roi.y, w: status.roi.width, h: status.roi.height }, { w: status.roi.sensor_width, h: status.roi.sensor_height }, status.roi.limits, cam.binning ?? 1) : `${W}×${H}`}{hint && ` · ${hint}`}</div>
+      {cam.manual_exposure && cam.picture_ready === false && (
+        <div className="still-hint" role="status" data-testid="still-hint">
+          <b>{cam.exposing ? 'Exposing…' : 'Still mode: nothing exposed yet'}</b>
+          <span>{cam.exposing ? 'The picture appears here when the exposure ends.' : 'The camera rests until you press Expose (the red button under the picture). The picture stays here until the next one.'}</span>
+        </div>
+      )}
       {anchorPick && <div className="hint" role="status">Tap a feature (sunspot, filament, plage) to track it</div>}
     </div>
     </div>

@@ -137,6 +137,8 @@ test.describe('Long exposure', () => {
     // the camera does not expose until asked: no picture arrives by itself; Expose takes one
     const frames = async () => ((await (await page.request.get('/api/status')).json()) as { camera: { frames: number; manual_exposure: boolean } }).camera
     await expect.poll(async () => (await frames()).manual_exposure).toBe(true)
+    // nothing is exposed yet: the picture area says so instead of staying blank
+    await expect(page.getByTestId('still-hint')).toContainText('nothing exposed yet')
     await page.waitForTimeout(1500)
     const f0 = (await frames()).frames
     await page.waitForTimeout(1500)
@@ -145,6 +147,7 @@ test.describe('Long exposure', () => {
     await page.getByRole('button', { name: /^Expose/ }).click()
     await expect(page.getByTestId('exposure-progress')).toBeVisible({ timeout: 10_000 })
     await expect.poll(async () => (await frames()).frames, { timeout: 15_000 }).toBe(f0 + 1)
+    await expect(page.getByTestId('still-hint')).toHaveCount(0) // the picture is there now
     await expect(page.getByRole('radiogroup', { name: 'Long exposure time' })).toBeVisible()
     // Save keeps the picture of the last exposure as a file, without exposing again
     const f1 = (await frames()).frames

@@ -22,6 +22,9 @@ pub struct CameraStatus {
     /// Long exposure mode: the camera exposes only when asked, and whether an exposure is running now.
     pub manual_exposure: bool,
     pub exposing: bool,
+    /// A picture is there to show (and to solve and save): always true while the camera exposes continuously; in long exposure mode only after the
+    /// first exposure, so the screen can say "nothing exposed yet" instead of staying blank.
+    pub picture_ready: bool,
     pub fps: f64,
     /// Colour filter layout of a one-shot-colour camera ("RGGB" ...); frames are raw mosaics. None for mono.
     pub bayer: Option<&'static str>,

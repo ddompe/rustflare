@@ -1310,3 +1310,7 @@ button.rec-stop { cursor: pointer; }
 .chip-item > .chip { padding-right: .4rem; }
 .chip-x { min-width: 44px; min-height: 44px; padding: 0; margin-left: -.15rem; border: 0; border-radius: 50%; background: none; color: var(--fg); font-size: 1.25rem; line-height: 1; opacity: .85; flex: none; }
 .chip-x:hover:not(:disabled) { opacity: 1; background: #fff2; border: 0; }
+
+/* Still mode before the first exposure: the picture is blank, so say why */
+.still-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 2; width: min(22rem, calc(100% - 2rem)); display: grid; gap: .35rem; text-align: center; padding: .9rem 1rem; background: #000a; border: 1.5px dashed var(--control-line); border-radius: var(--radius); color: #fff; pointer-events: none; box-shadow: 0 0 0 100vmax #000c; }
+.still-hint b { font-size: 1.05rem; } .still-hint span { font-size: .9rem; color: #e6dfd9; }

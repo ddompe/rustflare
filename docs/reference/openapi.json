@@ -328,6 +328,10 @@
             "format": "double",
             "type": "number"
           },
+          "picture_ready": {
+            "description": "A picture is there to show (and to solve and save): always true while the camera exposes continuously; in long exposure mode only after the first exposure, so the screen can say \"nothing exposed yet\" instead of staying blank.",
+            "type": "boolean"
+          },
           "saturated": {
             "description": "Fraction of (subsampled) pixels at full scale: clipping indicator.",
             "format": "double",
@@ -387,6 +391,7 @@
           "mean",
           "name",
           "peak",
+          "picture_ready",
           "saturated",
           "width"
         ],
