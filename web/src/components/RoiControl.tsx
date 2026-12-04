@@ -34,7 +34,7 @@ export function RoiControl({ status, region }: { status: Status | null; region: 
         <button type="button" className="grow" disabled={!!why} aria-describedby={why ? 'why-region-cam' : undefined} onClick={region.start}>Region…</button>
       </div>
       {why && <div className="gate-why hint-text" id="why-region-cam" role="note"><b>Region…</b> is off: {why}</div>}
-      <div className="hint-text">Now {r.width}×{r.height}{isFull(rect, sensor, r.limits) ? '' : centred ? ', centred' : ` at ${r.x}, ${r.y}`} of {r.sensor_width}×{r.sensor_height}. The presets are centred. Region… lets you drag any window over the whole sensor, with a size, an offset and an aspect lock. A smaller region reads out faster (higher fps over the same USB link) and makes smaller files. Changing it restarts tracking, and flats and darks must be retaken for the new size.{!idle ? ' Not while recording.' : ''}</div>
+      <div className="hint-text">{bin > 1 ? <>The picture is {Math.floor(r.width / bin)}×{Math.floor(r.height / bin)} pixels ({bin}×{bin} binned). The region is in sensor pixels: </> : null}Now {r.width}×{r.height}{isFull(rect, sensor, r.limits) ? '' : centred ? ', centred' : ` at ${r.x}, ${r.y}`} of {r.sensor_width}×{r.sensor_height}. The presets are centred. Region… lets you drag any window over the whole sensor, with a size, an offset and an aspect lock. A smaller region reads out faster (higher fps over the same USB link) and makes smaller files. Changing it restarts tracking, and flats and darks must be retaken for the new size.{!idle ? ' Not while recording.' : ''}</div>
       <ErrorLine error={err} />
     </div>
   )

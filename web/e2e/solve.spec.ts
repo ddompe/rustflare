@@ -102,6 +102,9 @@ test.describe('Binning', () => {
     const st = (await (await page.request.get('/api/status')).json()) as { camera: { binning: number }; roi: { width: number; sensor_width: number } }
     expect(st.camera.binning).toBe(2)
     expect(st.roi.width).toBe(st.roi.sensor_width) // regions stay in sensor pixels
+    // but what is named on the screen is the picture: a half of the sensor, not the region in sensor pixels
+    await expect(page.getByTestId('size-label')).toContainText('640×480')
+    await expect(page.getByText('binning 2×2 · 640×480')).toBeVisible()
     await bin.getByText('None').click()
     await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { width: number } }).camera.width, { timeout: 10_000 }).toBe(1280)
   })

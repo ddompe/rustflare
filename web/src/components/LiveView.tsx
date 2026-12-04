@@ -155,7 +155,7 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
       {selecting && region.ready && region.sel && region.limits && region.sensor && (
         <RegionSelect rect={region.sel.rect} limits={region.limits} sensor={region.sensor} ratio={region.sel.ratio} onChange={region.update} onConfirm={region.apply} onCancel={region.cancel} />
       )}
-      <div className="hud" data-testid="size-label">{status?.roi ? regionLabel({ x: status.roi.x, y: status.roi.y, w: status.roi.width, h: status.roi.height }, { w: status.roi.sensor_width, h: status.roi.sensor_height }, status.roi.limits) : `${W}×${H}`}{hint && ` · ${hint}`}</div>
+      <div className="hud" data-testid="size-label">{status?.roi ? regionLabel({ x: status.roi.x, y: status.roi.y, w: status.roi.width, h: status.roi.height }, { w: status.roi.sensor_width, h: status.roi.sensor_height }, status.roi.limits, cam.binning ?? 1) : `${W}×${H}`}{hint && ` · ${hint}`}</div>
       {anchorPick && <div className="hint" role="status">Tap a feature (sunspot, filament, plage) to track it</div>}
     </div>
     </div>
