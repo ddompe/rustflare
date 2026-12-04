@@ -131,7 +131,7 @@ The **Focus** tab also holds the electronic focuser when one is connected (it is
 At the left of the picture, on every tab, a rail of icons (with a word under each when there is room):
 
 - **Slew**, **Solve** (Moon, Planet and Other profiles), **Go to** and **Focus** open a card. The cards float: drag one by its header anywhere on the area beside the rail, collapse it to its header, close it with **Close ✕**, Escape or its icon. A card never covers the controls below the picture, the tab bar or the status line. The rail remembers where you put each card.
-- **Zoom +**, **Zoom −** and **Stretch** act at once. **Tools** opens the rest (Prominence, Widgets, Display, Region).
+- **Zoom +**, **Zoom −** and **Stretch** act at once. **Widgets** opens the list of overlay widgets (the status, histogram, mount position and the others: see [the screen](screen.md)) with one **Overlay opacity** slider for every widget and card. **Tools** opens a card with the rest (Prominence, Overlays, Display, Region) and the same slider.
 - An icon that does not apply stays, greyed: **Go to** and **Slew** until a mount is connected, **Focus** until a ZWO EAF is, **Zoom −** while the picture is not zoomed. Touch it and it says why.
 - On a small screen the rail scrolls; an arrow at its top or bottom says there is more.
 - The **Focus** card moves the EAF in and out by 10 to 1000 steps and stops it; autofocus and the saved position are on the Focus tab.

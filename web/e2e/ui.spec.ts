@@ -826,7 +826,7 @@ test('auto-stretch is a button on the live view and stays in step with More > Di
   await expect(page.getByRole('switch', { name: 'Auto-stretch' })).toBeChecked()
   await page.getByRole('switch', { name: 'Auto-stretch' }).uncheck()
   await page.getByRole('tab', { name: /^Camera/ }).click()
-  await page.getByRole('button', { name: 'Picture tools' }).click()
+  if (!(await btn.isVisible())) await page.getByRole('button', { name: 'Picture tools' }).click() // the card stays open across tabs
   await expect(btn).toHaveAttribute('aria-pressed', 'false')
   await expect.poll(stretch).toBe(false)
 })

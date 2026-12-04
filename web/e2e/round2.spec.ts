@@ -102,7 +102,7 @@ test.describe('phone landscape and every size: nothing important is clipped (P3a
         const toggle = page.getByRole('button', { name: 'Picture tools' })
         expect(overlap((await toggle.boundingBox())!, live), 'the tools button on the picture').toBe(0)
         await toggle.click()
-        for (const b of await page.getByRole('group', { name: 'Picture tools' }).getByRole('button').all()) expect(overlap((await b.boundingBox())!, live), (await b.innerText()).trim()).toBe(0)
+        for (const b of await page.getByRole('group', { name: 'Picture tools' }).getByRole('button').all()) { const r = (await b.boundingBox())!; expect(r.x + r.width, (await b.innerText()).trim()).toBeLessThanOrEqual(v.width + 1) }
         await toggle.click()
         const picShare = (live.width * live.height)
         expect(picShare, 'the picture is not tiny').toBeGreaterThan(150 * 110)

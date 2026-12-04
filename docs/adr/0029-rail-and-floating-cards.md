@@ -13,6 +13,7 @@ With chips, widgets, warnings and cards on it, the picture was crowded, and a ca
 3. **A compact form** below 360 px of stage height (a phone in portrait): the explanations go, the buttons stay 44 px.
 4. One card at a time, as in 0028.
 5. The Slew, Plate solve and Go to chips are gone from the picture; the Go to icon shows the distance left as a badge.
+6. **Every overlay is on the stage**: the widgets (status, histogram, mount position, guiding, long exposure progress and the others) and the Tools and Widgets sheets, which are cards now. One **Overlay opacity** (25 to 100 %, default 80 %) applies to the widgets and to every card; it is set in the Widgets card and in Tools.
 
 ## Alternatives considered
 

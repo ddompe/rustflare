@@ -345,7 +345,7 @@ test.describe('P2d: tab marks and the notes chip agree with the content', () => 
 })
 
 test.describe('P3a: the picture tools say what they are', () => {
-  test('the sheet names every tool, and on a phone it is not over the middle of the picture', async ({ page }) => {
+  test('the Tools card names every tool, floats on the stage and never covers the panel', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/')
     await tab(page, 'Aim')
@@ -354,12 +354,13 @@ test.describe('P3a: the picture tools say what they are', () => {
     for (const name of ['Zoom in', 'Zoom out', 'Prominence', 'Stretch', 'Overlays', 'Widgets', 'Display']) await expect(sheet.getByRole('button', { name })).toBeVisible()
     // the label is visible text, not only a tooltip
     for (const name of ['Zoom in', 'Stretch']) await expect(sheet.locator('button', { hasText: name })).toHaveText(name)
-    const live = (await page.locator('.live').boundingBox())!
-    const sb = (await sheet.boundingBox())!
-    const centre = { x: live.x + live.width / 2, y: live.y + live.height / 2 }
-    const covers = centre.x >= sb.x && centre.x <= sb.x + sb.width && centre.y >= sb.y && centre.y <= sb.y + sb.height
-    expect(covers, 'the tools sheet covers the centre of the picture').toBe(false)
-    expect(overlap(sb, live), 'the tools sheet over the picture').toBe(0)
+    const card = (await page.getByRole('dialog', { name: 'Picture tools' }).boundingBox())!
+    const stage = (await page.locator('.stage').boundingBox())!
+    const panel = (await page.locator('.panel').boundingBox())!
+    expect(card.x, 'inside the stage (left)').toBeGreaterThanOrEqual(stage.x - 1)
+    expect(card.x + card.width, 'inside the stage (right)').toBeLessThanOrEqual(stage.x + stage.width + 1)
+    expect(card.y + card.height, 'inside the stage (bottom)').toBeLessThanOrEqual(stage.y + stage.height + 1)
+    expect(overlap(card, panel), 'the card does not cover the panel').toBe(0)
     // the buttons that do not apply say why
     const zoomOut = sheet.getByRole('button', { name: 'Zoom out' })
     await expect(zoomOut).toBeDisabled()
@@ -378,11 +379,9 @@ test.describe('P3a: the picture tools say what they are', () => {
       await page.getByRole('button', { name: 'Picture tools' }).click()
       const sheet = page.getByRole('group', { name: 'Picture tools' })
       for (const name of ['Zoom in', 'Zoom out', 'Prominence', 'Stretch', 'Overlays', 'Widgets', 'Display']) await expect(sheet.getByRole('button', { name })).toBeVisible()
-      const live = (await page.locator('.live').boundingBox())!
-      const sb = (await sheet.boundingBox())!
+      const sb = (await page.getByRole('dialog', { name: 'Picture tools' }).boundingBox())!
       expect(sb.x + sb.width).toBeLessThanOrEqual(v.w + 0.5)
       expect(sb.y + sb.height).toBeLessThanOrEqual(v.h + 0.5)
-      if (v.w < 900) expect(overlap(sb, live), 'sheet over the picture').toBe(0)
     })
   }
 })

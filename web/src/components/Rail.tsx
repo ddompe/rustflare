@@ -12,6 +12,7 @@ const ICON = {
   zin: I(<><circle cx="11" cy="11" r="6.5" /><path d="M16 16l5 5M11 8v6M8 11h6" /></>),
   zout: I(<><circle cx="11" cy="11" r="6.5" /><path d="M16 16l5 5M8 11h6" /></>),
   stretch: I(<><path d="M3 20L9 18 14 6 21 4" /><path d="M3 21h18" opacity=".6" /></>),
+  widgets: I(<><rect x="3" y="3" width="8" height="8" rx="1.5" /><rect x="13" y="3" width="8" height="8" rx="1.5" fill="currentColor" /><rect x="3" y="13" width="8" height="8" rx="1.5" fill="currentColor" /><rect x="13" y="13" width="8" height="8" rx="1.5" /></>),
   tools: I(<><path d="M4 7h10M18 7h2M4 12h2M10 12h10M4 17h10M18 17h2" /><circle cx="16" cy="7" r="2" /><circle cx="8" cy="12" r="2" /><circle cx="16" cy="17" r="2" /></>),
 }
 
@@ -23,7 +24,7 @@ interface Item { key: string; label: string; icon: ReactNode; testId?: string; t
  * When the rail is taller than its room it scrolls, and an arrow at the edge says that there is more.
  */
 export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, tools }: { status: Status | null; zoom: number; zoomIn: () => void; zoomOut: () => void; stretch: boolean; toggleStretch: () => void; tools: { open: boolean; setOpen: (o: boolean) => void; button: React.RefObject<HTMLButtonElement> } }) {
-  const [slewOpen] = useCard('slew'), [solveOpen] = useCard('solve'), [gotoOpen] = useCard('goto'), [focusOpen] = useCard('focus')
+  const [slewOpen] = useCard('slew'), [solveOpen] = useCard('solve'), [gotoOpen] = useCard('goto'), [focusOpen] = useCard('focus'), [widgetsOpen] = useCard('widgets')
   const [note, setNote] = useState<string | null>(null)
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(null), 5000); return () => clearTimeout(t) }, [note])
   const m = status?.mount
@@ -38,6 +39,7 @@ export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, to
     { key: 'zin', label: 'Zoom +', icon: ICON.zin, press: zoomIn },
     { key: 'zout', label: 'Zoom −', icon: ICON.zout, why: zoom <= 1 ? 'The picture is not zoomed in.' : null, press: zoomOut },
     { key: 'stretch', label: 'Stretch', icon: ICON.stretch, on: stretch, press: toggleStretch },
+    { key: 'widgets', label: 'Widgets', icon: ICON.widgets, testId: 'widgets-open', tour: 'widgets', on: widgetsOpen, press: toggle('widgets', widgetsOpen) },
     { key: 'tools', label: 'Tools', icon: ICON.tools, tour: 'tools', on: tools.open, expanded: tools.open, press: () => tools.setOpen(!tools.open) },
   ]
   const box = useRef<HTMLDivElement>(null)
@@ -64,8 +66,8 @@ export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, to
             className={`rail-btn${i.on ? ' on' : ''}${i.why ? ' off' : ''}`}
             data-testid={i.testId}
             data-tour={i.tour}
-            aria-label={i.key === 'slew' ? 'Slew pad' : i.key === 'solve' ? 'Plate solve' : i.key === 'tools' ? 'Picture tools' : i.label}
-            aria-pressed={i.expanded === undefined && ['slew', 'solve', 'goto', 'focus', 'stretch'].includes(i.key) ? !!i.on : undefined}
+            aria-label={i.key === 'widgets' ? 'Overlay widgets' : i.key === 'slew' ? 'Slew pad' : i.key === 'solve' ? 'Plate solve' : i.key === 'tools' ? 'Picture tools' : i.label}
+            aria-pressed={i.expanded === undefined && ['slew', 'solve', 'goto', 'focus', 'stretch', 'widgets'].includes(i.key) ? !!i.on : undefined}
             aria-expanded={i.key === 'tools' ? !!i.on : undefined}
             aria-controls={i.key === 'tools' ? 'tools-sheet' : undefined}
             aria-disabled={i.why ? true : undefined}

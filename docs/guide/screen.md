@@ -18,12 +18,13 @@ The page itself never scrolls: the header, the picture and the tab bar stay wher
 
 ## Overlays
 
-Overlays sit on the picture, are semi-transparent and can be dragged anywhere. Tap one to shrink it to one line. **Tools > Widgets** switches each one on or off and sets their opacity.
+Overlays (widgets) and the cards opened from the rail (Slew, Solve, Go to, Focus, Tools, Widgets) float on the **stage**, the area beside the rail, and can be dragged anywhere on it, even past the edge of the picture; they never cover the panel, the tab bar or the status line. Tap a widget to shrink it to one line. The **Widgets** icon in the rail switches each widget on or off; its **Overlay opacity** slider (also in Tools) sets the transparency of every widget and card at once.
 
 - **Status**: camera fps, screen fps (the preview rate your phone receives), disk MB/s while recording, exposure, gain, sensor temperature, mount state, and whether a flat or dark is applied.
 - **Recording** and **RAM buffer and storage**: appear while recording.
 - **Guiding error**: the average error and a one-minute graph while guiding.
 - **Histogram**.
+- **Long exposure progress**: how far into the picture being exposed, in Long mode.
 - **Prominence mask size**: with the Prominence view on, a slider for the size of the black disc (90 to 120 % of the Sun's radius). It starts over the middle of the picture, which the mask blacks out anyway; drag it elsewhere if you like. The same size is used for a prominence lane that records with the coronagraph.
 - **Focus score**: with Focus assist on, the score, the best so far and a short history. On a phone it starts as one line; tap it for the graph.
 - **Mount position**: where the mount says it points (right ascension and declination, with altitude and azimuth once the site is saved) and how long until it crosses the meridian, which is when the flip comes. It is on every tab and with the controls hidden, starts as a one-line countdown on a phone (tap it for the rest) and turns to the warning colour when the meridian is under 10 minutes away, or passed with no automatic flip armed.

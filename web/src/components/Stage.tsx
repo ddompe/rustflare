@@ -7,7 +7,7 @@ export const useStage = () => useContext(StageCtx)
 /** Below this height (a phone in portrait) the cards use their compact form. */
 const COMPACT_BELOW = 360
 
-export function Stage({ children }: { children: ReactNode }) {
+export function Stage({ children, opacity }: { children: ReactNode; /** one transparency for every widget and card on the stage (0.25 to 1) */ opacity?: number }) {
   const ref = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<{ el: HTMLElement | null; compact: boolean }>({ el: null, compact: false })
   useEffect(() => {
@@ -19,5 +19,5 @@ export function Stage({ children }: { children: ReactNode }) {
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
-  return <div className="stage" ref={ref} data-compact={state.compact ? '1' : undefined}><StageCtx.Provider value={state}>{children}</StageCtx.Provider></div>
+  return <div className="stage" ref={ref} style={opacity != null ? ({ '--hud-a': opacity } as React.CSSProperties) : undefined} data-compact={state.compact ? '1' : undefined}><StageCtx.Provider value={state}>{children}</StageCtx.Provider></div>
 }

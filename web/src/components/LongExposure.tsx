@@ -36,23 +36,28 @@ export function LongExposure({ status }: { status: Status | null }) {
   )
 }
 
-/** A bar on the picture while a long exposure runs: how far into this picture, and how long ago the last one came. */
-export function ExposureProgress({ status }: { status: Status | null }) {
+/** How far into the picture being exposed: seconds in and the whole exposure, or null in video mode and for short exposures. */
+export function useExposureProgress(status: Status | null): { into: number; total: number } | null {
   const [mode] = useExposureMode()
   const cam = status?.camera
   const exp = cam?.controls.find((c) => c.id === 'exposure_us')
   const lastFrames = useRef<number | undefined>(undefined)
   const arrived = useRef(Date.now())
   const [, tick] = useState(0)
-  useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 250); return () => clearInterval(t) }, [])
+  const on = mode === 'long' && !!exp && exp.value >= 1e6
+  useEffect(() => { if (!on) return; const t = setInterval(() => tick((n) => n + 1), 250); return () => clearInterval(t) }, [on])
   if (cam?.frames !== lastFrames.current) { lastFrames.current = cam?.frames; arrived.current = Date.now() }
-  if (mode !== 'long' || !cam || !exp || exp.value < 1e6) return null
+  if (!on || !exp) return null
   const total = exp.value / 1e6
-  const into = Math.min(total, (Date.now() - arrived.current) / 1000)
+  return { into: Math.min(total, (Date.now() - arrived.current) / 1000), total }
+}
+
+/** The bar's content, for the Exposure widget on the stage. */
+export function ExposureBar({ p }: { p: { into: number; total: number } }) {
   return (
-    <div className="exp-progress" role="status" aria-live="off" data-testid="exposure-progress">
-      <div className="exp-bar"><div style={{ width: `${(100 * into) / total}%` }} /></div>
-      <span>{into >= total ? 'Waiting for the picture…' : `Exposing ${into.toFixed(0)} of ${label(total)}`}</span>
+    <div className="exp-progress-body" role="status" aria-live="off" data-testid="exposure-progress">
+      <div className="exp-bar"><div style={{ width: `${(100 * p.into) / p.total}%` }} /></div>
+      <span>{p.into >= p.total ? 'Waiting for the picture…' : `Exposing ${p.into.toFixed(0)} of ${label(p.total)}`}</span>
     </div>
   )
 }
@@ -77,15 +82,6 @@ export function ModeSwitch({ status }: { status: Status | null }) {
 
 /** How far into the picture being exposed (0 to 1), for the ring on the record control; null in video mode or for short exposures. */
 export function useExposureFraction(status: Status | null): number | null {
-  const [mode] = useExposureMode()
-  const cam = status?.camera
-  const exp = cam?.controls.find((c) => c.id === 'exposure_us')
-  const lastFrames = useRef<number | undefined>(undefined)
-  const arrived = useRef(Date.now())
-  const [, tick] = useState(0)
-  const on = mode === 'long' && !!exp && exp.value >= 1e6
-  useEffect(() => { if (!on) return; const t = setInterval(() => tick((n) => n + 1), 250); return () => clearInterval(t) }, [on])
-  if (cam?.frames !== lastFrames.current) { lastFrames.current = cam?.frames; arrived.current = Date.now() }
-  if (!on || !exp) return null
-  return Math.min(1, (Date.now() - arrived.current) / exp.value * 1000)
+  const p = useExposureProgress(status)
+  return p ? p.into / p.total : null
 }

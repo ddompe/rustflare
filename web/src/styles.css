@@ -939,7 +939,7 @@ summary { min-height: 44px; }
 /* chips (warnings, notes, set up) sit on the picture, top left: they take no height, so the picture never changes size when one comes or goes */
 .strip { position: static; }
 .strip:not(:has(> :not(.sr-only, .chips-wrap))) { padding: 0; gap: 0; height: 0; min-height: 0; }
-.chips-wrap { position: absolute; left: .4rem; top: .4rem; z-index: 6; max-width: calc(100% - 5.5rem); }
+.chips-wrap { position: absolute; left: calc(56px + .8rem); top: .4rem; z-index: 9; max-width: calc(100% - 56px - 6.3rem); }
 .chips { flex-direction: column; align-items: flex-start; gap: .3rem; }
 .chip { max-width: 100%; }
 .chip.warn { background: var(--surface); }
@@ -1013,13 +1013,13 @@ progress.buf { height: .5rem; }
 /* on a phone the chips sit on the picture's bottom left (just above the Start row, whatever its height), the tools button bottom right */
 @media (max-width: 699px) and (orientation: portrait), (max-height: 520px) and (orientation: landscape) {
   .strip { position: relative; }
-  .chips-wrap { top: auto; bottom: calc(100% + .4rem); max-width: calc(100% - .8rem); }
+  .chips-wrap { top: auto; bottom: calc(100% + .4rem); max-width: calc(100% - 56px - 1.4rem); }
   .chips { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
   .notes-sheet { top: auto; bottom: calc(100% + .35rem); }
 }
 @media (max-width: 699px) and (orientation: portrait) {
   .live-tools { left: auto; right: .4rem; align-items: flex-end; }
-  .chips-wrap { max-width: calc(100% - 7.5rem); }
+  .chips-wrap { max-width: calc(100% - 56px - 8.5rem); }
   /* the Tools button holds the bottom right corner here: the picture size moves to the top left, where nothing sits */
   .hud[data-testid='size-label'] { right: auto; left: .4rem; bottom: auto; top: .3rem; }
 }
@@ -1288,3 +1288,14 @@ button.rec-stop { cursor: pointer; }
 .focus-pos { display: block; margin: .3rem 0; }
 .quick > .quick-rec { flex: 1 1 0; min-width: 0; overflow: hidden; }
 .quick-rec .qr-text { flex: 1 1 0; min-width: 0; overflow: hidden; }
+
+/* the stage: widgets and cards share one transparency (--hud-a, set on the stage) */
+.stage > .hud-layer { pointer-events: none; }
+.stage .solve-card { background: color-mix(in srgb, var(--surface) calc(var(--hud-a, .85) * 100%), transparent); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
+.stage .tools-sheet, .stage .tools-sheet[role] { position: static; width: auto; max-width: none; max-height: none; padding: 0; border: 0; box-shadow: none; background: none; overflow: visible; }
+.stage .tools-card-grid { display: block; }
+.exp-progress-body { display: grid; gap: .25rem; min-width: 11rem; }
+.stage .solve-card .tools-sheet { grid-template-columns: 1fr 1fr; }
+.stage .solve-card .ctl { margin-top: .5rem; }
+.stage .hud-menu-body .hud-toggles { margin-bottom: .4rem; }
+.solve-card.compact .tools-sheet { gap: .25rem; }
