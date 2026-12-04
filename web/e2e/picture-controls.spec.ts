@@ -168,4 +168,12 @@ test.describe('Controls on the picture', () => {
     await expect(page.getByRole('button', { name: 'Hide controls' })).toBeVisible()
     await page.getByRole('button', { name: 'Cancel' }).click()
   })
+
+  test('no word on the rail overflows its icon', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 }) // tall enough for the words
+    await page.goto('/')
+    await expect(page.locator('.rail-label').first()).toBeVisible()
+    const bad = await page.evaluate(() => [...document.querySelectorAll('.rail-label')].filter((e) => (e as HTMLElement).scrollWidth > (e as HTMLElement).clientWidth + 0.5).map((e) => e.textContent))
+    expect(bad).toEqual([])
+  })
 })
