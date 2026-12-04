@@ -11,7 +11,7 @@ Everything below was built and tested on the simulators; each item needs the rea
 
 ## Binning
 
-- [ ] Player One Apollo-M MINI and ZWO ASI533MC: *Camera, Frame size, Binning* 2×2 (and the others the camera lists): the picture halves, the scale in the optical setup doubles, a region still means sensor pixels, the colour camera becomes monochrome, back to *None* restores everything
+- [ ] Player One Apollo-M MINI and ZWO ASI533MC: *Camera, Frame size, Binning* 2×2 (and the others the camera lists): the picture halves, the scale in the optical setup doubles, a region still means sensor pixels, a ZWO colour camera keeps its colour and shows no pattern at any binning (2×2, 3×3, 4×4), a Player One colour camera: say which it does, back to *None* restores everything
 - [ ] Exposure, gain and the frame rate behave at each binning; a recording at 2×2 has the right size in its SER/FITS header
 
 ## Plate solving (astrometry.net)

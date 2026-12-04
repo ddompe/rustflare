@@ -24,7 +24,7 @@ export function RoiControl({ status, region }: { status: Status | null; region: 
           <div className="sub-h" aria-hidden="true">Binning</div>
           <Segmented label="Binning" value={String(bin)} onChange={(v) => { if (idle && !busy) run(() => api('PUT', '/camera/binning', { bin: parseInt(v, 10) })) }} disabled={!idle}
             options={modes.map((m) => ({ id: String(m), label: m === 1 ? 'None' : `${m}×${m}` }))} />
-          <div className="hint-text">The camera adds up {bin > 1 ? `${bin}×${bin}` : 'neighbouring'} pixels: smaller pictures, more signal in each pixel, a higher frame rate. A colour camera loses its colour when binned. Changing it reads the whole sensor again, restarts tracking, and darks and flats must be retaken. The picture scale in the optical setup follows.{!idle ? ' Not while recording.' : ''}</div>
+          <div className="hint-text">The camera adds up {bin > 1 ? `${bin}×${bin}` : 'neighbouring'} pixels: smaller pictures, more signal in each pixel, a higher frame rate. A ZWO colour camera keeps its colour when binned. Changing it reads the whole sensor again, restarts tracking, and darks and flats must be retaken. The picture scale in the optical setup follows.{!idle ? ' Not while recording.' : ''}</div>
         </>
       )}
       <div className="sub-h" aria-hidden="true">Region size</div>

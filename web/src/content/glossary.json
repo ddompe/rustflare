@@ -162,7 +162,7 @@
   {
     "id": "binning",
     "term": "Binning",
-    "short": "The camera adds up neighbouring pixels (2×2, 4×4) into one: a smaller picture, more light in each pixel, a higher frame rate. A colour camera loses its colour; darks and flats must be retaken."
+    "short": "The camera adds up neighbouring pixels (2×2, 4×4) into one: a smaller picture, more light in each pixel, a higher frame rate. A ZWO colour camera keeps its colour (it bins pixels of the same colour); darks and flats must be retaken."
   },
   {
     "id": "h-alpha",
