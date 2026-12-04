@@ -230,6 +230,20 @@
               "null"
             ]
           },
+          "binning": {
+            "description": "The camera's hardware binning now, and the factors it accepts (just [1] when it cannot bin). The frame is the region divided by the binning.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "binning_modes": {
+            "items": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "bits": {
             "format": "uint32",
             "minimum": 0.0,
@@ -344,6 +358,8 @@
           }
         },
         "required": [
+          "binning",
+          "binning_modes",
           "bits",
           "controls",
           "cooler",
@@ -3076,6 +3092,48 @@
   },
   "openapi": "3.1.0",
   "paths": {
+    "/api/camera/binning": {
+      "put": {
+        "description": "Camera binning. Body `{\"bin\": 2}`: the camera sums or averages bin x bin pixels (smaller pictures, more signal per pixel, a one-shot-colour camera loses its colour pattern). Reads out the whole sensor again, so a region of interest is reset and tracking, darks and flats start over; refused while recording or capturing flats, and for a binning the camera does not list (`status.camera.binning_modes`). The picture scale follows (`status.optics.scale_arcsec_per_px`). Regions of interest stay in sensor pixels",
+        "operationId": "put_api_camera_binning",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Sets the camera's hardware binning (1, 2, 3 or 4 where it accepts them).",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
     "/api/camera/close": {
       "post": {
         "description": "Camera: close",

@@ -61,6 +61,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/mount/disconnect", post(|s| run(s, Command::DisconnectMount)))
         .route("/api/mount/tracking", post(mount_tracking))
         .route("/api/mount/sync", post(mount_sync))
+        .route("/api/camera/binning", put(camera_binning))
         .route("/api/solve", post(|s| run(s, Command::PlateSolve)))
         .route("/api/solve/sync", post(solve_sync))
         .route("/api/solver/settings", put(solver_settings))
@@ -230,6 +231,13 @@ struct SyncBody { target: String, #[serde(default)] allow_unsynced_clock: bool }
 /// moves nothing; later Go to's land closer. Refused while the mount moves, after it tracked across the meridian, or with the object off the axis.
 async fn mount_sync(s: State<AppState>, Json(b): Json<SyncBody>) -> Res {
     run(s, Command::MountSync { target: b.target, allow_unsynced_clock: b.allow_unsynced_clock }).await
+}
+
+#[derive(Deserialize)]
+struct BinningBody { bin: u32 }
+/// The camera's hardware binning (`{"bin": 2}`): reads out the whole sensor at that binning. Refused while recording, or when the camera does not take it.
+async fn camera_binning(s: State<AppState>, Json(b): Json<BinningBody>) -> Res {
+    run(s, Command::SetBinning { bin: b.bin }).await
 }
 
 #[derive(Deserialize)]

@@ -25,6 +25,9 @@ pub struct CalKey {
     pub temp_c: Option<f64>,
     /// The named optical setup in use, when there is one.
     pub setup: Option<String>,
+    /// The camera's binning (1 = none). Older notes do not have it.
+    #[serde(default)]
+    pub binning: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -48,6 +51,9 @@ pub fn differences(taken: &CalKey, now: &CalKey, kind: Kind) -> Vec<&'static str
     }
     if taken.roi != now.roi && taken.roi.is_some() && now.roi.is_some() {
         d.push("region");
+    }
+    if taken.binning != now.binning && taken.binning.is_some() && now.binning.is_some() {
+        d.push("binning");
     }
     if taken.bit16 != now.bit16 && taken.bit16.is_some() && now.bit16.is_some() {
         d.push("bit depth");
@@ -91,7 +97,7 @@ mod tests {
     use super::*;
 
     fn key() -> CalKey {
-        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(8000.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(18.0), setup: Some("c11-barlow2x".into()) }
+        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(8000.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(18.0), setup: Some("c11-barlow2x".into()), binning: Some(1) }
     }
 
     #[test]

@@ -36,6 +36,18 @@ The simulator has a cooled colour camera ("Simulated cooled colour camera (RGGB)
 
 **Frame size** reads out only the centre 75, 50 or 25 % of the sensor. That gives a higher frame rate for the same USB bandwidth, for example about 150 fps instead of 57 on one Player One camera (see [Performance](../reference/performance.md)). It works on Player One and ZWO ASI cameras. Tracking restarts when you change it. The presets are centred; for any other window use **Region...**.
 
+### Binning
+
+Under **Frame size**, a camera that can bin offers **Binning**: it adds up 2×2 (or 3×3, 4×4) neighbouring pixels in the camera. The picture is smaller, each pixel collects more light (useful for faint stars, a Moon at a long focal length, or plate solving) and the frame rate is higher. What to know:
+
+- The picture scale in the [optical setup](more.md#optical-setup) follows by itself: a 2×2 binned picture has twice the arcseconds per pixel.
+- **Regions stay in sensor pixels**: the whole sensor is still the whole sensor, a 50 % region is still half of it.
+- Changing it reads the whole sensor again, restarts tracking, and darks and flats must be retaken (a master made at another binning is marked as different).
+- A **colour camera loses its colour** when binned (the pattern is gone): the picture is monochrome until the binning is switched off.
+- Not while a recording runs. A camera that cannot bin does not show the control; the binning number in the optical setup is then only for telling the app what you did elsewhere.
+
+Tested on the simulators; the real cameras are in the [hardware checklist](../project/hardware-checklist.md).
+
 ### Choosing a region
 
 **Region...** (here, and in the picture's **Tools** sheet) lets you drag the window you want on the picture:

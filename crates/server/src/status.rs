@@ -14,6 +14,9 @@ pub struct CameraStatus {
     pub width: u32,
     pub height: u32,
     pub bits: u32,
+    /// The camera's hardware binning now, and the factors it accepts (just [1] when it cannot bin). The frame is the region divided by the binning.
+    pub binning: u32,
+    pub binning_modes: Vec<u32>,
     pub fps: f64,
     /// Colour filter layout of a one-shot-colour camera ("RGGB" ...); frames are raw mosaics. None for mono.
     pub bayer: Option<&'static str>,

@@ -53,7 +53,7 @@ impl CameraDriver for SimulatorDriver {
         if !["sim0", "sim_osc", "sim_cooled"].contains(&id) {
             return Err(Error::NotFound(format!("simulator camera {id}")));
         }
-        Ok(Box::new(SimCamera { colour: id != "sim0", cooler: (id == "sim_cooled").then(SimCooler::new), sky: self.sky.clone(), exposure_us: 2000.0, gain: 100.0, offset: 10.0, high_bit: true, scene: 0, roi: None, zoom: 1.0, defocus: 0.0, phase: 0.5, seeing: 0.0, eclipse: 0.0, eclipse_miss: 0.0, moon_ratio: MOON_RADIUS_RATIO, lunar_eclipse: 0.0, rng: 0x9E3779B97F4A7C15 }))
+        Ok(Box::new(SimCamera { colour: id != "sim0", cooler: (id == "sim_cooled").then(SimCooler::new), sky: self.sky.clone(), exposure_us: 2000.0, gain: 100.0, offset: 10.0, high_bit: true, scene: 0, roi: None, bin: 1, zoom: 1.0, defocus: 0.0, phase: 0.5, seeing: 0.0, eclipse: 0.0, eclipse_miss: 0.0, moon_ratio: MOON_RADIUS_RATIO, lunar_eclipse: 0.0, rng: 0x9E3779B97F4A7C15 }))
     }
 }
 
@@ -99,6 +99,8 @@ struct SimCamera {
     high_bit: bool,
     scene: u8,
     roi: Option<rustflare_core::Roi>,
+    /// Binning (the frame is the region divided by this); 1, 2 or 4.
+    bin: u32,
     /// Disc radius multiplier (1 = 300 px). Above ~1.6 the disc overflows the frame, like an H-alpha scope.
     zoom: f64,
     /// Simulated focus error: edge softness in pixels (0 = sharp). Detail contrast drops with it too.
@@ -137,7 +139,18 @@ impl Camera for SimCamera {
         CameraInfo { driver: "simulator".into(), id: if self.cooler.is_some() { "sim_cooled" } else if self.colour { "sim_osc" } else { "sim0" }.into(), name: if self.cooler.is_some() { "Simulated cooled colour camera (RGGB)" } else if self.colour { "Simulated colour camera (RGGB)" } else { "Simulated solar camera" }.into() }
     }
 
-    fn bayer(&self) -> Option<rustflare_core::BayerPattern> { self.colour.then_some(rustflare_core::BayerPattern::Rggb) }
+    fn bayer(&self) -> Option<rustflare_core::BayerPattern> { (self.colour && self.bin == 1).then_some(rustflare_core::BayerPattern::Rggb) }
+
+    fn binning_modes(&self) -> Vec<u32> { vec![1, 2, 4] }
+
+    fn binning(&self) -> u32 { self.bin }
+
+    fn set_binning(&mut self, bin: u32) -> Result<()> {
+        if ![1, 2, 4].contains(&bin) { return Err(rustflare_core::Error::Invalid(format!("binning {bin} is not available: use 1, 2 or 4"))); }
+        self.bin = bin;
+        self.roi = None;
+        Ok(())
+    }
 
     fn controls(&mut self) -> Result<Vec<ControlDesc>> {
         let c = |id: &str, label: &str, min, max, step, value, unit: Option<&str>, log| ControlDesc {
@@ -272,7 +285,8 @@ impl Camera for SimCamera {
             std::thread::sleep(rest);
         }
         let full_frame = Frame::new(W, H, if self.high_bit { PixelFormat::Mono16 } else { PixelFormat::Mono8 }, data);
-        Ok(match self.roi {
+        let bin = self.bin.max(1);
+        Ok(binned(match self.roi {
             None => full_frame,
             Some(r) => {
                 let bpp = full_frame.format.bytes_per_pixel();
@@ -283,12 +297,12 @@ impl Camera for SimCamera {
                 }
                 Frame::new(r.width, r.height, full_frame.format, d)
             }
-        })
+        }, bin))
     }
 
     fn sensor_size(&self) -> Option<(u32, u32)> { Some((W, H)) }
 
-    fn roi_limits(&self) -> rustflare_core::RoiLimits { rustflare_core::RoiLimits { step_x: 2, step_y: 2, step_w: 4, step_h: 2, min_w: 64, min_h: 64 } }
+    fn roi_limits(&self) -> rustflare_core::RoiLimits { let b = self.bin.max(1); rustflare_core::RoiLimits { step_x: 2 * b, step_y: 2 * b, step_w: 4 * b, step_h: 2 * b, min_w: 64 * b, min_h: 64 * b } }
 
     fn roi(&self) -> Option<rustflare_core::Roi> { Some(self.roi.unwrap_or(rustflare_core::Roi { x: 0, y: 0, width: W, height: H })) }
 
@@ -433,6 +447,25 @@ mod tests {
     use super::*;
 
     #[test]
+    fn binning_makes_smaller_frames_from_the_same_region_and_a_colour_frame_loses_its_pattern() {
+        let mut cam = SimulatorDriver::new(SimSky::new()).open("sim_osc").unwrap();
+        assert_eq!(cam.binning_modes(), vec![1, 2, 4]);
+        assert!(cam.bayer().is_some());
+        cam.set_binning(2).unwrap();
+        assert!(cam.bayer().is_none(), "a binned colour picture has no pattern left");
+        let f = cam.capture(Duration::from_millis(500)).unwrap();
+        assert_eq!((f.width, f.height), (640, 480));
+        // regions stay in sensor pixels: the whole sensor, and a quarter of it is a quarter of the binned frame
+        assert_eq!(cam.roi(), Some(rustflare_core::Roi { x: 0, y: 0, width: 1280, height: 960 }));
+        cam.set_roi(rustflare_core::Roi { x: 0, y: 0, width: 640, height: 480 }).unwrap();
+        let f = cam.capture(Duration::from_millis(500)).unwrap();
+        assert_eq!((f.width, f.height), (320, 240));
+        assert!(cam.set_binning(3).is_err());
+        cam.set_binning(1).unwrap();
+        assert_eq!(cam.capture(Duration::from_millis(500)).unwrap().width, 1280);
+    }
+
+    #[test]
     fn the_simulated_cooler_cools_and_only_the_cooled_camera_has_one() {
         let d = SimulatorDriver::new(SimSky::new());
         assert!(d.open("sim0").unwrap().cooler().is_none());
@@ -510,4 +543,23 @@ mod tests {
         let spread = xs.iter().cloned().fold(f64::MIN, f64::max) - xs.iter().cloned().fold(f64::MAX, f64::min);
         assert!(spread > 1.0 && spread < 12.0, "seeing spread {spread} {xs:?}");
     }
+}
+
+/// Averages `bin` x `bin` blocks (the simulated sensor's binning). The size must divide by `bin`; a one-shot-colour mosaic comes out as a mono picture.
+fn binned(f: Frame, bin: u32) -> Frame {
+    if bin <= 1 { return f; }
+    let (w, h, bpp) = ((f.width / bin) as usize, (f.height / bin) as usize, f.format.bytes_per_pixel());
+    let fw = f.width as usize;
+    let px = |x: usize, y: usize| -> u32 { let i = (y * fw + x) * bpp; if bpp == 2 { u16::from_le_bytes([f.data[i], f.data[i + 1]]) as u32 } else { f.data[i] as u32 } };
+    let mut out = Vec::with_capacity(w * h * bpp);
+    let b = bin as usize;
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = 0u32;
+            for dy in 0..b { for dx in 0..b { sum += px(x * b + dx, y * b + dy); } }
+            let v = sum / (bin * bin);
+            if bpp == 2 { out.extend_from_slice(&(v as u16).to_le_bytes()); } else { out.push(v as u8); }
+        }
+    }
+    Frame::new(w as u32, h as u32, f.format, out)
 }

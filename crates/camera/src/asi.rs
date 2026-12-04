@@ -92,6 +92,8 @@ pub(crate) struct Prop {
     pub pixel_size_um: f64,
     /// `IsCoolerCam`.
     pub is_cooler: bool,
+    /// The binning factors the camera lists (1, 2, 3, 4), from the `SupportedBins` field of the SDK's camera info, which ends at the first 0.
+    pub bins: Vec<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,7 +115,8 @@ pub(crate) trait Sdk: Send + Sync {
     fn caps(&self, id: i32) -> std::result::Result<Vec<Caps>, i32>;
     fn get_control(&self, id: i32, ctl: i32) -> std::result::Result<i64, i32>;
     fn set_control(&self, id: i32, ctl: i32, v: i64) -> std::result::Result<(), i32>;
-    fn set_format(&self, id: i32, w: i32, h: i32, img: i32) -> std::result::Result<(), i32>;
+    /// `w` and `h` are the size of the frame that comes out, after binning by `bin`.
+    fn set_format(&self, id: i32, w: i32, h: i32, bin: i32, img: i32) -> std::result::Result<(), i32>;
     /// Top-left corner of the readout window; must be set after `set_format`, which centres the window.
     fn set_start_pos(&self, id: i32, x: i32, y: i32) -> std::result::Result<(), i32>;
     fn start_video(&self, id: i32) -> std::result::Result<(), i32>;
@@ -256,6 +259,7 @@ impl Sdk for RealSdk {
             bayer: i.bayer,
             pixel_size_um: i.pixel_size,
             is_cooler: i.is_cooler != 0,
+            bins: i.bins.iter().take_while(|b| **b > 0).map(|b| *b as u32).collect(),
         })
     }
     fn open(&self, id: i32) -> std::result::Result<(), i32> {
@@ -298,9 +302,9 @@ impl Sdk for RealSdk {
         let _g = self.lock.lock();
         rc(unsafe { (self.set)(id, ctl, v as c_long, 0) })
     }
-    fn set_format(&self, id: i32, w: i32, h: i32, img: i32) -> std::result::Result<(), i32> {
+    fn set_format(&self, id: i32, w: i32, h: i32, bin: i32, img: i32) -> std::result::Result<(), i32> {
         let _g = self.lock.lock();
-        rc(unsafe { (self.roi)(id, w, h, 1, img) })
+        rc(unsafe { (self.roi)(id, w, h, bin, img) })
     }
     fn set_start_pos(&self, id: i32, x: i32, y: i32) -> std::result::Result<(), i32> {
         let _g = self.lock.lock();
@@ -376,7 +380,7 @@ fn open_with(s: Arc<dyn Sdk>, id: &str) -> Result<AsiCam> {
     s.open(want).map_err(|c| err("open (is another program using the camera?)", c))?;
     let setup = (|| {
         s.init(want).map_err(|c| err("init", c))?;
-        s.set_format(want, prop.max_w, prop.max_h, IMG_RAW16).map_err(|c| err("set format", c))?;
+        s.set_format(want, prop.max_w, prop.max_h, 1, IMG_RAW16).map_err(|c| err("set format", c))?;
         let caps = s.caps(want).map_err(|c| err("controls", c))?;
         // Use the full USB bandwidth by default (the SDK default can throttle USB3 cameras).
         if let Some(b) = caps.iter().find(|c| c.control_type == ASI_BANDWIDTHOVERLOAD && c.writable) {
@@ -387,7 +391,7 @@ fn open_with(s: Arc<dyn Sdk>, id: &str) -> Result<AsiCam> {
     match setup {
         Ok(caps) => {
             let roi = Roi { x: 0, y: 0, width: prop.max_w as u32, height: prop.max_h as u32 };
-            Ok(AsiCam { sdk: s, prop, caps, bits16: true, streaming: false, roi })
+            Ok(AsiCam { sdk: s, prop, caps, bits16: true, streaming: false, roi, bin: 1 })
         }
         Err(e) => {
             s.close(want);
@@ -404,13 +408,15 @@ struct AsiCam {
     streaming: bool,
     /// The readout window now (the whole sensor until a region of interest is set).
     roi: Roi,
+    /// Binning: the frame is the region (in sensor pixels) divided by this.
+    bin: u32,
 }
 
 impl AsiCam {
     fn bayer_pattern(&self) -> Option<rustflare_core::BayerPattern> {
         use rustflare_core::BayerPattern as B;
-        if !self.prop.is_color {
-            return None;
+        if !self.prop.is_color || self.bin > 1 {
+            return None; // a binned colour picture has no Bayer pattern left
         }
         Some(match self.prop.bayer { 1 => B::Bggr, 2 => B::Grbg, 3 => B::Gbrg, _ => B::Rggb })
     }
@@ -476,9 +482,10 @@ impl Camera for AsiCam {
         if ctl < 0 {
             let want16 = value >= 0.5;
             let img = if want16 { IMG_RAW16 } else { IMG_RAW8 };
-            self.sdk.set_format(cid, self.roi.width as i32, self.roi.height as i32, img).map_err(|c| err("set format", c))?;
-            // setting the format re-centres the window: put it back where it was
-            self.sdk.set_start_pos(cid, self.roi.x as i32, self.roi.y as i32).map_err(|c| err("set start position", c))?;
+            let b = self.bin.max(1);
+            self.sdk.set_format(cid, (self.roi.width / b) as i32, (self.roi.height / b) as i32, b as i32, img).map_err(|c| err("set format", c))?;
+            // setting the format re-centres the window: put it back where it was (the SDK counts the start position in binned pixels)
+            self.sdk.set_start_pos(cid, (self.roi.x / b) as i32, (self.roi.y / b) as i32).map_err(|c| err("set start position", c))?;
             self.bits16 = want16;
             return Ok(());
         }
@@ -489,7 +496,30 @@ impl Camera for AsiCam {
 
     fn sensor_size(&self) -> Option<(u32, u32)> { Some((self.prop.max_w as u32, self.prop.max_h as u32)) }
 
-    fn roi_limits(&self) -> RoiLimits { RoiLimits { step_x: 2, step_y: 2, step_w: 8, step_h: 2, min_w: 64, min_h: 64 } }
+    fn roi_limits(&self) -> RoiLimits { let b = self.bin.max(1); RoiLimits { step_x: 2 * b, step_y: 2 * b, step_w: 8 * b, step_h: 2 * b, min_w: 64 * b, min_h: 64 * b } }
+
+    fn binning_modes(&self) -> Vec<u32> {
+        if self.prop.bins.is_empty() { vec![1] } else { self.prop.bins.clone() }
+    }
+
+    fn binning(&self) -> u32 { self.bin }
+
+    fn set_binning(&mut self, bin: u32) -> Result<()> {
+        if !self.binning_modes().contains(&bin) {
+            return Err(Error::Invalid(format!("binning {bin} is not available on this camera (it takes {:?})", self.binning_modes())));
+        }
+        self.stop_stream();
+        self.bin = bin;
+        // the whole sensor at the new binning (the width of the frame a multiple of 8, the height of 2)
+        let (mw, mh) = (self.prop.max_w as u32, self.prop.max_h as u32);
+        let (w, h) = (mw / bin / 8 * 8, mh / bin / 2 * 2);
+        let cid = self.prop.id;
+        let img = if self.bits16 { IMG_RAW16 } else { IMG_RAW8 };
+        self.sdk.set_format(cid, w as i32, h as i32, bin as i32, img).map_err(|c| err("set binning", c))?;
+        self.sdk.set_start_pos(cid, 0, 0).map_err(|c| err("set region position", c))?;
+        self.roi = Roi { x: 0, y: 0, width: w * bin, height: h * bin };
+        Ok(())
+    }
 
     fn roi(&self) -> Option<Roi> { Some(self.roi) }
 
@@ -497,22 +527,25 @@ impl Camera for AsiCam {
     /// (an odd one would swap the colours of a one-shot-colour camera). `ASISetROIFormat` re-centres the window, so the corner is set after it.
     fn set_roi(&mut self, roi: Roi) -> Result<()> {
         let (mw, mh) = (self.prop.max_w as u32, self.prop.max_h as u32);
-        let (w, h) = (roi.width / 8 * 8, roi.height / 2 * 2);
-        let (x, y) = (roi.x / 2 * 2, roi.y / 2 * 2);
-        if w == 0 || h == 0 || x + w > mw || y + h > mh {
+        // the region is in sensor pixels; the SDK takes the size of the binned frame and a start position in binned pixels
+        let b = self.bin.max(1);
+        let (w, h) = (roi.width / b / 8 * 8, roi.height / b / 2 * 2);
+        let (x, y) = (roi.x / b / 2 * 2, roi.y / b / 2 * 2);
+        if w == 0 || h == 0 || (x + w) * b > mw || (y + h) * b > mh {
             return Err(Error::Invalid("region outside the sensor".into()));
         }
         self.stop_stream();
         let cid = self.prop.id;
         let img = if self.bits16 { IMG_RAW16 } else { IMG_RAW8 };
-        self.sdk.set_format(cid, w as i32, h as i32, img).map_err(|c| err("set region size", c))?;
+        self.sdk.set_format(cid, w as i32, h as i32, b as i32, img).map_err(|c| err("set region size", c))?;
         self.sdk.set_start_pos(cid, x as i32, y as i32).map_err(|c| err("set region position", c))?;
-        self.roi = Roi { x, y, width: w, height: h };
+        self.roi = Roi { x: x * b, y: y * b, width: w * b, height: h * b };
         Ok(())
     }
 
     fn capture(&mut self, timeout: Duration) -> Result<Frame> {
-        let (w, h) = (self.roi.width as usize, self.roi.height as usize);
+        let b = self.bin.max(1) as usize;
+        let (w, h) = (self.roi.width as usize / b, self.roi.height as usize / b);
         let (pf, bpp) = if self.bits16 { (PixelFormat::Mono16, 2) } else { (PixelFormat::Mono8, 1) };
         if !self.streaming {
             self.sdk.start_video(self.prop.id).map_err(|c| err("start video capture", c))?;
@@ -628,7 +661,7 @@ mod tests {
         fn property(&self, i: i32) -> std::result::Result<Prop, i32> {
             if i != 0 { return Err(1); }
             let (max_w, max_h) = if self.big { (64, 32) } else { (4, 2) };
-            Ok(Prop { name: "ZWO ASI174MM Mini".into(), id: 0, max_w, max_h, is_color: self.color, bayer: 0, pixel_size_um: 5.86, is_cooler: self.cooled })
+            Ok(Prop { name: "ZWO ASI174MM Mini".into(), id: 0, max_w, max_h, is_color: self.color, bayer: 0, pixel_size_um: 5.86, is_cooler: self.cooled, bins: vec![1, 2] })
         }
         fn open(&self, _: i32) -> std::result::Result<(), i32> {
             if self.state.lock().unwrap().fail_open { Err(5) } else { Ok(()) }
@@ -652,7 +685,7 @@ mod tests {
             self.state.lock().unwrap().values.insert(ctl, v);
             Ok(())
         }
-        fn set_format(&self, _: i32, w: i32, h: i32, img: i32) -> std::result::Result<(), i32> {
+        fn set_format(&self, _: i32, w: i32, h: i32, _bin: i32, img: i32) -> std::result::Result<(), i32> {
             let mut s = self.state.lock().unwrap();
             if s.streaming { return Err(12); }
             s.img = img;
@@ -750,6 +783,29 @@ mod tests {
         assert!(c.set_roi(Roi { x: 0, y: 0, width: 4, height: 14 }).is_err());
         // back to the whole sensor
         c.set_roi(Roi { x: 0, y: 0, width: 64, height: 32 }).unwrap();
+        assert_eq!(c.capture(Duration::from_millis(5)).unwrap().width, 64);
+    }
+
+    #[test]
+    fn binning_divides_the_frame_keeps_regions_in_sensor_pixels_and_refuses_what_the_camera_does_not_list() {
+        let f = Arc::new(Fake { big: true, ..Default::default() });
+        let mut c = cam(&f);
+        assert_eq!((c.binning(), c.binning_modes()), (1, vec![1, 2]));
+        c.set_binning(2).unwrap();
+        // the whole sensor again: 64 x 32 sensor pixels is a 32 x 16 frame
+        assert_eq!(c.roi(), Some(Roi { x: 0, y: 0, width: 64, height: 32 }));
+        assert_eq!(f.state.lock().unwrap().window, (0, 0, 32, 16));
+        let fr = c.capture(Duration::from_millis(5)).unwrap();
+        assert_eq!((fr.width, fr.height, fr.data.len()), (32, 16, 32 * 16 * 2));
+        assert_eq!(c.roi_limits().step_w, 16);
+        // a region in sensor pixels: the frame is half of it, the start position is in binned pixels
+        c.set_roi(Roi { x: 16, y: 8, width: 32, height: 16 }).unwrap();
+        assert_eq!(c.roi(), Some(Roi { x: 16, y: 8, width: 32, height: 16 }));
+        assert_eq!(f.state.lock().unwrap().window, (8, 4, 16, 8));
+        assert_eq!(c.capture(Duration::from_millis(5)).unwrap().width, 16);
+        // not a binning the camera lists
+        assert!(c.set_binning(3).is_err() && c.binning() == 2);
+        c.set_binning(1).unwrap();
         assert_eq!(c.capture(Duration::from_millis(5)).unwrap().width, 64);
     }
 

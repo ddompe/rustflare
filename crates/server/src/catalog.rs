@@ -95,7 +95,7 @@ mod tests {
     use super::*;
 
     fn key() -> CalKey {
-        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(8000.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(18.0), setup: Some("c11-barlow2x".into()) }
+        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(8000.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(18.0), setup: Some("c11-barlow2x".into()), binning: Some(1) }
     }
     fn lib(rel: &str, kind: Kind, key: CalKey, written: &str) -> LibFile {
         LibFile { rel: rel.into(), kind, key, size: 1000, written: written.into() }

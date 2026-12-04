@@ -2,6 +2,11 @@
 
 Everything below was built and tested on the simulators; each item needs the real device. The version on the Pi is shown at the right of the status bar (or `dpkg -s rustflare`); the software at the time of writing is `0.8.2`. Tick off an item, then close its GitHub issue.
 
+## Binning
+
+- [ ] Player One Apollo-M MINI and ZWO ASI533MC: *Camera, Frame size, Binning* 2×2 (and the others the camera lists): the picture halves, the scale in the optical setup doubles, a region still means sensor pixels, the colour camera becomes monochrome, back to *None* restores everything
+- [ ] Exposure, gain and the frame rate behave at each binning; a recording at 2×2 has the right size in its SER/FITS header
+
 ## Plate solving (astrometry.net)
 
 - [ ] Install on a Pi and on an x86 computer: the package pulls in `astrometry.net`; *More, Plate solving* downloads the index files (continue after pulling the network cable, pause during a recording, stop and start)

@@ -638,6 +638,13 @@
  },
  {
   "method": "PUT",
+  "path": "/api/camera/binning",
+  "tag": "session",
+  "summary": "Sets the camera's hardware binning (1, 2, 3 or 4 where it accepts them).",
+  "description": "Camera binning. Body `{\"bin\": 2}`: the camera sums or averages bin x bin pixels (smaller pictures, more signal per pixel, a one-shot-colour camera loses its colour pattern). Reads out the whole sensor again, so a region of interest is reset and tracking, darks and flats start over; refused while recording or capturing flats, and for a binning the camera does not list (`status.camera.binning_modes`). The picture scale follows (`status.optics.scale_arcsec_per_px`). Regions of interest stay in sensor pixels"
+ },
+ {
+  "method": "PUT",
   "path": "/api/session-log",
   "tag": "settings",
   "summary": "Session log: set",

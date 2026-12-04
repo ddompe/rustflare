@@ -121,7 +121,7 @@ mod tests {
     use super::*;
 
     fn key() -> CalKey {
-        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(10278.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(-10.2), setup: Some("C11 + Barlow 2x".into()) }
+        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(10278.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(-10.2), setup: Some("C11 + Barlow 2x".into()), binning: Some(1) }
     }
 
     #[test]

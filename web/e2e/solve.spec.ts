@@ -78,3 +78,23 @@ test.describe('Plate solve on the picture', () => {
     await page.request.put('/api/solver/settings', { data: { max_focal_length_mm: 3000, max_storage_gb: 10, sensor_height_mm: 11.3 } })
   })
 })
+
+test.describe('Binning', () => {
+  test.beforeEach(async ({ page }) => { await resetSimulators(page); await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } }) })
+  test.afterEach(async ({ page }) => { await page.request.put('/api/camera/binning', { data: { bin: 1 } }); await page.request.put('/api/ui', { data: { key: 'ui.tab', value: 'camera' } }) })
+
+  test('the camera tab offers the binning the camera lists, and the picture and the scale follow', async ({ page }) => {
+    await page.request.put('/api/optics', { data: { focal_length_mm: 2800, focal_multiplier: 1, pixel_size_um: 3.76, binning: 1 } })
+    await page.goto('/')
+    await page.getByText('Frame size').first().click()
+    const bin = page.getByRole('radiogroup', { name: 'Binning' })
+    await expect(bin).toBeVisible()
+    await bin.getByText('2×2').click()
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { binning: number; width: number } }).camera.width, { timeout: 10_000 }).toBe(640)
+    const st = (await (await page.request.get('/api/status')).json()) as { camera: { binning: number }; roi: { width: number; sensor_width: number } }
+    expect(st.camera.binning).toBe(2)
+    expect(st.roi.width).toBe(st.roi.sensor_width) // regions stay in sensor pixels
+    await bin.getByText('None').click()
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { width: number } }).camera.width, { timeout: 10_000 }).toBe(1280)
+  })
+})

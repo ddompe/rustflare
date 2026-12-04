@@ -58,6 +58,6 @@ Every solve is logged as a `plate_solve` event with the offset **read two ways**
 
 ## Limits
 
-- The camera's binning is not yet a setting. A one-shot-colour picture is added up in 2×2 blocks for the solver, which helps the faint stars.
+- **Binning** (*Camera, Frame size*) gives the solver more light per pixel: use it at a long focal length. A one-shot-colour picture that is not binned is added up in 2×2 blocks for the solver anyway.
 - The solver needs the optical setup (focal length and pixel size) to know the picture's scale.
 - Only astrometry.net is supported.

@@ -218,6 +218,8 @@ pub enum Command {
     /// Region of interest: either centred, covering `fraction` of the sensor in each direction (1.0 = full frame), or a custom `region`
     /// in sensor pixels. The engine rounds it to what the camera takes and answers with the effective region.
     SetRoi { fraction: Option<f64>, region: Option<rustflare_core::Roi> },
+    /// The camera's hardware binning (1, 2, 3 or 4 where it accepts them). Reads out the whole sensor again; not while recording.
+    SetBinning { bin: u32 },
     /// Opt-in session log (JSON lines plus small frames) for regression fixtures.
     SetSessionLog { enabled: bool, frame_every_s: Option<f64> },
     /// Disc frame plus a `factor` times longer exposure for prominences, and their composite.
@@ -1268,7 +1270,8 @@ impl Engine {
             (None, Some(p)) => (Some(p), Some("camera")),
             _ => (None, None),
         };
-        let bin = self.optics.binning.max(1);
+        // a camera that bins itself says so; for one that cannot, the binning typed into the optical setup is all there is
+        let bin = self.camera.as_ref().filter(|c| c.binning_modes().len() > 1).map(|c| c.binning()).unwrap_or(self.optics.binning).max(1);
         let effective = self.optics.focal_length_mm.map(|f| f * self.optics.focal_multiplier);
         let scale = effective.zip(pixel).map(|(f, p)| solar::plate_scale_arcsec_per_px(f, p, bin));
         let now_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
@@ -2570,6 +2573,29 @@ impl Engine {
                 self.refresh_roi();
                 Ok(json!({ "width": roi.width, "height": roi.height, "x": roi.x, "y": roi.y }))
             }
+            Command::SetBinning { bin } => {
+                self.require_idle()?;
+                self.require_not_flats()?;
+                let cam = self.camera.as_mut().ok_or("no camera open")?;
+                if cam.binning() == bin { return Ok(json!({ "binning": bin })); }
+                cam.set_binning(bin).map_err(s)?;
+                let (modes, bayer) = (cam.binning_modes(), cam.bayer().map(|b| b.name()));
+                // The frame geometry and the scale changed: positions, flats and darks no longer line up, so tracking starts over.
+                self.stop_guiding_quietly();
+                self.tracker = None;
+                self.sun_model.reset();
+                self.occluder.reset();
+                self.status.occluder = None;
+                self.status.tracking = None;
+                self.status.sun = None;
+                self.last_frame = None;
+                if let Some(c) = self.status.camera.as_mut() { c.binning = bin; c.binning_modes = modes; c.bayer = bayer; c.width = 0; c.height = 0; }
+                self.refresh_roi();
+                self.event("binning", json!({ "binning": bin }));
+                self.load_calibration_for_camera();
+                self.publish();
+                Ok(json!({ "binning": bin }))
+            }
             Command::StartFlip { record_only, restore } => {
                 self.require_idle()?;
                 self.require_not_parked()?;
@@ -3440,8 +3466,9 @@ impl Engine {
             }
         }
         self.camera_pixel_um = cam.pixel_size_um();
-        let bayer = self.camera.as_ref().and_then(|c| c.bayer()).map(|b| b.name());
-        self.status.camera = Some(CameraStatus { driver: info.driver, id: info.id, name: info.name, controls, bayer, ..Default::default() });
+        let bayer = cam.bayer().map(|b| b.name());
+        let (binning, binning_modes) = (cam.binning(), cam.binning_modes());
+        self.status.camera = Some(CameraStatus { driver: info.driver, id: info.id, name: info.name, controls, bayer, binning, binning_modes, ..Default::default() });
         self.load_calibration_for_camera();
         let usb = crate::storage::camera_usb_speed(&self.status.camera.as_ref().map(|c| c.name.clone()).unwrap_or_default());
         if let Some(c) = self.status.camera.as_mut() {
@@ -6004,6 +6031,7 @@ impl Engine {
             bit16: ctl("high_bit_depth").map(|v| v >= 0.5),
             temp_c: self.sensor_temps().0,
             setup: self.status.optics.setup.active.clone(),
+            binning: self.camera.as_ref().map(|c| c.binning()),
         })
     }
 
@@ -6527,6 +6555,33 @@ mod roi_tests {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         false
+    }
+
+    /// Binning through the real engine and the simulator: the picture follows, the scale follows, the sensor stays the same size, tracking starts over,
+    /// and a binning the camera does not list is refused.
+    #[tokio::test]
+    async fn binning_changes_the_picture_and_the_scale_and_is_refused_when_not_listed() {
+        let (h, dir) = engine();
+        assert!(h.call(Command::SetBinning { bin: 2 }).await.unwrap_err().contains("no camera"));
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        h.call(Command::SetOptics { focal_length_mm: Some(2800.0), focal_multiplier: 1.0, pixel_size_um: Some(3.76), binning: 1 }).await.unwrap();
+        assert!(wait_size(&h, 1280, 960).await);
+        let scale1 = h.status.borrow().optics.scale_arcsec_per_px.unwrap();
+        assert_eq!(h.status.borrow().camera.as_ref().unwrap().binning_modes, vec![1, 2, 4]);
+        assert!(h.call(Command::SetBinning { bin: 3 }).await.unwrap_err().contains("not available"));
+        h.call(Command::SetBinning { bin: 2 }).await.unwrap();
+        assert!(wait_size(&h, 640, 480).await, "the picture is half the size");
+        {
+            let s = h.status.borrow();
+            assert_eq!(s.camera.as_ref().unwrap().binning, 2);
+            assert!((s.optics.scale_arcsec_per_px.unwrap() / scale1 - 2.0).abs() < 1e-6, "twice the arcseconds per pixel");
+            let roi = s.roi.as_ref().unwrap();
+            assert_eq!((roi.width, roi.height, roi.sensor_width, roi.sensor_height), (1280, 960, 1280, 960), "regions stay in sensor pixels");
+        }
+        h.call(Command::SetBinning { bin: 1 }).await.unwrap();
+        assert!(wait_size(&h, 1280, 960).await);
+        assert!((h.status.borrow().optics.scale_arcsec_per_px.unwrap() - scale1).abs() < 1e-9);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A custom region through the real engine and the simulator: refusals with reasons, the effective (rounded) region in the answer and in
