@@ -22,6 +22,8 @@ use tokio::sync::{oneshot, watch};
 
 pub type Reply = Result<Value, String>;
 
+mod solve;
+
 /// What to reconnect at startup. Saved in the settings file under `startup`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
@@ -153,6 +155,14 @@ pub enum Command {
     EclipseNext { days: f64 },
     /// Tell the mount that where it points now is where `target` (`sun`, `moon`, `mars`, `jupiter`, `saturn`) is: the object must be centred in the picture.
     MountSync { target: String, allow_unsynced_clock: bool },
+    /// Plate solve the picture on the screen (in the background): where does it point, and how far is the mount from that. Moves nothing.
+    PlateSolve,
+    /// After a solve: tell the mount where the picture points (and with `goto`, then Go to that target: `moon`, `sun`, a planet).
+    SolveSync { goto: Option<String>, allow_unsynced_clock: bool },
+    /// The longest focal length and the storage limit for plate solving's index files.
+    SolverSettings { settings: crate::solverdata::SolverSettings },
+    /// `start` or `stop` the background download of the index files.
+    SolverDownload { action: String },
     /// Arm or disarm powering the Pi off when a recording finishes by itself (never when it is stopped, and never with the cooler on).
     SetPowerOff { enabled: bool },
     /// Arm or disarm switching the camera's cooler off (with its gentle warm-up) when a recording finishes by itself.
@@ -648,6 +658,13 @@ pub struct Engine {
     auto_sync_done: bool,
     /// The saved setting `auto_sync_site_time` (on by default).
     auto_sync_pref: bool,
+    /// Plate solving: the user's longest focal length and storage, the index-file downloader, the solve running and the last answer.
+    solver_settings: crate::solverdata::SolverSettings,
+    solver_dl: crate::solverdata::Downloader,
+    solver_program: Option<std::path::PathBuf>,
+    solver_refresh: Option<Instant>,
+    solve_job: Option<solve::SolveJob>,
+    last_solve: Option<solve::SolvedPosition>,
     mount_poll_failures: u32,
     site: Option<Site>,
     guide_params: GuideParams,
@@ -905,6 +922,12 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_site_time_read: None,
         auto_sync_done: false,
         auto_sync_pref: crate::config::read(storage.config_file()).get("auto_sync_site_time").and_then(|v| v.as_bool()).unwrap_or(true),
+        solver_settings: Default::default(),
+        solver_dl: crate::solverdata::Downloader::new(),
+        solver_program: None,
+        solver_refresh: None,
+        solve_job: None,
+        last_solve: None,
         mount_poll_failures: 0,
         site: crate::config::read(storage.config_file()).get("site").and_then(|v| serde_json::from_value(v.clone()).ok()),
         goto: None,
@@ -1094,6 +1117,7 @@ fn load_dark(storage: &Storage, flat: &rustflare_capture::SharedFlat, rel: &str,
 impl Engine {
     fn run(mut self, rx: Receiver<Request>) {
         // saved settings (site, flat, guiding) are in the status from the first request, not only after the first event
+        self.load_solver_settings();
         self.publish();
         loop {
             self.poll_sink();
@@ -1105,6 +1129,8 @@ impl Engine {
             self.step_rehearsal();
             self.step_power_off();
             self.step_goto();
+            self.step_solve();
+            self.step_solver_data();
             self.step_flip();
             self.step_auto_flip();
             self.step_resume();
@@ -1713,6 +1739,7 @@ impl Engine {
     fn publish(&mut self) {
         self.refresh_focuser_status(); // the active optical setup (and where it was in focus) may have changed
         self.refresh_optics();
+        self.refresh_solver_status(false);
         self.refresh_ntp(false);
         {
             let (dark_name, flat_name) = { let s = self.flat.lock().unwrap(); (s.dark_name.clone(), s.name.clone()) };
@@ -2757,6 +2784,10 @@ impl Engine {
                 self.publish();
                 Ok(json!({ "target": target, "before_arcmin": before, "after_arcmin": after, "centre_offset_px": off_px, "side_known": !unknown_side }))
             }
+            Command::PlateSolve => self.cmd_plate_solve(),
+            Command::SolveSync { goto, allow_unsynced_clock } => self.cmd_solve_sync(goto, allow_unsynced_clock),
+            Command::SolverSettings { settings } => self.cmd_solver_settings(settings),
+            Command::SolverDownload { action } => self.cmd_solver_download(&action),
             Command::StartTracking { mode, x, y, radius } => {
                 self.require_not_flats()?;
                 let f = self.last_frame.as_ref().ok_or("no frame received yet")?;

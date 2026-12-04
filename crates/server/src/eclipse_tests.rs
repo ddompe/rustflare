@@ -689,3 +689,59 @@ async fn a_go_to_that_lands_right_or_is_nonsense_is_not_sent_again_and_the_sun_i
     assert!(ev[1]["residual_arcsec"].as_f64().unwrap() > 7200.0, "{ev:?}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+static SOLVE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Plate solving on the simulators: a solve says where the picture points and how far the mount is from that; the mount is synced to it only when
+/// the user says so (and only while it has not moved since the picture); and a sync and Go to corrects the model and then slews.
+#[tokio::test]
+async fn a_solve_reports_the_offset_and_a_sync_after_it_corrects_the_mount() {
+    let _g = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, _sky, dir) = start().await;
+    // nothing to solve without a picture
+    assert!(h.call(Command::PlateSolve).await.unwrap_err().contains("no picture"));
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    let utc_h = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() % 86400.0 / 3600.0;
+    let lon = (((11.0 - utc_h) * 15.0 + 180.0).rem_euclid(360.0)) - 180.0;
+    h.call(Command::SetSite { latitude: 20.0, longitude: lon }).await.unwrap();
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "moon".into() }).await.unwrap();
+    h.call(Command::SetOptics { focal_length_mm: Some(2800.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+    wait_for(&h, 15.0, "a picture", |s| s.camera.as_ref().is_some_and(|c| c.width > 0) && s.solver.ready).await;
+    assert!(h.status.borrow().solver.ready, "{:?}", h.status.borrow().solver.reason);
+    // sync before a solve is refused
+    assert!(h.call(Command::SolveSync { goto: None, allow_unsynced_clock: true }).await.unwrap_err().contains("solve the picture first"));
+    // the mount is on the Sun by a Go to; the picture really points at the Sun's place, but the mount believes it is 0.02 hours of right ascension off
+    h.call(Command::MountGoto { target: "sun".into(), allow_unsynced_clock: true, allow_below_horizon: false }).await.unwrap();
+    wait_for(&h, 20.0, "the Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true))).await;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let (ra, dec) = rustflare_tracking::solar::sun_equatorial(now);
+    rustflare_mount::simulator::set_sim_pointing(ra + 0.02, dec);
+    crate::platesolve::set_sim_sky(Some((ra, dec)));
+    h.call(Command::PlateSolve).await.unwrap();
+    wait_for(&h, 10.0, "the solve", |s| s.solve.as_ref().is_some_and(|v| v.phase != "solving")).await;
+    let solve = h.status.borrow().solve.clone().unwrap();
+    assert_eq!(solve.phase, "solved", "{}", solve.message);
+    let expect = 0.02 * 15.0 * 60.0 * dec.to_radians().cos();
+    assert!((solve.offset_arcmin.unwrap() - expect).abs() < 1.5, "offset {:?} expected {expect}", solve.offset_arcmin);
+    assert!(!solve.synced && solve.simulated);
+    // the mount moves after the picture: the solution no longer says where it points
+    rustflare_mount::simulator::set_sim_pointing(ra + 0.5, dec);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let e = h.call(Command::SolveSync { goto: None, allow_unsynced_clock: true }).await.unwrap_err();
+    assert!(e.contains("moved since the picture"), "{e}");
+    // solve again with the mount still: the sync corrects it and says how far off it was
+    rustflare_mount::simulator::set_sim_pointing(ra + 0.02, dec);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    h.call(Command::PlateSolve).await.unwrap();
+    wait_for(&h, 10.0, "the second solve", |s| s.solve.as_ref().is_some_and(|v| v.phase == "solved")).await;
+    let r = h.call(Command::SolveSync { goto: None, allow_unsynced_clock: true }).await.unwrap();
+    assert!(r["before_arcmin"].as_f64().unwrap() > 3.0 && r["after_arcmin"].as_f64().unwrap() < 1.0, "{r}");
+    assert!(h.status.borrow().solve.as_ref().unwrap().synced);
+    assert!(h.status.borrow().notices.iter().any(|n| n.text.contains("synced to the solved position")));
+    // a second sync needs a new solve
+    assert!(h.call(Command::SolveSync { goto: None, allow_unsynced_clock: true }).await.unwrap_err().contains("solve the picture first"));
+    crate::platesolve::set_sim_sky(None);
+    let _ = std::fs::remove_dir_all(dir);
+}

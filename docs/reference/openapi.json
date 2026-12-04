@@ -808,6 +808,63 @@
         ],
         "type": "object"
       },
+      "DownloadState": {
+        "properties": {
+          "bytes_done": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "bytes_total": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "file": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "files_done": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "files_total": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "finished": {
+            "description": "Everything planned is installed.",
+            "type": "boolean"
+          },
+          "paused": {
+            "description": "Waiting because a recording runs.",
+            "type": "boolean"
+          },
+          "running": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bytes_done",
+          "bytes_total",
+          "files_done",
+          "files_total",
+          "finished",
+          "paused",
+          "running"
+        ],
+        "type": "object"
+      },
       "EclipseSettings": {
         "description": "How eclipses are handled: `auto` (the Moon is fitted when the Sun is in view and drawn once three fits agree), `off` (never), `force` (any profile but the planets, drawn from the first fit). `trace`: start a session log with key frames by itself when an eclipse is possible, for the post-mortem.",
         "properties": {
@@ -1297,6 +1354,38 @@
         ],
         "type": "object"
       },
+      "Installed": {
+        "description": "What is installed: the bands found in `dirs`, with the files and bytes of each.",
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "files": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "of": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "series": {
+            "format": "uint16",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "bytes",
+          "files",
+          "of",
+          "series"
+        ],
+        "type": "object"
+      },
       "Mat2": {
         "description": "Row-major 2x2 matrix.",
         "properties": {
@@ -1706,6 +1795,56 @@
           "throttled_since_boot",
           "undervoltage_now",
           "undervoltage_since_boot"
+        ],
+        "type": "object"
+      },
+      "Plan": {
+        "properties": {
+          "bytes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "field_arcmin": {
+            "description": "The smallest picture the longest focal length gives, in arcminutes.",
+            "format": "double",
+            "type": "number"
+          },
+          "limited": {
+            "description": "The storage limit leaves out bands that would help.",
+            "type": "boolean"
+          },
+          "recommended_bytes": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "recommended_series": {
+            "description": "What this field size would like, within no limit on storage.",
+            "items": {
+              "format": "uint16",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "series": {
+            "description": "The bands to install, largest patterns first, and what they take.",
+            "items": {
+              "format": "uint16",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "bytes",
+          "field_arcmin",
+          "limited",
+          "recommended_bytes",
+          "recommended_series",
+          "series"
         ],
         "type": "object"
       },
@@ -2264,6 +2403,188 @@
         ],
         "type": "object"
       },
+      "SolveStatus": {
+        "description": "The last plate solve: where the picture says the telescope points, and how far from where the mount says.",
+        "properties": {
+          "at_unix": {
+            "format": "double",
+            "type": "number"
+          },
+          "dec_deg": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "dec_j2000_deg": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "offset_arcmin": {
+            "description": "How far the mount's own reading is from the solved centre, arcminutes.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "phase": {
+            "description": "\"solving\", \"solved\" or \"failed\".",
+            "type": "string"
+          },
+          "ra_hours": {
+            "description": "The centre of the picture (the equinox of date, as the mount and the sky list use it).",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "ra_j2000_hours": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "rotation_deg": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "scale_arcsec_px": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "seconds": {
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "simulated": {
+            "description": "Simulated camera: the answer is made up from the mount's reading.",
+            "type": "boolean"
+          },
+          "stars": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "synced": {
+            "description": "The mount has been synced to this solution.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "at_unix",
+          "message",
+          "phase",
+          "simulated",
+          "synced"
+        ],
+        "type": "object"
+      },
+      "SolverSettings": {
+        "properties": {
+          "max_focal_length_mm": {
+            "default": 3000.0,
+            "description": "The longest focal length (mm, with any Barlow) that plate solving should work at: it sets the smallest field.",
+            "format": "double",
+            "type": "number"
+          },
+          "max_storage_gb": {
+            "default": 10.0,
+            "description": "The most storage (GB) the index files may take.",
+            "format": "double",
+            "type": "number"
+          },
+          "sensor_height_mm": {
+            "default": 11.3,
+            "description": "Height of the camera's sensor in mm, for the field size when no camera is open (the ASI533 is 11.3).",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "type": "object"
+      },
+      "SolverStatus": {
+        "description": "Plate solving: whether it can run here (the `solve-field` program and enough index files for the picture's field), what the user asked for (the longest focal length and the storage limit) and what that comes to, and the background download of the index files.",
+        "properties": {
+          "dir": {
+            "description": "Where the index files go.",
+            "type": "string"
+          },
+          "download": {
+            "$ref": "#/components/schemas/DownloadState"
+          },
+          "field_arcmin": {
+            "description": "The height of the picture the camera gives now in arcminutes (None without a camera and optical setup).",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "installed": {
+            "items": {
+              "$ref": "#/components/schemas/Installed"
+            },
+            "type": "array"
+          },
+          "plan": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/Plan"
+              }
+            ],
+            "description": "What the settings come to: the bands to install and their size."
+          },
+          "program": {
+            "description": "The `solve-field` program is installed (the package `astrometry.net`).",
+            "type": "boolean"
+          },
+          "ready": {
+            "description": "A solve can run now; when not, `reason` says what to do.",
+            "type": "boolean"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "settings": {
+            "$ref": "#/components/schemas/SolverSettings"
+          }
+        },
+        "required": [
+          "dir",
+          "download",
+          "installed",
+          "plan",
+          "program",
+          "ready",
+          "settings"
+        ],
+        "type": "object"
+      },
       "StartupStatus": {
         "properties": {
           "camera": {
@@ -2529,6 +2850,19 @@
             },
             "type": "array"
           },
+          "solve": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SolveStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "solver": {
+            "$ref": "#/components/schemas/SolverStatus"
+          },
           "startup": {
             "$ref": "#/components/schemas/StartupStatus"
           },
@@ -2592,6 +2926,7 @@
           "seq",
           "session_log",
           "sky_targets",
+          "solver",
           "startup",
           "version"
         ],
@@ -6503,6 +6838,174 @@
           }
         },
         "summary": "Saves the observing site (latitude, longitude).",
+        "tags": [
+          "settings"
+        ],
+        "x-safety": "settings"
+      }
+    },
+    "/api/solve": {
+      "post": {
+        "description": "Plate solve: solves the current picture with astrometry.net's `solve-field` (the mount's position is the hint, the optical setup the scale) and says where the picture points and how far the mount is from it. The answer is `status.solve` (`phase` solving, solved or failed, `offset_arcmin`, `stars`, `rotation_deg`); the program and the index files must be installed (`status.solver.ready`, `status.solver.reason`). A picture needs several seconds of exposure to show enough stars. Logs a `plate_solve` event with the offset read both as of-date and as J2000, which tells the mount's epoch",
+        "operationId": "post_api_solve",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Plate solves the picture on the screen in the background; moves nothing.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/solve/sync": {
+      "post": {
+        "description": "Plate solve: sync. Body `{\"goto\"?: \"sun\"|\"moon\"|\"mars\"|\"jupiter\"|\"saturn\", \"confirm\"?: bool, \"allow_unsynced_clock\"?: bool}`: tells the mount that where the solved picture points is where it is (iOptron `:SRA`, `:Sd`, `:CM#`). With `goto` it then does a Go to that target, which moves the mount and needs `confirm: true`. Refused without a fresh solve (15 minutes), when the mount has moved since the picture was taken, while it moves or is parked, and after a meridian crossing since the last Go to",
+        "operationId": "post_api_solve_sync",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "After a solve: tells the mount where the picture points; with goto, then slews to a target.",
+        "tags": [
+          "moves"
+        ],
+        "x-safety": "moves"
+      }
+    },
+    "/api/solver/download": {
+      "post": {
+        "description": "Plate solve index files. Body `{\"action\": \"start\"|\"stop\"}`: downloads the planned bands one file at a time (continuing partial files), paused while a recording runs, and goes on by itself after a restart until done. Progress is `status.solver.download`",
+        "operationId": "post_api_solver_download",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Starts or stops the background download of plate solving's index files.",
+        "tags": [
+          "settings"
+        ],
+        "x-safety": "settings"
+      }
+    },
+    "/api/solver/settings": {
+      "put": {
+        "description": "Plate solve settings. Body `{\"max_focal_length_mm\", \"max_storage_gb\", \"sensor_height_mm\"}`: the longest focal length (with any Barlow) plate solving should work at, and the most storage the index files may take. Answers `{\"plan\": ...}`: the bands that come to, their size, and whether the limit leaves out bands that would help (`status.solver.plan`)",
+        "operationId": "put_api_solver_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Sets the longest focal length and the storage limit for plate solving's index files.",
         "tags": [
           "settings"
         ],

@@ -218,6 +218,34 @@
  },
  {
   "method": "POST",
+  "path": "/api/solve",
+  "tag": "session",
+  "summary": "Plate solves the picture on the screen in the background; moves nothing.",
+  "description": "Plate solve: solves the current picture with astrometry.net's `solve-field` (the mount's position is the hint, the optical setup the scale) and says where the picture points and how far the mount is from it. The answer is `status.solve` (`phase` solving, solved or failed, `offset_arcmin`, `stars`, `rotation_deg`); the program and the index files must be installed (`status.solver.ready`, `status.solver.reason`). A picture needs several seconds of exposure to show enough stars. Logs a `plate_solve` event with the offset read both as of-date and as J2000, which tells the mount's epoch"
+ },
+ {
+  "method": "POST",
+  "path": "/api/solve/sync",
+  "tag": "moves",
+  "summary": "After a solve: tells the mount where the picture points; with goto, then slews to a target.",
+  "description": "Plate solve: sync. Body `{\"goto\"?: \"sun\"|\"moon\"|\"mars\"|\"jupiter\"|\"saturn\", \"confirm\"?: bool, \"allow_unsynced_clock\"?: bool}`: tells the mount that where the solved picture points is where it is (iOptron `:SRA`, `:Sd`, `:CM#`). With `goto` it then does a Go to that target, which moves the mount and needs `confirm: true`. Refused without a fresh solve (15 minutes), when the mount has moved since the picture was taken, while it moves or is parked, and after a meridian crossing since the last Go to"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/solver/settings",
+  "tag": "settings",
+  "summary": "Sets the longest focal length and the storage limit for plate solving's index files.",
+  "description": "Plate solve settings. Body `{\"max_focal_length_mm\", \"max_storage_gb\", \"sensor_height_mm\"}`: the longest focal length (with any Barlow) plate solving should work at, and the most storage the index files may take. Answers `{\"plan\": ...}`: the bands that come to, their size, and whether the limit leaves out bands that would help (`status.solver.plan`)"
+ },
+ {
+  "method": "POST",
+  "path": "/api/solver/download",
+  "tag": "settings",
+  "summary": "Starts or stops the background download of plate solving's index files.",
+  "description": "Plate solve index files. Body `{\"action\": \"start\"|\"stop\"}`: downloads the planned bands one file at a time (continuing partial files), paused while a recording runs, and goes on by itself after a restart until done. Progress is `status.solver.download`"
+ },
+ {
+  "method": "POST",
   "path": "/api/mount/slew",
   "tag": "moves",
   "summary": "Moves one mount axis at a speed (the slew pad); a zero speed stops it.",

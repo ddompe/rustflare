@@ -428,6 +428,50 @@ pub struct AutoFlipStatus {
     pub resume_pending: bool,
 }
 
+/// Plate solving: whether it can run here (the `solve-field` program and enough index files for the picture's field), what the user asked for
+/// (the longest focal length and the storage limit) and what that comes to, and the background download of the index files.
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct SolverStatus {
+    /// The `solve-field` program is installed (the package `astrometry.net`).
+    pub program: bool,
+    pub settings: crate::solverdata::SolverSettings,
+    /// What the settings come to: the bands to install and their size.
+    pub plan: crate::solverdata::Plan,
+    pub installed: Vec<crate::solverdata::Installed>,
+    /// The height of the picture the camera gives now in arcminutes (None without a camera and optical setup).
+    pub field_arcmin: Option<f64>,
+    /// A solve can run now; when not, `reason` says what to do.
+    pub ready: bool,
+    pub reason: Option<String>,
+    pub download: crate::solverdata::DownloadState,
+    /// Where the index files go.
+    pub dir: String,
+}
+
+/// The last plate solve: where the picture says the telescope points, and how far from where the mount says.
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct SolveStatus {
+    /// "solving", "solved" or "failed".
+    pub phase: &'static str,
+    pub message: String,
+    pub at_unix: f64,
+    pub seconds: Option<f64>,
+    pub stars: Option<u32>,
+    /// The centre of the picture (the equinox of date, as the mount and the sky list use it).
+    pub ra_hours: Option<f64>,
+    pub dec_deg: Option<f64>,
+    pub ra_j2000_hours: Option<f64>,
+    pub dec_j2000_deg: Option<f64>,
+    /// How far the mount's own reading is from the solved centre, arcminutes.
+    pub offset_arcmin: Option<f64>,
+    pub rotation_deg: Option<f64>,
+    pub scale_arcsec_px: Option<f64>,
+    /// The mount has been synced to this solution.
+    pub synced: bool,
+    /// Simulated camera: the answer is made up from the mount's reading.
+    pub simulated: bool,
+}
+
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct GotoStatus {
     pub target: &'static str,
@@ -604,6 +648,8 @@ pub struct Status {
     pub sky_targets: Vec<SkyTarget>,
     pub clock: ClockStatus,
     pub goto: Option<GotoStatus>,
+    pub solver: SolverStatus,
+    pub solve: Option<SolveStatus>,
     pub flip: Option<FlipStatus>,
     pub auto_flip: AutoFlipStatus,
     /// The last recorded flip (pre-flip pointing and Sun position; after a flip also its duration and result).
@@ -657,6 +703,8 @@ impl Default for Status {
             sky_targets: Vec::new(),
             clock: ClockStatus::default(),
             goto: None,
+            solver: SolverStatus { program: false, settings: Default::default(), plan: crate::solverdata::plan(13.9, 0), installed: vec![], field_arcmin: None, ready: false, reason: None, download: Default::default(), dir: String::new() },
+            solve: None,
             flip: None,
             auto_flip: AutoFlipStatus { enabled: false, record_min: 5.0, flip_min: 1.0, stage: "off", message: String::new(), resume_pending: false },
             last_flip: None,
