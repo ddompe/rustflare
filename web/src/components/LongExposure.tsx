@@ -80,8 +80,3 @@ export function ModeSwitch({ status }: { status: Status | null }) {
   )
 }
 
-/** How far into the picture being exposed (0 to 1), for the ring on the record control; null in video mode or for short exposures. */
-export function useExposureFraction(status: Status | null): number | null {
-  const p = useExposureProgress(status)
-  return p ? p.into / p.total : null
-}

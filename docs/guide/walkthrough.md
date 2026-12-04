@@ -107,7 +107,7 @@ What changes for the Moon and for planets. Needs level 3.
 
 See stars with a long exposure, give the camera more light with binning, and let the stars tell you where the telescope really points. Needs level 3.
 
-1. **Long exposure.** The switch beside the record button chooses Video or Long exposure, on every tab. Long shows stars: one picture every few seconds (5 to 30 s), stretched so faint things show. The ring around the record button fills as the picture is exposed.
+1. **Long exposure.** The switch beside the record button chooses Video or Long exposure, on every tab. Long shows stars: one picture every few seconds (5 to 30 s), stretched so faint things show. A progress widget on the picture shows how far into the exposure you are.
 2. **Binning.** Open Frame size: binning adds up neighbouring pixels in the camera, so each one collects more light. Useful for faint stars at a long focal length; a colour camera loses its colour.
 3. **Plate solving setup.** Tell it your longest focal length and the storage you can spare. The star index files download in the background, continue after a restart and pause while you record.
 4. **Plate solve.** For the Moon, Planet and Other profiles this button on the picture solves a long-exposure star picture. It says how far the mount is from where it really points, then offers Sync, and Sync and go to: nothing moves until you confirm.

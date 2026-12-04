@@ -151,4 +151,21 @@ test.describe('Controls on the picture', () => {
     const again = (await page.getByRole('dialog', { name: 'Slew pad' }).boundingBox())!
     expect(Math.abs(again.x - box.x)).toBeLessThan(2)
   })
+
+  test('the record button is still while nothing records (also in Long mode), and Region steps out of Hide controls', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('radio', { name: 'Long exposure' }).click()
+    await page.waitForTimeout(2500)
+    const glyph = page.locator('.quick-rec .rec-glyph')
+    await expect(glyph).toBeVisible()
+    await expect(glyph).not.toHaveClass(/pulse/)
+    await expect(glyph.locator('circle[stroke-dasharray]')).toHaveCount(0)
+    await page.getByRole('radio', { name: 'Video' }).click()
+    await page.getByRole('button', { name: 'Hide controls' }).click()
+    await expect(page.locator('.tabs')).toBeHidden()
+    await page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('button', { name: 'Region…' }).click()
+    await expect(page.getByTestId('region-panel')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Hide controls' })).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+  })
 })
