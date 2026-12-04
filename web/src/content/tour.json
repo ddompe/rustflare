@@ -478,7 +478,7 @@
         {
           "id": "long-exposure",
           "title": "Long exposure",
-          "text": "The switch beside the record button chooses Video or [[long-exposure|Long]] exposure, on every tab. In Long the camera rests until you press Expose (the record button): one picture of 5 to 30 s, stretched so faint things show. A progress widget on the picture shows how far into the exposure you are.",
+          "text": "The switch beside the record button chooses Video or [[long-exposure|Long]] exposure, on every tab. In Long the camera rests until you press Expose (the record button): one picture of 5 to 30 s, shown stretched so faint things show, to look at and to focus; Save keeps it. A progress widget on the picture shows how far into the exposure you are.",
           "target": "[data-tour='exposure-mode']",
           "needs": "a camera is open"
         },

@@ -658,6 +658,13 @@
   "description": "One picture at the current exposure, gain and binning: shown on the live view and kept as the picture a plate solve uses; not saved to disk (use `/api/capture/single` for a file). Needs `PUT /api/camera/manual-exposure` first; refused while a recording runs. The camera stops exposing afterwards."
  },
  {
+  "method": "POST",
+  "path": "/api/capture/last-exposure",
+  "tag": "session",
+  "summary": "Saves the picture of the last long exposure to a file (FITS by default), without exposing again.",
+  "description": "Long exposure mode only. Writes the picture the last `POST /api/camera/expose` gave, with the camera's settings in the FITS header. Body (optional) `{\"format\": \"fits\"|\"png\"}`. Refused with no exposure yet, or while a recording runs."
+ },
+ {
   "method": "PUT",
   "path": "/api/session-log",
   "tag": "settings",

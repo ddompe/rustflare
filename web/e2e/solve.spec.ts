@@ -143,7 +143,11 @@ test.describe('Long exposure', () => {
     await expect(page.getByTestId('exposure-progress')).toBeVisible({ timeout: 10_000 })
     await expect.poll(async () => (await frames()).frames, { timeout: 15_000 }).toBe(f0 + 1)
     await expect(page.getByRole('radiogroup', { name: 'Long exposure time' })).toBeVisible()
-    await expect(page.getByRole('button', { name: /Keep the next picture/ })).toBeEnabled()
+    // Save keeps the picture of the last exposure as a file, without exposing again
+    const f1 = (await frames()).frames
+    await page.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { capture: { last_file: string | null } }).capture.last_file, { timeout: 10_000 }).toMatch(/exposure_.*\.fits$/)
+    expect((await frames()).frames, 'saving does not expose').toBe(f1)
     await mode.getByRole('radio', { name: 'Video' }).click()
     await expect.poll(async () => ((await (await page.request.get('/api/status')).json()) as { camera: { controls: { id: string; value: number }[] } }).camera.controls.find((c) => c.id === 'exposure_us')?.value, { timeout: 10_000 }).toBe(5000)
     expect(((await (await page.request.get('/api/preview')).json()) as { stretch: boolean }).stretch).toBe(false)

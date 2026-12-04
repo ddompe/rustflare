@@ -3809,6 +3809,48 @@
         "x-safety": "session"
       }
     },
+    "/api/capture/last-exposure": {
+      "post": {
+        "description": "Long exposure mode only. Writes the picture the last `POST /api/camera/expose` gave, with the camera's settings in the FITS header. Body (optional) `{\"format\": \"fits\"|\"png\"}`. Refused with no exposure yet, or while a recording runs.",
+        "operationId": "post_api_capture_last_exposure",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Saves the picture of the last long exposure to a file (FITS by default), without exposing again.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
     "/api/capture/pause": {
       "post": {
         "description": "pauses a running sequence or lane recording, keeping what is left",

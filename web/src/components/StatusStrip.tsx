@@ -197,7 +197,7 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
               <RecordGlyph fraction={expProgress ? expProgress.into / expProgress.total : null} />
               <span className="qr-text">
                 <span className="qr-main">{exposing ? 'Exposing…' : 'Expose'} <span className="muted">{expSeconds != null ? (expSeconds >= 1e6 ? `${(expSeconds / 1e6).toFixed(expSeconds < 1e7 ? 1 : 0)} s` : `${(expSeconds / 1000).toFixed(0)} ms`) : ''}</span></span>
-                <span className="qr-keep">One picture, not saved: Plate solve uses it</span>
+                <span className="qr-keep">Shown here, not saved: Save keeps it</span>
               </span>
             </button>
           ) : (
@@ -210,6 +210,7 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
           </button>
           )}
           {mode === 'video' && <button type="button" onClick={() => quickCall('/capture/single', {})}>Snap</button>}
+          {longExpose && <button type="button" disabled={exposing} title="Save the picture of the last exposure as a FITS file (no new exposure)" onClick={() => quickCall('/capture/last-exposure', { format: 'fits' })}>Save</button>}
         </div>
       )}
       {!recording && c?.paused && !hideRec && (

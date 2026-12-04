@@ -107,6 +107,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/files/*path", get(download))
         .route("/api/camera/manual-exposure", put(camera_manual_exposure))
         .route("/api/camera/expose", post(camera_expose))
+        .route("/api/capture/last-exposure", post(capture_last_exposure))
         .route("/api/storage", get(storage_get).put(storage_put))
         .route("/api/storage/reserve", put(storage_reserve))
         .route("/api/storage/eject", post(storage_eject))
@@ -563,6 +564,12 @@ async fn camera_manual_exposure(s: State<AppState>, Json(b): Json<ManualExposure
     run(s, Command::SetManualExposure { enabled: b.enabled }).await
 }
 /// One exposure (long exposure mode): shown on the live view, kept for a plate solve.
+#[derive(Deserialize)]
+struct LastExposure { format: Option<String> }
+/// Saves the picture of the last exposure (long exposure mode), as FITS (default) or PNG.
+async fn capture_last_exposure(s: State<AppState>, body: Option<Json<LastExposure>>) -> Res {
+    run(s, Command::SaveLastExposure { format: body.and_then(|b| b.0.format) }).await
+}
 async fn camera_expose(s: State<AppState>) -> Res {
     run(s, Command::Expose).await
 }

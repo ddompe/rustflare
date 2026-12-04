@@ -227,6 +227,8 @@ pub enum Command {
     SetManualExposure { enabled: bool },
     /// One exposure at the current settings, shown on the live view and kept as the picture a plate solve uses. Needs manual exposure on.
     Expose,
+    /// Saves the picture the last exposure gave (no new exposure), as FITS or PNG.
+    SaveLastExposure { format: Option<String> },
     /// Opt-in session log (JSON lines plus small frames) for regression fixtures.
     SetSessionLog { enabled: bool, frame_every_s: Option<f64> },
     /// Disc frame plus a `factor` times longer exposure for prominences, and their composite.
@@ -2630,9 +2632,25 @@ impl Engine {
                 }
                 self.manual_exposure = enabled && cam_open;
                 self.expose_pending = false;
+                self.last_frame = None; // the picture of the last exposure is what a plate solve and Save use: not one from the live view before
                 if let Some(c) = self.camera.as_mut() { c.halt_stream(); }
                 self.frame_wait = Instant::now();
                 Ok(json!({ "manual_exposure": self.manual_exposure }))
+            }
+            Command::SaveLastExposure { format } => {
+                if !self.manual_exposure { return Err("this saves the picture of the last exposure: choose Long mode and press Expose first".into()); }
+                let fits = match format.as_deref() {
+                    None | Some("fits") => true,
+                    Some("png") => false,
+                    Some(o) => return Err(format!("unknown format {o} (use fits or png)")),
+                };
+                let frame = self.last_frame.clone().ok_or("no picture yet: press Expose first")?;
+                self.require_capture_ready()?;
+                self.job = Job::Single { stem: self.new_stem("exposure", None), fits };
+                self.set_capture("single", "saving the last exposure", None);
+                let mean = frame.mean_fraction();
+                self.step_job(frame, mean);
+                Ok(json!({}))
             }
             Command::Expose => {
                 if self.camera.is_none() { return Err("no camera open".into()); }
@@ -6661,6 +6679,14 @@ mod roi_tests {
         assert_eq!(frames(&h), n + 1, "one picture for one trigger");
         tokio::time::sleep(Duration::from_millis(800)).await;
         assert_eq!(frames(&h), n + 1, "and then it stops again");
+        // the picture of the last exposure can be saved, without exposing again
+        let n_before = frames(&h);
+        h.call(Command::SaveLastExposure { format: None }).await.unwrap();
+        assert_eq!(frames(&h), n_before, "saving does not expose");
+        let mut found = false;
+        fn walk(d: &std::path::Path, found: &mut bool) { if let Ok(rd) = std::fs::read_dir(d) { for e in rd.flatten() { let p = e.path(); if p.is_dir() { walk(&p, found) } else if p.extension().is_some_and(|x| x == "fits") && p.to_string_lossy().contains("exposure") { *found = true } } } }
+        walk(&dir, &mut found);
+        assert!(found, "a FITS file of the exposure is on disk");
         assert!(!h.status.borrow().camera.as_ref().unwrap().exposing);
         h.call(Command::SetManualExposure { enabled: false }).await.unwrap();
         tokio::time::sleep(Duration::from_millis(600)).await;
