@@ -2,6 +2,14 @@
 
 Everything below was built and tested on the simulators; each item needs the real device. The version on the Pi is shown at the right of the status bar (or `dpkg -s rustflare`); the software at the time of writing is `0.8.2`. Tick off an item, then close its GitHub issue.
 
+## Plate solving (astrometry.net)
+
+- [ ] Install on a Pi and on an x86 computer: the package pulls in `astrometry.net`; *More, Plate solving* downloads the index files (continue after pulling the network cable, pause during a recording, stop and start)
+- [ ] A real star picture at 2800 mm (a 5 to 30 s exposure of an ordinary star field): *Plate solve* solves it, and the offset to the mount is plausible
+- [ ] The same at 6000 mm on a Milky Way field, and on a sparse field (expected to fail: note the star count)
+- [ ] The mount's epoch: read `offset_arcmin` and `offset_arcmin_if_mount_is_j2000` from the `plate_solve` events of two or three solves; the small one is the mount's epoch
+- [ ] *Sync* after a solve changes the iOptron HAE69C's model (the next Go to to the Moon lands closer); *Sync and go to the Moon*
+
 ## Verified on real hardware
 
 - [x] ZWO AM3 over USB and Bluetooth: connect, tracking, nudge, **Send home**, **Go to Sun** (owner, 2026-11-21)

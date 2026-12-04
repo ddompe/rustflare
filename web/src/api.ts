@@ -65,6 +65,20 @@ export interface Status {
   flip_target?: { id: string; name: string; ra_hours: number; dec_deg: number; hour_angle_h: number; minutes_to_meridian: number; rate: 'solar' | 'lunar' | 'sidereal' } | null
   clock?: { ntp_synchronized: boolean | null }
   goto?: { target: string; phase: string } | null
+  /** Plate solving: the program and index files (what is installed, the user's longest focal length and storage limit, the background download). */
+  solver?: {
+    program: boolean
+    settings: { max_focal_length_mm: number; max_storage_gb: number; sensor_height_mm: number }
+    plan: { field_arcmin: number; series: number[]; bytes: number; recommended_series: number[]; recommended_bytes: number; limited: boolean }
+    installed: { series: number; files: number; of: number; bytes: number }[]
+    field_arcmin: number | null
+    ready: boolean
+    reason: string | null
+    download: { running: boolean; paused: boolean; file: string | null; files_done: number; files_total: number; bytes_done: number; bytes_total: number; error: string | null; finished: boolean }
+    dir: string
+  }
+  /** The last plate solve: where the picture points and how far the mount is from that. */
+  solve?: { phase: 'solving' | 'solved' | 'failed'; message: string; at_unix: number; seconds: number | null; stars: number | null; ra_hours: number | null; dec_deg: number | null; ra_j2000_hours: number | null; dec_j2000_deg: number | null; offset_arcmin: number | null; rotation_deg: number | null; scale_arcsec_px: number | null; synced: boolean; simulated: boolean } | null
   flip?: { phase: string; elapsed_s: number; detail: string } | null
   sun_held?: boolean
   auto_flip?: { enabled: boolean; record_min: number; flip_min: number; stage: 'off' | 'waiting' | 'recorded' | 'flipping' | 'done' | 'late'; message: string; resume_pending: boolean }

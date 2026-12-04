@@ -78,6 +78,10 @@ Stretch, brightness, contrast, gamma, tint, bullseye and the overlays. See [The 
 
 The settings of the separate stacker program (on or off, when it runs, how many frames it keeps, a flat and darks, the black disc on prominence stacks) and how many stacks there are. The stacks themselves are looked at and downloaded in **Files**. See [Stacking](stacking.md).
 
+## Plate solving
+
+The longest focal length you will solve at and the storage you can spare for the star index files, what that comes to, and a **background download** that continues where it stopped, pauses during a recording and picks up after a restart. How plate solving works and how to use the button on the picture: [Plate solving](plate-solving.md).
+
 ## RAM buffer
 
 The size of the RAM buffer that recordings pass through (default 1 GB, at most 70 % of the free memory), how many frames it holds at the current frame size, and whether the stacker is connected. It cannot be changed while a recording runs.

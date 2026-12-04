@@ -35,6 +35,10 @@ When a Go to lands off the object, **Sync the mount to what is in view** (under 
 - **iOptron's own rules** (RS-232 command language, `:CM#`): it is ignored while the mount slews, it assumes the mount is on the right side of the pier for the object, and it should not be used after the mount has tracked across the meridian. The app refuses a sync while the mount moves or is parked, when the object is below the horizon, and when the mount has tracked across the meridian since the Go to that positioned it (do a Go to again: it chooses the side). There is **no limit on how far off the mount was**: a mount that is degrees away is exactly what a sync is for, and the notice says how far it was. A sync with no Go to since connecting is allowed, with the side unknown.
 - It undoes with another sync, or with *Search home*.
 
+## Where the telescope really points: plate solving
+
+For the Moon, planets and Other, the **Plate solve** button on the picture solves a long-exposure star picture, says how far the mount is from where it really points, and offers **Sync** and **Sync and go to**. See [Plate solving](plate-solving.md).
+
 ## Go to Sun
 
 **Go to Sun** sends your site and the time to the mount, slews to where the Sun is now and then switches on solar tracking by itself. It asks for confirmation, and **STOP** cancels. It needs:

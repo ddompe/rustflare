@@ -1,0 +1,80 @@
+import { expect, Page, test } from '@playwright/test'
+import { resetSimulators } from './reset'
+
+// Plate solving, over the picture (Moon, planet and Other profiles): a button on the image opens a card that solves, says how far the mount is,
+// and offers Sync and Sync and Go to. On the simulators the answer is made up from the mount's reading, so the flow is what is tested.
+
+const status = async (page: Page) => (await (await page.request.get('/api/status')).json()) as { solve: { phase: string; synced: boolean } | null; solver: { ready: boolean }; notices: { text: string; acked: boolean }[] }
+const noonSite = () => {
+  const utcH = (Date.now() % 86_400_000) / 3_600_000
+  return { latitude: 20, longitude: (((11 - utcH) * 15 + 180) % 360 + 360) % 360 - 180 }
+}
+
+test.describe('Plate solve on the picture', () => {
+  test.beforeEach(async ({ page }) => {
+    await resetSimulators(page)
+    await page.request.put('/api/site', { data: noonSite() })
+    await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } })
+    await page.request.put('/api/profile', { data: { id: 'moon' } })
+    await page.request.post('/api/mount/connect', { data: { driver: 'simulator' } })
+  })
+  test.afterEach(async ({ page }) => {
+    await page.request.put('/api/profile', { data: { id: 'sun_ha' } })
+    await page.request.post('/api/notices/ack', { data: {} })
+    await page.request.put('/api/ui', { data: { key: 'ui.tab', value: 'camera' } })
+  })
+
+  test('the button is on the picture for the Moon, solves, and syncs only after a confirmation', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.goto('/')
+    const chip = page.getByTestId('solve-open')
+    await expect(chip).toBeVisible()
+    await chip.click()
+    const card = page.getByRole('dialog', { name: 'Plate solve' })
+    await expect(card).toBeVisible()
+    await expect(card).toContainText('long exposure')
+    const solve = card.getByRole('button', { name: /^Solve( again)?$/ })
+    await expect(solve).toBeEnabled({ timeout: 15_000 })
+    await solve.click()
+    await expect(card).toContainText('Solved in', { timeout: 15_000 })
+    await expect(card).toContainText('(simulated)')
+    // nothing has moved or been changed yet
+    expect((await status(page)).solve?.synced).toBe(false)
+    await card.getByRole('button', { name: 'Sync', exact: true }).click()
+    const ask = card.getByRole('alertdialog', { name: 'Sync' })
+    await expect(ask).toContainText('It moves nothing')
+    await ask.getByRole('button', { name: 'Sync', exact: true }).click()
+    await expect(card).toContainText('The mount is synced to this position', { timeout: 15_000 })
+    expect((await status(page)).solve?.synced).toBe(true)
+  })
+
+  test('Sync and go to says that it MOVES the mount, and the Sun profiles have no button', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.goto('/')
+    await page.getByTestId('solve-open').click()
+    const card = page.getByRole('dialog', { name: 'Plate solve' })
+    await expect(card.getByRole('button', { name: /^Solve( again)?$/ })).toBeEnabled({ timeout: 15_000 })
+    await card.getByRole('button', { name: /^Solve( again)?$/ }).click()
+    await expect(card).toContainText('Solved in', { timeout: 15_000 })
+    await card.getByLabel('Go to after the sync').selectOption('moon')
+    await card.getByRole('button', { name: /^Sync and go to / }).click()
+    await expect(card.getByRole('alertdialog', { name: 'Sync and Go to' })).toContainText('MOVES')
+    await card.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click()
+    await page.request.put('/api/profile', { data: { id: 'sun_ha' } })
+    await expect(page.getByTestId('solve-open')).toHaveCount(0, { timeout: 10_000 })
+  })
+
+  test('More has the plate solving settings: the longest focal length and the storage give a plan', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('tab', { name: /^More/ }).click()
+    const sum = page.locator('details.disc > summary', { has: page.locator('.disc-title', { hasText: /^Plate solving$/ }) })
+    await sum.click()
+    await page.getByLabel('Longest focal length for plate solving in millimetres').fill('6000')
+    await page.getByLabel('Storage for plate solving index files in gigabytes').fill('20')
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect.poll(async () => JSON.stringify(((await (await page.request.get('/api/status')).json()) as { solver: { plan: { series: number[] }; settings: { max_focal_length_mm: number } } }).solver)).toContain('"max_focal_length_mm":6000')
+    await expect(page.getByText(/The storage limit leaves out/)).toBeVisible()
+    // restore the default for the tests after this one
+    await page.request.put('/api/solver/settings', { data: { max_focal_length_mm: 3000, max_storage_gb: 10, sensor_height_mm: 11.3 } })
+  })
+})

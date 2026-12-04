@@ -82,17 +82,17 @@ impl Engine {
         }
     }
 
-    /// What `status.solver` says: recomputed when something changed, or every few seconds (the files on disk change under a download).
+    /// What `status.solver` says. The files on disk are counted at most every few seconds (they change under a download); the rest is cheap and
+    /// recomputed every time, since the camera, the optical setup and the profile change what "ready" means.
     pub(super) fn refresh_solver_status(&mut self, force: bool) {
-        if !force && self.solver_refresh.is_some_and(|t| t.elapsed() < Duration::from_secs(3)) {
-            self.status.solver.download = self.solver_dl.state();
-            return;
+        if force || self.solver_refresh.map_or(true, |t| t.elapsed() >= Duration::from_secs(3)) {
+            self.solver_refresh = Some(Instant::now());
+            self.solver_installed = solverdata::installed(&self.solver_dirs());
+            if self.solver_program.is_none() {
+                self.solver_program = platesolve::find_solver(crate::config::read(self.storage.config_file()).get("solver_path").and_then(|v| v.as_str()));
+            }
         }
-        self.solver_refresh = Some(Instant::now());
-        if self.solver_program.is_none() {
-            self.solver_program = platesolve::find_solver(crate::config::read(self.storage.config_file()).get("solver_path").and_then(|v| v.as_str()));
-        }
-        let installed = solverdata::installed(&self.solver_dirs());
+        let installed = self.solver_installed.clone();
         let field = self.picture_field_arcmin();
         let simulated = self.simulated_camera();
         let reason = if simulated { None } else if self.solver_program.is_none() {

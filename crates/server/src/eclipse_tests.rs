@@ -464,6 +464,7 @@ async fn eclipse_rehearsal() {
 /// Sun's place by degrees (the wrong object), and when it is a few arcminutes off the mount's model is corrected and says by how much.
 #[tokio::test]
 async fn a_sync_corrects_the_mounts_idea_of_where_the_sun_is() {
+    let _g = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner()); // both set the simulated mount's pointing, which is global
     let (h, _sky, dir) = start().await;
     let e = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap_err();
     assert!(e.contains("no mount connected"), "{e}");
@@ -614,7 +615,6 @@ async fn eclipse_whole_with_an_exposure_change_in_totality() {
 }
 
 /// The simulated mount's "stop short" hook is one value for the whole process: the tests that use it take turns.
-static SHORTFALL_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn goto_residual_events(dir: &std::path::Path) -> Vec<serde_json::Value> {
     fn find(d: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -633,7 +633,7 @@ fn goto_residual_events(dir: &std::path::Path) -> Vec<serde_json::Value> {
 /// and sends the Go to again; the second landing is exact, so it stops there. Both looks are in the event log with their residual.
 #[tokio::test]
 async fn a_go_to_the_moon_that_stops_short_is_sent_again_and_the_residual_is_logged() {
-    let _turn = SHORTFALL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let (h, _sky, dir) = start().await;
     h.call(Command::SetSite { latitude: 20.0, longitude: 10.0 }).await.unwrap();
     h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
@@ -657,7 +657,7 @@ async fn a_go_to_the_moon_that_stops_short_is_sent_again_and_the_residual_is_log
 /// A mount that lands right is not sent again, and a reading that is far from the target (not comparable) is not chased; the Sun is never looked at twice.
 #[tokio::test]
 async fn a_go_to_that_lands_right_or_is_nonsense_is_not_sent_again_and_the_sun_is_left_alone() {
-    let _turn = SHORTFALL_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let _turn = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let (h, _sky, dir) = start().await;
     // a site where the Sun is up whatever the time (about eleven in the morning by the Sun now)
     let utc_h = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() % 86400.0 / 3600.0;
@@ -690,6 +690,7 @@ async fn a_go_to_that_lands_right_or_is_nonsense_is_not_sent_again_and_the_sun_i
     let _ = std::fs::remove_dir_all(dir);
 }
 
+/// The simulated mount's pointing and its Go to shortfall are process-global: the tests that set them take this lock.
 static SOLVE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// Plate solving on the simulators: a solve says where the picture points and how far the mount is from that; the mount is synced to it only when
