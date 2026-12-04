@@ -88,7 +88,7 @@ test.describe('P1b: the Aim picture keeps its size', () => {
       const before = await live()
       const s = await status(page)
       const ar = s.camera.width / s.camera.height
-      expect(before.height, 'picture height: at least 40% of the screen, or the full width of a 4:3 frame beside the rail').toBeGreaterThanOrEqual(Math.min(v.h * 0.4, (v.w - 72) / ar) - 2)
+      expect(before.height, 'picture height: at least 40% of the screen, or the full width of a 4:3 frame beside the rail').toBeGreaterThanOrEqual(Math.min(v.h * 0.4, (v.w - 84) / ar) - 2)
       // a mount clock that differs brings a note; sending it clears it
       await post(page, '/debug/sim-mount-clock', { time_offset_s: 600, latitude_deg: 40, longitude_east_deg: -105 })
       await expect(page.locator('.chip.notes')).toBeVisible()

@@ -172,6 +172,8 @@ test.describe('Controls on the picture', () => {
   test('no word on the rail overflows its icon', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 }) // tall enough for the words
     await page.goto('/')
+    // the wide fonts of other systems (a Raspberry Pi's DejaVu, Windows' Verdana) are what overflowed first
+    await page.addStyleTag({ content: '* { font-family: Verdana, "DejaVu Sans", sans-serif !important; letter-spacing: .02em !important }' })
     await expect(page.locator('.rail-label').first()).toBeVisible()
     const bad = await page.evaluate(() => [...document.querySelectorAll('.rail-label')].filter((e) => (e as HTMLElement).scrollWidth > (e as HTMLElement).clientWidth + 0.5).map((e) => e.textContent))
     expect(bad).toEqual([])
