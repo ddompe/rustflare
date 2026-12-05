@@ -231,7 +231,10 @@ test.describe('Controls on the picture', () => {
     await expect.poll(exposure, { timeout: 15_000 }).not.toBe(1_500_000)
     await expect.poll(async () => (await page.evaluate(() => localStorage.getItem('rf.exposureMemory')) ?? '').includes('simulator:sim0'), { timeout: 5000 }).toBe(true)
     await mode.getByRole('radio', { name: 'Video' }).click()
+    await expect.poll(manual, { timeout: 10_000 }).toBe(false)
     await page.request.post('/api/camera/close')
     await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } })
+    await setExp(2000) // the next test starts from a quick camera
+    await page.request.put('/api/preview', { data: { stretch: false } })
   })
 })
