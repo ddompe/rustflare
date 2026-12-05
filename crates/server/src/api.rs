@@ -62,7 +62,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/mount/tracking", post(mount_tracking))
         .route("/api/mount/sync", post(mount_sync))
         .route("/api/camera/binning", put(camera_binning))
-        .route("/api/solve", post(|s| run(s, Command::PlateSolve)))
+        .route("/api/solve", post(plate_solve))
         .route("/api/solve/sync", post(solve_sync))
         .route("/api/solver/settings", put(solver_settings))
         .route("/api/solver/download", post(solver_download))
@@ -107,6 +107,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/files/*path", get(download))
         .route("/api/camera/manual-exposure", put(camera_manual_exposure))
         .route("/api/camera/expose", post(camera_expose))
+        .route("/api/debug/sim-solve-scale", put(sim_solve_scale))
         .route("/api/capture/last-exposure", post(capture_last_exposure))
         .route("/api/storage", get(storage_get).put(storage_put))
         .route("/api/storage/reserve", put(storage_reserve))
@@ -569,6 +570,18 @@ struct LastExposure { format: Option<String> }
 /// Saves the picture of the last exposure (long exposure mode), as FITS (default) or PNG.
 async fn capture_last_exposure(s: State<AppState>, body: Option<Json<LastExposure>>) -> Res {
     run(s, Command::SaveLastExposure { format: body.and_then(|b| b.0.format) }).await
+}
+#[derive(Deserialize, Default)]
+struct SolveBody { #[serde(default)] blind: bool }
+/// Plate solve the picture on the screen; `{"blind": true}` solves without the optical setup's scale (an unknown or wrong focal length).
+async fn plate_solve(s: State<AppState>, body: Option<Json<SolveBody>>) -> Res {
+    run(s, Command::PlateSolve { blind: body.map(|b| b.0.blind).unwrap_or(false) }).await
+}
+#[derive(Deserialize)]
+struct SimSolveScale { scale_arcsec_px: Option<f64> }
+/// For tests: the scale the simulated plate solve answers.
+async fn sim_solve_scale(s: State<AppState>, Json(b): Json<SimSolveScale>) -> Res {
+    run(s, Command::SimSolveScale { scale: b.scale_arcsec_px }).await
 }
 async fn camera_expose(s: State<AppState>) -> Res {
     run(s, Command::Expose).await

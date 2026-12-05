@@ -723,6 +723,47 @@ async fn a_go_to_that_lands_right_or_is_nonsense_is_not_sent_again_and_the_sun_i
 /// The simulated mount's pointing and its Go to shortfall are process-global: the tests that set them take this lock.
 static SOLVE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// A plate solve measures the picture's scale, and that is the same suggestion the size of a disc gives: the effective focal length (and so the
+/// Barlow or reducer factor) the picture implies, kept per sensor pixel so a change of binning does not spoil it. A blind solve works without the scale.
+#[tokio::test]
+async fn a_solve_measures_the_scale_and_suggests_the_focal_length_the_stars_imply() {
+    let _g = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, _sky, dir) = start().await;
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "moon".into() }).await.unwrap();
+    h.call(Command::SetOptics { focal_length_mm: Some(2800.0), focal_multiplier: 1.0, pixel_size_um: Some(3.76), binning: 1 }).await.unwrap();
+    wait_for(&h, 15.0, "a picture", |s| s.camera.as_ref().is_some_and(|c| c.width > 0) && s.solver.ready).await;
+    assert!(h.status.borrow().optics.measured_source.is_none() || h.status.borrow().optics.measured_source == Some("disc"));
+    // the stars say 0.5 arcsec per pixel: with 3.76 um pixels that is 1551 mm, a 0.554x factor on the 2800 mm entered
+    crate::platesolve::set_sim_scale(Some(0.5));
+    h.call(Command::PlateSolve { blind: true }).await.unwrap(); // blind: it does not need the scale of the setup
+    wait_for(&h, 10.0, "the solve", |s| s.solve.as_ref().is_some_and(|v| v.phase == "solved")).await;
+    {
+        let s = h.status.borrow();
+        let o = &s.optics;
+        assert_eq!(o.measured_source, Some("stars"));
+        assert!((o.suggested_effective_focal_mm.unwrap() - 206.265 * 3.76 / 0.5).abs() < 0.5, "{:?}", o.suggested_effective_focal_mm);
+        assert!((o.suggested_multiplier.unwrap() - 206.265 * 3.76 / 0.5 / 2800.0).abs() < 0.001);
+        assert!((o.measured_scale_arcsec_px.unwrap() - 0.5).abs() < 1e-9);
+        assert!((s.solve.as_ref().unwrap().scale_arcsec_px.unwrap() - 0.5).abs() < 1e-9);
+    }
+    // 2x2 binning: the picture's scale per pixel doubles, the focal length it implies does not
+    h.call(Command::SetBinning { bin: 2 }).await.unwrap();
+    wait_for(&h, 10.0, "the binned picture", |s| s.optics.binning == 2).await;
+    {
+        let s = h.status.borrow();
+        assert!((s.optics.suggested_effective_focal_mm.unwrap() - 206.265 * 3.76 / 0.5).abs() < 0.5, "{:?}", s.optics.suggested_effective_focal_mm);
+        assert!((s.optics.measured_scale_arcsec_px.unwrap() - 1.0).abs() < 1e-9);
+    }
+    // another camera: what was measured is not carried over
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim_osc".into() }).await.unwrap();
+    wait_for(&h, 10.0, "the other camera", |s| s.camera.as_ref().is_some_and(|c| c.id == "sim_osc")).await;
+    assert_ne!(h.status.borrow().optics.measured_source, Some("stars"));
+    crate::platesolve::set_sim_scale(None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// Plate solving on the simulators: a solve says where the picture points and how far the mount is from that; the mount is synced to it only when
 /// the user says so (and only while it has not moved since the picture); and a sync and Go to corrects the model and then slews.
 #[tokio::test]
@@ -730,7 +771,7 @@ async fn a_solve_reports_the_offset_and_a_sync_after_it_corrects_the_mount() {
     let _g = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let (h, _sky, dir) = start().await;
     // nothing to solve without a picture
-    assert!(h.call(Command::PlateSolve).await.unwrap_err().contains("no picture"));
+    assert!(h.call(Command::PlateSolve { blind: false }).await.unwrap_err().contains("no picture"));
     h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
     let utc_h = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() % 86400.0 / 3600.0;
     let lon = (((11.0 - utc_h) * 15.0 + 180.0).rem_euclid(360.0)) - 180.0;
@@ -750,7 +791,7 @@ async fn a_solve_reports_the_offset_and_a_sync_after_it_corrects_the_mount() {
     let (ra, dec) = rustflare_tracking::solar::sun_equatorial(now);
     rustflare_mount::simulator::set_sim_pointing(ra + 0.02, dec);
     crate::platesolve::set_sim_sky(Some((ra, dec)));
-    h.call(Command::PlateSolve).await.unwrap();
+    h.call(Command::PlateSolve { blind: false }).await.unwrap();
     wait_for(&h, 10.0, "the solve", |s| s.solve.as_ref().is_some_and(|v| v.phase != "solving")).await;
     let solve = h.status.borrow().solve.clone().unwrap();
     assert_eq!(solve.phase, "solved", "{}", solve.message);
@@ -765,7 +806,7 @@ async fn a_solve_reports_the_offset_and_a_sync_after_it_corrects_the_mount() {
     // solve again with the mount still: the sync corrects it and says how far off it was
     rustflare_mount::simulator::set_sim_pointing(ra + 0.02, dec);
     tokio::time::sleep(Duration::from_millis(500)).await;
-    h.call(Command::PlateSolve).await.unwrap();
+    h.call(Command::PlateSolve { blind: false }).await.unwrap();
     wait_for(&h, 10.0, "the second solve", |s| s.solve.as_ref().is_some_and(|v| v.phase == "solved")).await;
     let r = h.call(Command::SolveSync { goto: None, allow_unsynced_clock: true }).await.unwrap();
     assert!(r["before_arcmin"].as_f64().unwrap() > 3.0 && r["after_arcmin"].as_f64().unwrap() < 1.0, "{r}");

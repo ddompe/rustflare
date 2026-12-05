@@ -3,6 +3,7 @@ import { api, Status } from '../api'
 import { profileOf } from '../profile'
 import { ErrorLine, useAction } from './ui'
 import { PictureCard } from './PictureCard'
+import { MeasuredScale } from './MeasuredScale'
 import { useCard } from '../pictureCard'
 
 const arcmin = (a: number) => (a < 100 ? `${a.toFixed(1)}′` : `${(a / 60).toFixed(2)}°`)
@@ -24,6 +25,7 @@ export function SolveOverlay({ status }: { status: Status | null }) {
   const [open, , closeIt] = useCard('solve')
   const [ask, setAsk] = useState<null | 'sync' | 'goto'>(null)
   const [picked, setPicked] = useState<string | null>(null)
+  const [blind, setBlind] = useState(false)
   const { err, busy, run } = useAction()
   const prof = profileOf(status)
   const m = status?.mount
@@ -41,19 +43,21 @@ export function SolveOverlay({ status }: { status: Status | null }) {
   const syncWhy = !m ? 'Connect the mount.' : !m.can_sync ? "This mount's driver cannot sync yet." : m.park === 'parked' || m.park === 'parking' ? 'The mount is parked.' : moving ? 'The mount is moving.' : !status.site ? 'Set your site first (More, Site).' : null
   const gotoWhy = syncWhy ?? (!body ? 'Choose where to go.' : body.altitude_deg < 0 ? `${body.name} is below the horizon.` : null)
   const sync = (goto: boolean) => run(async () => { await api('POST', '/solve/sync', goto ? { goto: target, confirm: true } : {}); setAsk(null) })
-  const solveNow = () => run(async () => { setAsk(null); await api('POST', '/solve') })
+  const solveNow = () => run(async () => { setAsk(null); await api('POST', '/solve', { blind }) })
   return (
     <>
       {open && (
         <PictureCard id="solve" home="right" title="Plate solve" testId="solve-card" onClose={() => { closeIt(); setAsk(null) }}>
           <p className="hint-text">Solves the picture on the screen against the stars to find where the telescope really points. Choose Still beside the record button and press <b>Expose</b> first (a 5 to 30 second picture){expS != null ? <>; now <b>{expS >= 1 ? `${expS.toFixed(expS < 10 ? 1 : 0)} s` : `${(expS * 1000).toFixed(0)} ms`}</b>{expS < 1 ? ': too short to show stars' : ''}</> : null}.</p>
           <button type="button" className="wide" disabled={busy || solving || !sv?.ready} onClick={solveNow} aria-describedby={!sv?.ready ? 'why-solve' : undefined}>{solving ? 'Solving…' : solve?.phase === 'solved' ? 'Solve again' : 'Solve'}</button>
+          <label className="switch-line"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /> <span>Solve without the focal length (it is unknown or wrong): slower, and the stars tell the scale</span></label>
           {!sv?.ready && sv?.reason && <p className="gate-why hint-text" id="why-solve" role="note">{sv.reason}</p>}
           {solve?.phase === 'failed' && <p className="solve-fail" role="alert">{solve.message}</p>}
           {solve?.phase === 'solved' && solve.ra_hours != null && solve.dec_deg != null && (
             <div className="solve-result" role="status">
               <p><b>{solve.message}</b>{solve.simulated ? ' (simulated)' : ''}</p>
-              <p className="hint-text">The picture points at {hms(solve.ra_hours)}, {dms(solve.dec_deg)}{solve.stars != null ? ` · ${solve.stars} stars` : ''}{solve.rotation_deg != null ? ` · rotated ${Math.round(solve.rotation_deg)}°` : ''}{solve.offset_arcmin != null ? <> · the mount says it is <b>{arcmin(solve.offset_arcmin)}</b> away</> : null}.</p>
+              <p className="hint-text">The picture points at {hms(solve.ra_hours)}, {dms(solve.dec_deg)}{solve.stars != null ? ` · ${solve.stars} stars` : ''}{solve.rotation_deg != null ? ` · rotated ${Math.round(solve.rotation_deg)}°` : ''}{solve.scale_arcsec_px != null ? ` · ${solve.scale_arcsec_px.toFixed(3)}″ per pixel` : ''}{solve.offset_arcmin != null ? <> · the mount says it is <b>{arcmin(solve.offset_arcmin)}</b> away</> : null}.</p>
+              {status.optics.measured_source === 'stars' && <MeasuredScale status={status} />}
               {solve.synced ? <p className="ok">The mount is synced to this position.</p> : !ask && (
                 <>
                   <div className="btnrow wrap">

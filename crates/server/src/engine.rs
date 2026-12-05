@@ -162,7 +162,10 @@ pub enum Command {
     /// Tell the mount that where it points now is where `target` (`sun`, `moon`, `mars`, `jupiter`, `saturn`) is: the object must be centred in the picture.
     MountSync { target: String, allow_unsynced_clock: bool },
     /// Plate solve the picture on the screen (in the background): where does it point, and how far is the mount from that. Moves nothing.
-    PlateSolve,
+    /// Plate solve the picture on the screen. `blind`: without the optical setup's scale (the focal length is unknown or wrong).
+    PlateSolve { blind: bool },
+    /// For tests and the demo: the scale (arcsec per pixel) the simulated solve answers; None the optical setup's own.
+    SimSolveScale { scale: Option<f64> },
     /// After a solve: tell the mount where the picture points (and with `goto`, then Go to that target: `moon`, `sun`, a planet).
     SolveSync { goto: Option<String>, allow_unsynced_clock: bool },
     /// The longest focal length and the storage limit for plate solving's index files.
@@ -843,6 +846,8 @@ pub struct Engine {
     radius_samples: std::collections::VecDeque<f64>,
     /// Median of those, used as the radius hint once it is stable: it fixes the radius-centre degeneracy of short arcs.
     measured_radius: Option<f64>,
+    /// What the last plate solve measured: arcseconds per SENSOR pixel (it stays true when the binning changes). Forgotten when another camera is opened.
+    measured_scale: Option<f64>,
     /// consecutive partial-limb fits that agreed with the optics: a measured size is forgotten only after a run of them
     radius_agree: u32,
     status: Status,
@@ -1065,6 +1070,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         planet_target: crate::config::read(storage.config_file()).get("planet_target").and_then(|v| v.as_str()).and_then(rustflare_tracking::bodies::Body::from_id),
         radius_samples: Default::default(),
         measured_radius: None,
+        measured_scale: None,
         radius_agree: 0,
         storage,
         status: first_status,
@@ -1326,6 +1332,13 @@ impl Engine {
             None => None,
         };
         self.expected_radius = effective.zip(pixel).zip(target_arcsec).map(|((f, p), r)| r / solar::plate_scale_arcsec_per_px(f, p, bin));
+        // the effective focal length the picture implies: from the stars' scale when a plate solve measured it (no disc needed, and the better number),
+        // else from the size of the disc the tracker measured. 206.265 * pixel (um) / scale (arcsec per sensor pixel) is millimetres.
+        let stars = self.measured_scale;
+        let eff_suggestion = match (stars, pixel) {
+            (Some(s), Some(p)) if s > 0.0 => Some(206.265 * p / s),
+            _ => self.measured_radius.zip(pixel).zip(target_arcsec).map(|((r, p), a)| 206.265 * p * bin as f64 * r / a),
+        };
         self.status.optics = OpticsStatus {
             focal_length_mm: self.optics.focal_length_mm,
             focal_multiplier: self.optics.focal_multiplier,
@@ -1339,8 +1352,10 @@ impl Engine {
             expected_radius_px: self.expected_radius,
             measured_radius_px: self.measured_radius,
             target_radius_arcsec: target_arcsec,
-            suggested_effective_focal_mm: self.measured_radius.zip(pixel).zip(target_arcsec).map(|((r, p), a)| 206.265 * p * bin as f64 * r / a),
-            suggested_multiplier: self.measured_radius.zip(pixel).zip(target_arcsec).zip(self.optics.focal_length_mm).map(|(((r, p), a), f)| 206.265 * p * bin as f64 * r / a / f),
+            suggested_effective_focal_mm: eff_suggestion,
+            suggested_multiplier: eff_suggestion.zip(self.optics.focal_length_mm).map(|(e, f)| e / f),
+            measured_source: if eff_suggestion.is_none() { None } else if stars.is_some() { Some("stars") } else { Some("disc") },
+            measured_scale_arcsec_px: stars.map(|s| s * bin as f64),
             setup: crate::status::SetupStatus { active: self.setups.active.clone(), modified: self.setups.modified(&self.current_use()) },
         };
     }
@@ -2915,7 +2930,12 @@ impl Engine {
                 self.publish();
                 Ok(json!({ "target": target, "before_arcmin": before, "after_arcmin": after, "centre_offset_px": off_px, "side_known": !unknown_side }))
             }
-            Command::PlateSolve => self.cmd_plate_solve(),
+            Command::PlateSolve { blind } => self.cmd_plate_solve(blind),
+            Command::SimSolveScale { scale } => {
+                if !self.simulated_camera() && self.camera.is_some() { return Err("this hook is for the simulated camera only".into()); }
+                crate::platesolve::set_sim_scale(scale);
+                Ok(json!({}))
+            }
             Command::SolveSync { goto, allow_unsynced_clock } => self.cmd_solve_sync(goto, allow_unsynced_clock),
             Command::SolverSettings { settings } => self.cmd_solver_settings(settings),
             Command::SolverDownload { action } => self.cmd_solver_download(&action),
@@ -3580,6 +3600,7 @@ impl Engine {
         }
         self.manual_exposure = false;
         self.expose_pending = false;
+        self.measured_scale = None; // another camera, another pixel: what a plate solve measured is not carried over
         self.camera = Some(cam);
         self.cooler_warmup = None;
         self.refresh_roi();

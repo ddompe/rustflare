@@ -9,7 +9,7 @@ export interface Optics { focal_length_mm: number | null; focal_multiplier: numb
   /** Measured from the limb; all null/absent until a partial or whole disc has been measured. */
   /** Apparent radius of what the profile images, arcseconds (the Sun's, the Moon's, a planet's globe). */
   target_radius_arcsec?: number | null
-  measured_radius_px?: number | null; suggested_effective_focal_mm?: number | null; suggested_multiplier?: number | null
+  measured_radius_px?: number | null; suggested_effective_focal_mm?: number | null; suggested_multiplier?: number | null; measured_source?: 'stars' | 'disc' | null; measured_scale_arcsec_px?: number | null
   /** The named optical setup in use, and whether the optics or the profile were changed after it was saved. */
   setup?: { active: string | null; modified: boolean } }
 export interface StorageInfo { path: string; label: string; mount_point: string | null; fstype: string | null; total: number | null; free: number | null; max_file_bytes: number | null; available: boolean; problem: string | null; internal?: boolean; reserve_bytes?: number; warning?: string | null }

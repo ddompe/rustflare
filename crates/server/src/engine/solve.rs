@@ -9,6 +9,9 @@ use std::path::PathBuf;
 
 pub(super) struct SolveJob {
     rx: Receiver<Result<Solution, String>>,
+    /// The solver saw a colour mosaic added up in 2x2 blocks (pixels twice the size): its scale is divided by this to be the picture's.
+    scale_divisor: f64,
+    blind: bool,
     /// When the picture being solved was taken: a saved exposure carries the solution only if it is this very picture.
     frame_at: std::time::SystemTime,
     started: Instant,
@@ -86,7 +89,7 @@ impl Engine {
         d
     }
 
-    fn simulated_camera(&self) -> bool {
+    pub(super) fn simulated_camera(&self) -> bool {
         self.status.camera.as_ref().map(|c| c.driver.as_str()) == Some("simulator")
     }
 
@@ -203,10 +206,11 @@ impl Engine {
     }
 
     /// Solves the picture on the screen in a thread of its own. The answer arrives in `step_solve`.
-    pub(super) fn cmd_plate_solve(&mut self) -> Reply {
+    pub(super) fn cmd_plate_solve(&mut self, blind: bool) -> Reply {
         if self.solve_job.is_some() { return Err("a solve is already running".into()); }
         let frame = self.last_frame.clone().ok_or("no picture yet: open the camera")?;
         let frame_at = frame.captured_at;
+        let bayer = frame.bayer.is_some();
         let simulated = self.simulated_camera();
         let now = unix_now();
         let mount_date = self.mount.as_mut().and_then(|m| m.equatorial().ok().flatten());
@@ -216,21 +220,22 @@ impl Engine {
             // no solver and no stars: the answer is where the simulated sky says (a test hook) or where the mount says
             let truth = platesolve::sim_sky().or(mount_date).ok_or("the simulated solve needs a mount: connect one")?;
             let (ra, dec) = platesolve::date_to_j2000(truth.0, truth.1, now);
-            let _ = tx.send(Ok(Solution { ra_j2000_hours: ra, dec_j2000_deg: dec, scale_arcsec_px: self.status.optics.scale_arcsec_per_px, rotation_deg: Some(0.0), stars: Some(25), index: None, wcs: None }));
+            let _ = tx.send(Ok(Solution { ra_j2000_hours: ra, dec_j2000_deg: dec, scale_arcsec_px: platesolve::sim_scale().or(self.status.optics.scale_arcsec_per_px), rotation_deg: Some(0.0), stars: Some(25), index: None, wcs: None }));
         } else {
             let solver = self.solver_program.clone().ok_or("Plate solving needs the astrometry.net program: sudo apt install astrometry.net")?;
             let installed = solverdata::installed(&self.solver_dirs());
             if installed.is_empty() { return Err("no index files are installed: choose your longest focal length and storage in More, Plate solving, and download them".into()); }
-            let field = self.picture_field_arcmin();
+            let field = if blind { None } else { self.picture_field_arcmin() };
             if let Some(f) = field { if !solverdata::covers(&installed, f) { return Err(format!("no index files for a picture {f:.0}′ high are installed: More, Plate solving")); } }
-            let scale = self.status.optics.scale_arcsec_per_px.map(|s| if frame.bayer.is_some() { s * 2.0 } else { s });
+            // blind: no scale hint, the solver finds it (it takes longer, and only the picture sizes the installed index files cover will solve)
+            let scale = if blind { None } else { self.status.optics.scale_arcsec_per_px.map(|s| if frame.bayer.is_some() { s * 2.0 } else { s }) };
             let dir = self.solver_dir();
             let config = platesolve_config(&dir, &solverdata::system_dirs())?;
             let req = platesolve::Request { hint, scale_arcsec_px: scale, radius_deg: 5.0, timeout: Duration::from_secs(120), config: Some(config) };
             let work = dir.join("work");
             std::thread::Builder::new().name("plate-solve".into()).spawn(move || { let _ = tx.send(platesolve::solve(&solver, &frame, &req, &work)); }).map_err(|e| format!("cannot start the solver: {e}"))?;
         }
-        self.solve_job = Some(SolveJob { rx, frame_at: frame_at, started: Instant::now(), mount_date, simulated });
+        self.solve_job = Some(SolveJob { rx, scale_divisor: if !simulated && bayer { 2.0 } else { 1.0 }, blind, frame_at, started: Instant::now(), mount_date, simulated });
         self.status.solve = Some(SolveStatus { phase: "solving", message: "Solving the picture…".into(), at_unix: now, seconds: None, stars: None, ra_hours: None, dec_deg: None, ra_j2000_hours: None, dec_j2000_deg: None, offset_arcmin: None, rotation_deg: None, scale_arcsec_px: None, synced: false, simulated });
         self.last_solve = None;
         self.exposure_astrometry = None;
@@ -250,13 +255,20 @@ impl Engine {
         let (now, seconds) = (unix_now(), job.started.elapsed().as_secs_f64());
         match res {
             Ok(sol) => {
+                // the scale of the picture itself (a colour mosaic was solved in 2x2 blocks: its pixels were twice as big)
+                let true_scale = sol.scale_arcsec_px.map(|s| s / job.scale_divisor);
+                if let Some(s) = true_scale.filter(|s| (0.02..120.0).contains(s)) {
+                    // kept per sensor pixel, so it stays true when the binning changes: it is what the optical setup is compared with
+                    self.measured_scale = Some(s / self.status.optics.binning.max(1) as f64);
+                    self.refresh_optics();
+                }
                 let (ra, dec) = platesolve::j2000_to_date(sol.ra_j2000_hours, sol.dec_j2000_deg, now);
                 let offset = job.mount_date.map(|m| sep_arcmin(m, (ra, dec)));
                 // the same comparison if the mount reads J2000: written down so the mount's epoch can be told from a few solves
                 let offset_if_j2000 = job.mount_date.map(|m| sep_arcmin(m, (sol.ra_j2000_hours, sol.dec_j2000_deg)));
                 self.event("plate_solve", json!({ "solved": true, "seconds": (seconds * 10.0).round() / 10.0, "stars": sol.stars, "index": sol.index, "ra_hours": ra, "dec_deg": dec,
                     "ra_j2000_hours": sol.ra_j2000_hours, "dec_j2000_deg": sol.dec_j2000_deg, "mount_date": job.mount_date,
-                    "offset_arcmin": offset, "offset_arcmin_if_mount_is_j2000": offset_if_j2000, "rotation_deg": sol.rotation_deg, "scale_arcsec_px": sol.scale_arcsec_px, "simulated": job.simulated }));
+                    "offset_arcmin": offset, "offset_arcmin_if_mount_is_j2000": offset_if_j2000, "rotation_deg": sol.rotation_deg, "scale_arcsec_px": true_scale, "blind": job.blind, "simulated": job.simulated }));
                 self.last_solve = Some(SolvedPosition { ra_date: ra, dec_date: dec, mount_date: job.mount_date, at: Instant::now() });
                 self.exposure_astrometry = Some(ExposureAstrometry { frame_at: job.frame_at, wcs: sol.wcs.clone(), mount_date: job.mount_date, solved_date: (ra, dec), stars: sol.stars, offset_arcmin: offset });
                 let message = match offset {
@@ -264,7 +276,7 @@ impl Engine {
                     None => format!("Solved in {seconds:.0} s."),
                 };
                 self.status.solve = Some(SolveStatus { phase: "solved", message, at_unix: now, seconds: Some(seconds), stars: sol.stars, ra_hours: Some(ra), dec_deg: Some(dec), ra_j2000_hours: Some(sol.ra_j2000_hours), dec_j2000_deg: Some(sol.dec_j2000_deg),
-                    offset_arcmin: offset, rotation_deg: sol.rotation_deg, scale_arcsec_px: sol.scale_arcsec_px, synced: false, simulated: job.simulated });
+                    offset_arcmin: offset, rotation_deg: sol.rotation_deg, scale_arcsec_px: true_scale, synced: false, simulated: job.simulated });
             }
             Err(e) => {
                 self.event("plate_solve", json!({ "solved": false, "seconds": (seconds * 10.0).round() / 10.0, "error": e }));

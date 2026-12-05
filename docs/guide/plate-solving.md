@@ -62,6 +62,12 @@ Every solve is logged as a `plate_solve` event with the offset **read two ways**
 - The solver needs the optical setup (focal length and pixel size) to know the picture's scale.
 - Only astrometry.net is supported.
 
+## If you do not know the focal length (or it is wrong)
+
+Tick **Solve without the focal length** on the Plate solve card. The solver is then given no scale at all and finds it from the stars (slower, and the index files you downloaded must cover the picture: they do as long as the real focal length is no longer than the maximum you set in More, Plate solving). Every solve, blind or not, reports the picture's scale in arcseconds per pixel (a colour camera's mosaic is solved in 2×2 blocks and the scale is given for the picture itself), and from it the **effective focal length** the telescope really has.
+
+That is offered as a correction in the same way the size of the Sun or Moon in the picture offers one: in More, Optics and under the solve's result, *Use measured 0.55×* (the Barlow or reducer factor on the focal length you entered) or *Set the focal length to 1551 mm*. With no focal length entered it offers to set the effective focal length. When the stars and the setup agree it says *Barlow/reducer matches the stars in the plate solve*. If a solve has measured the scale it is preferred to the size of a disc (it needs none, and it is more exact); the measurement is kept per pixel of the sensor, so changing the binning does not spoil it, and it is forgotten when another camera is opened.
+
 ## What goes into the saved picture
 
 When you press **Save** after a plate solve of the same picture (Still mode: Expose, Solve, Save), the FITS file carries the solution: the standard **WCS** cards (`CTYPE1/2 RA---TAN / DEC--TAN`, `CRVAL`, `CRPIX`, `CD`, `EQUINOX 2000`) so that other programs (PixInsight, Siril, DS9, astrometry tools) know where every pixel points, plus `COMMENT` lines saying what was measured and what the mount said: the solved centre (equinox of date), the position the mount reported, how far apart they were, and how many stars the solver used. The WCS is of the saved file's own pixels (a colour camera's mosaic is solved in 2x2 blocks; the solution is scaled back). A picture that was not solved, or was solved and then replaced by a newer exposure, is saved without them; a simulated solve has no WCS, only the comments.
