@@ -25,20 +25,20 @@
 
 ## Screenshots
 
-Real pictures from real sessions, none of them simulated: the app on a tablet and a frame taken with it. More will be added as they are captured. To add one, put the file in `docs/img/readme/` (under about 400 KB) and add a figure under the right heading.
+Real pictures from real sessions, none of them simulated: the app on a tablet and a frame taken with it. They are captures from different dates and versions, and the screen may have changed since: each caption says when it was taken. More will be added as they are captured. To add one, put the file in `docs/img/readme/` (under about 400 KB) and add a figure under the right heading.
 
 ### Live view and tracking
 
 <p align="center">
   <img src="docs/img/readme/tracking-saturn.jpg" alt="The RustFlare Track tab on a tablet: tracking Saturn, calibrated, guiding locked at 3.1 pixels, with the live view, the tracking circle and the left rail" width="900"><br>
-  <sub>Following Saturn: the Track tab holds the planet within about 3 px while it is guided (RustFlare v0.17.0, ZWO ASI533MC Pro).</sub>
+  <sub>Following Saturn: the Track tab holds the planet within about 3 px while it is guided (RustFlare v0.17.0, 2026-12-07; ZWO ASI533MC Pro).</sub>
 </p>
 
 ### Pictures
 
 <p align="center">
   <img src="docs/img/readme/saturn.jpg" alt="Saturn with its rings seen almost edge-on, a single colour frame on a black sky" width="360"><br>
-  <sub>Saturn, a single colour frame (cropped, no stacking) taken with RustFlare on 2026-12-06: ZWO ASI533MC Pro on a C11 with a 2x Barlow.</sub>
+  <sub>Saturn, a single colour frame (cropped, no stacking) taken with RustFlare, 2026-12-06: ZWO ASI533MC Pro on a C11 with a 2x Barlow.</sub>
 </p>
 
 ## Who it is for
