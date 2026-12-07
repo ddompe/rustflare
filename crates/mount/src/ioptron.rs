@@ -325,6 +325,9 @@ impl<P: Port> Mount for Ioptron<P> {
 
     /// The pulse carries its real length: on the HAE69C a long pulse cut short by `:ZS00000#` moved the scene about 4 times too far
     /// (the mount did not stop when told), so the mount is asked for exactly as long as wanted and ends it itself.
+    /// This is the same family of observations as the stops that need confirming (`stop`): a stop is not reliable while the mount
+    /// moves. Pulses are NOT confirmed or retried by the stop watch: their end is the timed pulse itself, and a stop sent into a
+    /// pulse would change the length the guider and the calibration counted on.
     fn guide_for(&mut self, a1: RadPerSec, a2: RadPerSec, duration: std::time::Duration) -> Result<()> {
         self.guide_ms(a1, a2, (duration.as_millis() as u32).clamp(10, 99_999))
     }
@@ -349,10 +352,23 @@ impl<P: Port> Mount for Ioptron<P> {
     }
 
     /// `:Q#` stops every slew; tracking is not touched.
+    ///
+    /// OBSERVED on the HAE69C (Pi logs 2026-12-07, docs/reference/ioptron-hae69c-stop-behaviour.md): `:Q#` answers in about 65 ms,
+    /// `:qR#`/`:qD#` in about 310 ms every time; and the mount does not always obey a stop sent while it moves (see `guide_for`). The owner
+    /// reports slews that do not stop under ASIAIR. HYPOTHESIS, unproven: the firmware drops a command that arrives while it is busy
+    /// with another. This function therefore cannot know that the stop took: the engine reads the slewing flag afterwards and calls
+    /// `stop_again` (crates/server/src/stopwatch.rs). Do not make `stop` retry by itself: a blind resend is the thing that may be dropped.
     fn stop(&mut self) -> Result<()> {
         self.set(":Q#")?;
         self.set(":qR#")?;
         self.set(":qD#")
+    }
+
+    /// One more `:Q#` (reply returned for the event log), sent by the engine at least 700 ms after the last command, only inside the
+    /// short window after a stop of ours and only while the mount still reports slewing. `:Q#` is enough: it stops both axes.
+    fn stop_again(&mut self) -> Result<String> {
+        let r = send(&mut self.port, ":Q#", Reply::One)?;
+        Ok(String::from_utf8_lossy(&r).to_string())
     }
 
     fn query(&mut self, what: &str) -> Result<String> {
@@ -639,6 +655,32 @@ mod tests {
         m.port.written.clear();
         m.guide_for(RadPerSec(0.0), RadPerSec(-0.4 * SIDEREAL_RATE.0), std::time::Duration::from_millis(3)).unwrap();
         assert!(m.port.written.contains(":ZC00010#"), "a pulse is at least 10 ms: {}", m.port.written);
+    }
+
+    /// `stop` sends the three stops once and cannot know they took; `stop_again` is a single `:Q#` and hands the reply back for the event log
+    /// (the engine decides when, in stopwatch.rs). A mount that answers but stays slewing is simulated by the engine tests there.
+    #[test]
+    fn a_stop_is_three_commands_and_a_second_stop_is_one_q_with_its_reply() {
+        let mut m = mount("111");
+        m.port.written.clear();
+        m.stop().unwrap();
+        assert_eq!(m.port.written, ":Q#:qR#:qD#");
+        m.port.written.clear();
+        m.port.replies.extend(b"1");
+        assert_eq!(m.stop_again().unwrap(), "1");
+        assert_eq!(m.port.written, ":Q#");
+        m.port.replies.clear();
+        assert!(m.stop_again().is_err(), "a mount that does not answer is an error, not a confirmed stop");
+    }
+
+    /// The slewing flag the engine confirms against: status 2 and 4 are slewing, tracking and guiding are not.
+    #[test]
+    fn the_slewing_flag_reads_back_a_mount_that_ignored_a_stop() {
+        let mut m = mount("");
+        m.port.replies.extend(gls(2).bytes());
+        assert_eq!(m.state().unwrap().slewing, Some(true));
+        m.port.replies.extend(gls(1).bytes());
+        assert_eq!(m.state().unwrap().slewing, Some(false));
     }
 
     #[test]

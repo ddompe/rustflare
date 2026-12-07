@@ -27,6 +27,7 @@ mod security;
 mod sessionlog;
 mod setups;
 mod sitetime;
+mod stopwatch;
 mod stack_api;
 mod stackbridge;
 mod status;
