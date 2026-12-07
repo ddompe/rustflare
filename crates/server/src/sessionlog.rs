@@ -102,7 +102,7 @@ impl SessionLog {
                 self.error = Some(e.to_string());
             }
         }
-        if self.lines % 10 == 0 { // at most ten seconds are lost if the Pi dies (the post-mortem of a crash during an eclipse)
+        if self.lines % 2 == 0 { // at most two seconds are lost if the Pi dies (the post-mortem of a crash during an eclipse, a divergence during a recording)
             if let Err(e) = out.flush() {
                 self.error = Some(e.to_string());
             }

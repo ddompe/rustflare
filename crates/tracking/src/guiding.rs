@@ -23,17 +23,23 @@ impl Calibration {
     /// Builds the calibration from the image displacement seen while each axis was guided at `speed`
     /// (multiples of sidereal) for `secs` seconds. Fails if the directions are (nearly) parallel.
     pub fn from_motion(primary: Vec2, secondary: Vec2, secs: f64, speed: f64) -> Option<Calibration> {
+        Calibration::from_motion_axes(primary, secondary, [secs, secs], speed)
+    }
+
+    /// As `from_motion`, for moves that lasted `secs[axis]` each (a move stopped early at the frame edge is shorter than planned).
+    pub fn from_motion_axes(primary: Vec2, secondary: Vec2, secs: [f64; 2], speed: f64) -> Option<Calibration> {
         let p = primary.normalized()?;
         let s = secondary.normalized()?;
         if (p.x * s.y - p.y * s.x).abs() < 0.2 {
             return None;
         }
-        let per = secs * speed;
+        let per = [secs[0] * speed, secs[1] * speed];
+        if per.iter().any(|v| !(v.is_finite() && *v > 0.0)) { return None; }
         Some(Calibration {
             primary_dir: p,
             secondary_dir: s,
             img_to_axes: Mat2::from_cols(p, s).invert()?,
-            rate: [primary.len() / per, secondary.len() / per],
+            rate: [primary.len() / per[0], secondary.len() / per[1]],
         })
     }
 
@@ -80,6 +86,16 @@ pub struct GuideParams {
     /// Pause after a correction before the next judgement, so the window refills with post-pulse positions.
     pub min_interval: Duration,
     pub max_pulse: Duration,
+    /// How much of the interval to the next judgement the learned drift is compensated for in advance: 0.5 aims where the target
+    /// will be half-way, 1.0 at the end of it (a constant drift then leaves a smaller steady offset).
+    pub ff_fraction: f64,
+    /// Integral term: this fraction of each judged error (outside the dead band) is added to a running sum that is added to the next
+    /// errors, limited to `integral_limit_px`. 0 is a purely proportional loop (the Sun and the Moon).
+    pub ki: f64,
+    pub integral_limit_px: f64,
+    /// Extra dead band per mount axis (pixels of image motion along the axis, primary then secondary): a correction on an axis
+    /// whose wanted motion is below it is not sent. 0 leaves the overall `deadband_px` alone.
+    pub axis_deadband_px: [f64; 2],
 }
 
 impl Default for GuideParams {
@@ -93,9 +109,30 @@ impl Default for GuideParams {
             fast_above_px: 20.0,
             min_interval: Duration::from_secs(6),
             max_pulse: Duration::from_millis(1500),
+            ff_fraction: 0.5,
+            ki: 0.0,
+            integral_limit_px: 0.0,
+            axis_deadband_px: [0.0, 0.0],
         }
     }
 }
+
+impl GuideParams {
+    /// The planet profile's tuning, applied on top of the usual parameters (the Sun and the Moon do not use it): a planet's centre is
+    /// measured to a pixel and its drift is steady, so a small integral term removes the offset a proportional loop leaves against it,
+    /// and right-ascension errors below 6 px are left alone (the pulses there respond weakly and chase a slow wander).
+    /// Why these numbers: see the planet scenario in the tests of this file and docs/guide/track.md.
+    pub fn planet(mut self) -> GuideParams {
+        self.ki = PLANET_KI;
+        self.integral_limit_px = PLANET_INTEGRAL_LIMIT_PX;
+        self.axis_deadband_px = [PLANET_RA_DEADBAND_PX, 0.0];
+        self
+    }
+}
+
+pub const PLANET_KI: f64 = 0.25;
+pub const PLANET_INTEGRAL_LIMIT_PX: f64 = 15.0;
+pub const PLANET_RA_DEADBAND_PX: f64 = 6.0;
 
 /// Keeps the tracked position on `target` by correcting slow drift.
 pub struct Guider {
@@ -126,6 +163,7 @@ pub struct Guider {
     /// row the offset was larger than before although pulses had been sent. A mount that moves the wrong way (axes reversed by a flip, a
     /// calibration that does not fit) makes every correction worse; seeing and drift cannot do that three times running.
     last_offset_len: Option<f64>,
+    integral: Vec2,
     last_sent: bool,
     growing: u32,
     diverged: bool,
@@ -136,7 +174,7 @@ const DIVERGE_AFTER: u32 = 3;
 
 impl Guider {
     pub fn new(target: Vec2, cal: Calibration, params: GuideParams) -> Guider {
-        Guider { target, cal, params, samples: VecDeque::new(), pending: VecDeque::new(), pulse_end: None, judge_after: None, filtered_error: None, quick: false, applied: Vec2::default(), sparse: false, drift: None, last_judge: None, pending_offset: None, last_offset_len: None, last_sent: false, growing: 0, diverged: false }
+        Guider { target, cal, params, samples: VecDeque::new(), pending: VecDeque::new(), pulse_end: None, judge_after: None, filtered_error: None, quick: false, applied: Vec2::default(), sparse: false, drift: None, last_judge: None, pending_offset: None, last_offset_len: None, integral: Vec2::default(), last_sent: false, growing: 0, diverged: false }
     }
 
     /// The error kept growing after corrections, three judgements in a row: the guider should stop, the mount is not doing what the calibration says.
@@ -248,7 +286,7 @@ impl Guider {
         let interval = self.last_judge.map_or(self.params.min_interval, |t| now.duration_since(t)).clamp(self.params.min_interval, Duration::from_secs(120));
         self.last_judge = Some(now);
         let err = match self.drift {
-            Some(d) => offset - d * (interval.as_secs_f64() * 0.5),
+            Some(d) => offset - d * (interval.as_secs_f64() * self.params.ff_fraction),
             None => offset,
         };
         if err.len() < self.params.deadband_px {
@@ -268,6 +306,17 @@ impl Guider {
             }
         }
         self.pending_offset = None;
+        // integral term (planets only): what the proportional part leaves behind against a steady drift. Fed only by small errors, so
+        // a large one (a slew, a bad measurement) cannot wind it up.
+        let mut err = err;
+        if self.params.ki > 0.0 {
+            if err.len() <= self.params.integral_limit_px * 2.0 {
+                let mut i = self.integral + err * self.params.ki;
+                if i.len() > self.params.integral_limit_px { i = i * (self.params.integral_limit_px / i.len()); }
+                self.integral = i;
+            }
+            err = err + self.integral;
+        }
         // 3. plan gentle pulses, one axis at a time: image motion wanted = gain x error, in axis coordinates
         let big = err.len() > self.params.fast_above_px;
         self.quick = big;
@@ -279,7 +328,7 @@ impl Guider {
         let a = self.cal.img_to_axes.apply(err * self.params.gain);
         for (i, px) in [a.x, a.y].into_iter().enumerate() {
             let rate = self.cal.rate[i] * speed; // image px per second while pulsing
-            if rate <= 0.0 {
+            if rate <= 0.0 || px.abs() < self.params.axis_deadband_px[i] * self.params.gain {
                 continue;
             }
             let dur = Duration::from_secs_f64((px.abs() / rate).min(max_pulse.as_secs_f64()));
@@ -399,13 +448,110 @@ pub enum CalAction {
     Failed(String),
 }
 
-enum Phase {
-    Init,
-    Moving { axis: usize, since: Instant, from: Vec2, last_cmd: Instant },
-    Settling { axis: usize, since: Instant, from: Vec2 },
+/// What the calibrator knows about the picture, so it can size its moves to it (issue #246). Everything is optional: without
+/// it the move is the default (4 s at 0.5x per axis), still watched for the frame edge.
+#[derive(Copy, Clone, Debug, PartialEq, Default)]
+pub struct CalField {
+    pub width: f64,
+    pub height: f64,
+    /// Radius of the tracked target, pixels (a planet's disc, the Sun's).
+    pub radius: Option<f64>,
+    /// Expected image motion in pixels per second at 1x sidereal guide rate, from the optics (15.04 arcsec/s over the plate scale).
+    pub px_per_sec_1x: Option<f64>,
+    /// Stop a move when the target centre gets closer than this to the frame edge (and closer than it began), pixels.
+    pub edge_margin: f64,
 }
 
-/// Moves each axis in turn and measures the image displacement to learn the axis directions.
+impl CalField {
+    fn min_dim(&self) -> f64 {
+        self.width.min(self.height)
+    }
+}
+
+/// The default move: 4 s at 0.5x per axis.
+const DEFAULT_MOVE: Duration = Duration::from_secs(4);
+const DEFAULT_SPEED: f64 = 0.5;
+/// Sizing never goes below this move time or this speed (the mounts accept 0.1 to 0.9 of sidereal and a shorter move is lost in the start-up of the motor).
+const MIN_MOVE: Duration = Duration::from_millis(1000);
+const MIN_SPEED: f64 = 0.2;
+/// The most guide time a calibration may command in total, out and back, whatever happens (the default is 16 s).
+const HARD_CAP: Duration = Duration::from_secs(20);
+/// Calibration with no measurement for this long is abandoned (the mount is stopped).
+const MAX_GAP: Duration = Duration::from_secs(8);
+/// A calibration that has not finished after this long is abandoned (the mount is stopped).
+const MAX_TOTAL: Duration = Duration::from_secs(120);
+
+/// How far a calibration move may take the target: a fifth of the short side of the frame or three target radii, whichever is less
+/// (but not less than 40 px, where the measurement would be lost in the seeing, nor more than a third of the frame).
+pub fn move_limit_px(f: &CalField) -> f64 {
+    let mut limit = 0.2 * f.min_dim();
+    if let Some(r) = f.radius.filter(|r| *r > 0.0) { limit = limit.min(3.0 * r); }
+    limit.max(40.0).min(0.35 * f.min_dim().max(1.0))
+}
+
+/// Speed and time of one move for this field: the default unless it would carry the target further than `move_limit_px`, then
+/// the time is shortened (to 1 s), then the speed (to 0.2x). Returns the predicted displacement too.
+pub fn plan_move(field: Option<&CalField>) -> (f64, Duration, Option<f64>) {
+    let Some(f) = field.filter(|f| f.min_dim() > 0.0) else { return (DEFAULT_SPEED, DEFAULT_MOVE, None) };
+    let Some(r) = f.px_per_sec_1x.filter(|r| r.is_finite() && *r > 0.0) else { return (DEFAULT_SPEED, DEFAULT_MOVE, None) };
+    let limit = move_limit_px(f);
+    let mut speed = DEFAULT_SPEED;
+    let mut secs = DEFAULT_MOVE.as_secs_f64();
+    if r * speed * secs > limit {
+        secs = (limit / (r * speed)).max(MIN_MOVE.as_secs_f64());
+        if r * speed * secs > limit {
+            speed = (limit / (r * secs)).clamp(MIN_SPEED, DEFAULT_SPEED);
+            secs = (limit / (r * speed)).clamp(MIN_MOVE.as_secs_f64(), DEFAULT_MOVE.as_secs_f64());
+        }
+    }
+    (speed, Duration::from_secs_f64(secs), Some(r * speed * secs))
+}
+
+/// Things the engine should tell the user about (events and notices) as the calibration goes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum CalEvent {
+    /// The measuring moves are done and the equal and opposite moves start.
+    Returning { moved_px: f64, secs: [f64; 2], speed: f64 },
+    /// A move was stopped early because the target came near the edge of the frame.
+    CutShort { axis: usize, moved_px: f64, secs: f64, planned_secs: f64, margin_px: f64 },
+}
+
+/// What a finished calibration moved (for the `calibration_done` event).
+#[derive(Clone, Debug, PartialEq, Default, Serialize)]
+pub struct CalReport {
+    pub speed: f64,
+    /// Seconds of guide pulse sent out on each axis (the same again back).
+    pub secs: [f64; 2],
+    /// Pixels the target moved on each axis, as measured.
+    pub moved_px: [f64; 2],
+    /// Predicted displacement of one move from the optics, when known.
+    pub predicted_px: Option<f64>,
+    /// Pixels between where the target was before the first move and after the return (None when it could not be measured).
+    pub residual_px: Option<f64>,
+    pub returned: bool,
+    pub cut_short: bool,
+}
+
+#[derive(Copy, Clone)]
+struct Move {
+    axis: usize,
+    sign: f64,
+    since: Instant,
+    from: Vec2,
+    /// total length of the move, and how much of it has been sent to the mount (as pulses of at most 2.5 s)
+    planned: Duration,
+    issued: Duration,
+    ret: bool,
+}
+
+enum Phase {
+    Init,
+    Moving(Move),
+    Settling { mv: Move, since: Instant, executed: Duration },
+}
+
+/// Moves each axis in turn and measures the image displacement to learn the axis directions, then moves back the same amount
+/// the opposite way so the target ends near where it began (it will not be exact: backlash, drift and the mount's start-up).
 pub struct Calibrator {
     phase: Phase,
     /// Recent positions: the start and end of each move use their median, so one bad frame (shadow, cloud) cannot spoil it.
@@ -416,6 +562,26 @@ pub struct Calibrator {
     pub settle_time: Duration,
     pub speed: f64,
     pub min_move_px: f64,
+    field: Option<CalField>,
+    predicted_px: Option<f64>,
+    started: Option<Instant>,
+    last_step: Option<Instant>,
+    start_pos: Option<Vec2>,
+    executed: [Duration; 2],
+    total_issued: Duration,
+    edge_hits: u8,
+    cut: bool,
+    /// the calibration made from the two moves, handed out once the target is back
+    result: Option<Calibration>,
+    /// a failure to report once the target is back
+    abort: Option<String>,
+    /// moves still to do on the way back: (axis, sign, duration)
+    back: VecDeque<(usize, f64, Duration)>,
+    returning: bool,
+    residual: Option<f64>,
+    events: Vec<CalEvent>,
+    /// length of the guide pulse just handed out (a mount that takes the length in its command is told it)
+    pulse: Option<Duration>,
 }
 
 impl Calibrator {
@@ -425,15 +591,66 @@ impl Calibrator {
             recent: VecDeque::new(),
             init_since: None,
             motion: [None; 2],
-            move_time: Duration::from_secs(4),
+            move_time: DEFAULT_MOVE,
             settle_time: Duration::from_millis(1500),
-            speed: 0.5,
+            speed: DEFAULT_SPEED,
             min_move_px: 5.0,
+            field: None,
+            predicted_px: None,
+            started: None,
+            last_step: None,
+            start_pos: None,
+            executed: [Duration::ZERO; 2],
+            total_issued: Duration::ZERO,
+            edge_hits: 0,
+            cut: false,
+            result: None,
+            abort: None,
+            back: VecDeque::new(),
+            returning: false,
+            residual: None,
+            events: vec![],
+            pulse: None,
         }
     }
 
-    fn cmd(&self, axis: usize) -> GuideCommand {
-        if axis == 0 { GuideCommand { primary: self.speed, secondary: 0.0 } } else { GuideCommand { primary: 0.0, secondary: self.speed } }
+    /// A calibrator that sizes its moves to the picture and stops a move at the frame edge.
+    pub fn for_field(field: CalField) -> Calibrator {
+        let mut c = Calibrator::new();
+        let (speed, time, predicted) = plan_move(Some(&field));
+        c.speed = speed;
+        c.move_time = time;
+        c.predicted_px = predicted;
+        c.field = Some(field);
+        c
+    }
+
+    /// Length of the guide pulse the last `CalAction::Guide` started (`None` for a stop).
+    pub fn pulse_for(&self) -> Option<Duration> {
+        self.pulse
+    }
+
+    /// Events (returning, cut short) since the last call.
+    pub fn take_events(&mut self) -> Vec<CalEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// What was moved, for the event that says the calibration is done.
+    pub fn report(&self) -> CalReport {
+        CalReport {
+            speed: self.speed,
+            secs: [self.executed[0].as_secs_f64(), self.executed[1].as_secs_f64()],
+            moved_px: [self.motion[0].map_or(0.0, |m| m.len()), self.motion[1].map_or(0.0, |m| m.len())],
+            predicted_px: self.predicted_px,
+            residual_px: self.residual,
+            returned: self.returning,
+            cut_short: self.cut,
+        }
+    }
+
+    fn cmd(&self, axis: usize, sign: f64) -> GuideCommand {
+        let v = self.speed * sign;
+        if axis == 0 { GuideCommand { primary: v, secondary: 0.0 } } else { GuideCommand { primary: 0.0, secondary: v } }
     }
 
     /// Coordinate-wise median of the positions of the last `window`; `None` with fewer than 3 samples.
@@ -454,12 +671,97 @@ impl Calibrator {
         Some(Vec2::new(xs[xs.len() / 2], ys[ys.len() / 2]))
     }
 
+    fn stop(&mut self) -> CalAction {
+        self.pulse = None;
+        CalAction::Guide(GuideCommand::STOP)
+    }
+
+    /// Sends the next pulse (at most 2.5 s) of a move; fails when the total would pass the hard cap.
+    fn issue(&mut self, mv: &mut Move) -> CalAction {
+        let chunk = (mv.planned - mv.issued).min(MAX_PULSE_CHUNK);
+        if self.total_issued + chunk > HARD_CAP {
+            self.pulse = None;
+            return CalAction::Failed(format!("calibration stopped: it would have moved the mount for more than {} s in all", HARD_CAP.as_secs()));
+        }
+        self.total_issued += chunk;
+        mv.issued += chunk;
+        self.pulse = Some(chunk);
+        CalAction::Guide(self.cmd(mv.axis, mv.sign))
+    }
+
+    fn begin(&mut self, now: Instant, axis: usize, sign: f64, planned: Duration, from: Vec2, ret: bool) -> CalAction {
+        let mut mv = Move { axis, sign, since: now, from, planned, issued: Duration::ZERO, ret };
+        let a = self.issue(&mut mv);
+        if matches!(a, CalAction::Guide(_)) { self.phase = Phase::Moving(mv); }
+        self.edge_hits = 0;
+        a
+    }
+
+    fn edge_distance(&self, p: Vec2) -> Option<f64> {
+        let f = self.field.filter(|f| f.width > 0.0 && f.height > 0.0)?;
+        Some(p.x.min(p.y).min(f.width - p.x).min(f.height - p.y))
+    }
+
+    /// Ends the calibration with `msg`, first bringing the target back by whatever was moved.
+    fn abort_with(&mut self, now: Instant, msg: String) -> CalAction {
+        self.abort = Some(msg);
+        self.result = None;
+        self.start_return(now)
+    }
+
+    /// Queues the equal and opposite moves (last move first) and starts them; with nothing to undo it ends the calibration.
+    fn start_return(&mut self, now: Instant) -> CalAction {
+        self.back = [1usize, 0].iter().filter(|a| self.executed[**a] > Duration::ZERO).map(|a| (*a, -1.0, self.executed[*a])).collect();
+        self.returning = !self.back.is_empty();
+        if self.returning {
+            let moved = match (self.start_pos, self.recent.back()) { (Some(s), Some((_, p))) => (*p - s).len(), _ => 0.0 };
+            self.events.push(CalEvent::Returning { moved_px: moved, secs: [self.executed[0].as_secs_f64(), self.executed[1].as_secs_f64()], speed: self.speed });
+        }
+        self.next_back(now)
+    }
+
+    fn next_back(&mut self, now: Instant) -> CalAction {
+        match self.back.pop_front() {
+            Some((axis, sign, dur)) => {
+                let from = self.recent.back().map_or(Vec2::default(), |(_, p)| *p);
+                self.begin(now, axis, sign, dur, from, true)
+            }
+            None => self.finish(now),
+        }
+    }
+
+    fn finish(&mut self, now: Instant) -> CalAction {
+        self.pulse = None;
+        self.phase = Phase::Init;
+        self.residual = match (self.start_pos, self.median(now, self.settle_time)) { (Some(s), Some(e)) if self.returning => Some((e - s).len()), _ => None };
+        if let Some(msg) = self.abort.take() {
+            let tail = match self.residual { Some(r) => format!(" The target was moved back to within {r:.0} px of where it started."), None => String::new() };
+            return CalAction::Failed(format!("{msg}{tail}"));
+        }
+        match self.result.take() {
+            Some(c) => CalAction::Done(c),
+            None => CalAction::Failed("calibration ended without a result".into()),
+        }
+    }
+
     pub fn step(&mut self, now: Instant, pos: Vec2) -> CalAction {
+        if !matches!(self.phase, Phase::Init) || self.init_since.is_some() {
+            if self.last_step.is_some_and(|t| now.duration_since(t) > MAX_GAP) {
+                self.pulse = None;
+                return CalAction::Failed(format!("calibration stopped: no measurement for {} s while the mount was being moved", MAX_GAP.as_secs()));
+            }
+            if self.started.is_some_and(|t| now.duration_since(t) > MAX_TOTAL) {
+                self.pulse = None;
+                return CalAction::Failed(format!("calibration stopped: it took more than {} s", MAX_TOTAL.as_secs()));
+            }
+        }
+        self.last_step = Some(now);
+        self.started.get_or_insert(now);
         self.recent.push_back((now, pos));
         while self.recent.front().is_some_and(|(t, _)| now.duration_since(*t) > Duration::from_secs(3)) {
             self.recent.pop_front();
         }
-        match self.phase {
+        match std::mem::replace(&mut self.phase, Phase::Init) {
             Phase::Init => {
                 // look at the Sun for a moment first: the start of the first move is the median of that
                 let since = *self.init_since.get_or_insert(now);
@@ -467,53 +769,77 @@ impl Calibrator {
                     return CalAction::None;
                 }
                 let from = self.median(now, Duration::from_millis(1500)).unwrap_or(pos);
-                self.phase = Phase::Moving { axis: 0, since: now, from, last_cmd: now };
-                CalAction::Guide(self.cmd(0))
+                self.start_pos = Some(from);
+                let planned = self.move_time;
+                self.begin(now, 0, 1.0, planned, from, false)
             }
-            Phase::Moving { axis, since, from, last_cmd } => {
-                if now.duration_since(since) >= self.move_time {
-                    self.phase = Phase::Settling { axis, since: now, from };
-                    CalAction::Guide(GuideCommand::STOP)
-                } else if now.duration_since(last_cmd) >= MAX_PULSE_CHUNK {
-                    // the mount ends a guide command by itself after 3 s: keep the move going, or the motion measured is shorter than assumed
-                    self.phase = Phase::Moving { axis, since, from, last_cmd: now };
-                    CalAction::Guide(self.cmd(axis))
-                } else {
-                    CalAction::None
+            Phase::Moving(mut mv) => {
+                let elapsed = now.duration_since(mv.since);
+                // too near the edge (two frames in a row, and nearer than it began): stop, the move so far is what is measured
+                if !mv.ret {
+                    if let (Some(f), Some(d), Some(d0)) = (self.field, self.edge_distance(pos), self.edge_distance(mv.from)) {
+                        if d < f.edge_margin && d < d0 { self.edge_hits += 1 } else { self.edge_hits = 0 }
+                        if self.edge_hits >= 2 {
+                            let executed = elapsed.min(mv.issued);
+                            self.cut = true;
+                            self.events.push(CalEvent::CutShort { axis: mv.axis, moved_px: (pos - mv.from).len(), secs: executed.as_secs_f64(), planned_secs: mv.planned.as_secs_f64(), margin_px: f.edge_margin });
+                            self.phase = Phase::Settling { mv, since: now, executed };
+                            return self.stop();
+                        }
+                    }
                 }
+                if elapsed >= mv.planned {
+                    self.phase = Phase::Settling { mv, since: now, executed: mv.planned };
+                    return self.stop();
+                }
+                if mv.issued < mv.planned && elapsed >= mv.issued {
+                    // the mount ends a guide command by itself after 3 s: keep the move going, or the motion measured is shorter than assumed
+                    let a = self.issue(&mut mv);
+                    if matches!(a, CalAction::Guide(_)) { self.phase = Phase::Moving(mv); }
+                    return a;
+                }
+                self.phase = Phase::Moving(mv);
+                CalAction::None
             }
-            Phase::Settling { axis, since, from } => {
-                if now.duration_since(since) < self.settle_time {
+            Phase::Settling { mv, since, executed } => {
+                // between the two moves back a short pause is enough (the end of the way back is judged after the full settle)
+                let wait = if mv.ret && !self.back.is_empty() { self.settle_time.min(Duration::from_millis(500)) } else { self.settle_time };
+                if now.duration_since(since) < wait {
+                    self.phase = Phase::Settling { mv, since, executed };
                     return CalAction::None;
                 }
+                self.pulse = None;
+                if mv.ret {
+                    return self.next_back(now);
+                }
+                let axis = mv.axis;
                 let end = self.median(now, self.settle_time).unwrap_or(pos);
-                let d = end - from;
+                let d = end - mv.from;
+                self.executed[axis] = executed;
                 if d.len() < self.min_move_px {
-                    return CalAction::Failed(format!(
-                        "image moved only {:.1}px on axis {} (is sky tracking on and the guide rate adequate?)",
-                        d.len(), axis + 1
-                    ));
+                    let why = if self.cut { "the field is too tight for the default move: the target came near the edge of the frame before the image had moved enough to measure" } else { "is sky tracking on and the guide rate adequate?" };
+                    return self.abort_with(now, format!("image moved only {:.1}px on axis {} ({why})", d.len(), axis + 1));
                 }
                 self.motion[axis] = Some(d);
                 if axis == 0 {
-                    self.phase = Phase::Moving { axis: 1, since: now, from: end, last_cmd: now };
-                    CalAction::Guide(self.cmd(1))
-                } else {
-                    match Calibration::from_motion(self.motion[0].unwrap(), self.motion[1].unwrap(), self.move_time.as_secs_f64(), self.speed) {
-                        Some(c) => {
-                            // RA and Dec are perpendicular on the sky, so on the picture too (a mirror or a rotation does not change that):
-                            // axes far from 90 degrees mean the tracker followed something else while the mount moved (a partial edge, the
-                            // terminator, a cloud edge), and every later pulse would go the wrong way
-                            let dot = c.primary_dir.x * c.secondary_dir.x + c.primary_dir.y * c.secondary_dir.y;
-                            let apart = dot.clamp(-1.0, 1.0).acos().to_degrees();
-                            if (90.0 - apart).abs() > 25.0 || c.rate.iter().any(|r| !(r.is_finite() && *r > 0.0)) {
-                                CalAction::Failed(format!("the two axes came out {apart:.0} degrees apart and they should be near 90: the tracker did not follow one feature while the mount moved. Calibrate on a sharp feature (a crater or the whole disc), not on a partial edge"))
-                            } else {
-                                CalAction::Done(c)
-                            }
+                    let planned = self.move_time;
+                    return self.begin(now, 1, 1.0, planned, end, false);
+                }
+                match Calibration::from_motion_axes(self.motion[0].unwrap(), self.motion[1].unwrap(), [self.executed[0].as_secs_f64(), self.executed[1].as_secs_f64()], self.speed) {
+                    Some(c) => {
+                        // RA and Dec are perpendicular on the sky, so on the picture too (a mirror or a rotation does not change that):
+                        // axes far from 90 degrees mean the tracker followed something else while the mount moved (a partial edge, the
+                        // terminator, a cloud edge), and every later pulse would go the wrong way
+                        let dot = c.primary_dir.x * c.secondary_dir.x + c.primary_dir.y * c.secondary_dir.y;
+                        let apart = dot.clamp(-1.0, 1.0).acos().to_degrees();
+                        if (90.0 - apart).abs() > 25.0 || c.rate.iter().any(|r| !(r.is_finite() && *r > 0.0)) {
+                            self.abort_with(now, format!("the two axes came out {apart:.0} degrees apart and they should be near 90: the tracker did not follow one feature while the mount moved. Calibrate on a sharp feature (a crater or the whole disc), not on a partial edge"))
+                        } else {
+                            self.result = Some(c);
+                            self.start_return(now)
                         }
-                        None => CalAction::Failed("axis directions are parallel; calibration unusable".into()),
                     }
+                    None => self.abort_with(now, "axis directions are parallel; calibration unusable".into()),
                 }
             }
         }
@@ -531,23 +857,31 @@ mod tests {
 
     /// Fake world: the true image position integrates drift + commanded guide motion in 100 ms steps;
     /// measurements add seeing jitter (deterministic pseudo-random, uniform within +-`jitter` px).
-    struct World { t0: Instant, now: Instant, pos: Vec2, cmd: GuideCommand, cmd_age: f64, drift: Vec2, jitter: f64, rng: u64, axes: Option<(Vec2, Vec2)> }
+    struct World { t0: Instant, now: Instant, pos: Vec2, cmd: GuideCommand, cmd_age: f64, drift: Vec2, jitter: f64, rng: u64, axes: Option<(Vec2, Vec2)>, wander: Option<(Vec2, f64, f64)>, pulse_limit: Option<f64> }
     impl World {
         fn new(drift: Vec2, jitter: f64) -> World {
             let t = Instant::now();
-            World { t0: t, now: t, pos: Vec2::new(640.0, 480.0), cmd: GuideCommand::STOP, cmd_age: 0.0, drift, jitter, rng: 0x2545F4914F6CDD1D, axes: None }
+            World { t0: t, now: t, pos: Vec2::new(640.0, 480.0), cmd: GuideCommand::STOP, cmd_age: 0.0, drift, jitter, rng: 0x2545F4914F6CDD1D, axes: None, wander: None, pulse_limit: None }
         }
         fn noise(&mut self) -> f64 {
             self.rng ^= self.rng << 13; self.rng ^= self.rng >> 7; self.rng ^= self.rng << 17;
             ((self.rng >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0) * self.jitter
         }
         /// Sends a command to the mount: it restarts the mount's own 3 s timer.
-        fn issue(&mut self, c: GuideCommand) { self.cmd = c; self.cmd_age = 0.0; }
+        fn issue(&mut self, c: GuideCommand) { self.cmd = c; self.cmd_age = 0.0; self.pulse_limit = None; }
+        /// As `issue`, for a pulse of known length (a mount that takes it in the command ends it by itself).
+        fn issue_for(&mut self, c: GuideCommand, len: Option<Duration>) { self.issue(c); self.pulse_limit = len.map(|d| d.as_secs_f64()); }
         fn tick(&mut self) {
             let (p, q) = self.axes.unwrap_or_else(axis_dirs);
             // like the real mount: a guide command runs for at most 3 s on its own
             self.cmd_age += 0.1;
-            let c = if self.cmd_age > 3.0 { GuideCommand::STOP } else { self.cmd };
+            let over = match self.pulse_limit { Some(l) => self.cmd_age > l.min(3.0) + 0.05, None => self.cmd_age > 3.0 };
+            let c = if over { GuideCommand::STOP } else { self.cmd };
+            if let Some((dir, amp, period)) = self.wander {
+                // a slow periodic motion of the true position (periodic error, polar misalignment): amplitude `amp` px, `period` s
+                let w = std::f64::consts::TAU / period;
+                self.pos = self.pos + dir * (amp * w * (w * self.elapsed()).cos() * 0.1);
+            }
             self.pos = self.pos + (self.drift + p * (c.primary * PX_PER_SIDEREAL) + q * (c.secondary * PX_PER_SIDEREAL)) * 0.1;
             self.now += Duration::from_millis(100);
         }
@@ -591,7 +925,7 @@ mod tests {
         for _ in 0..1000 {
             let m = w.measured();
             match c.step(w.now, m) {
-                CalAction::Guide(g) => w.issue(g),
+                CalAction::Guide(g) => w.issue_for(g, c.pulse_for()),
                 CalAction::Done(cal) => { w.issue(GuideCommand::STOP); return cal; }
                 CalAction::Failed(e) => panic!("{e}"),
                 CalAction::None => {}
@@ -800,6 +1134,273 @@ mod tests {
         }
         assert_eq!(pulses_during_excursion, 0, "the guider chased a passing excursion");
         assert!(moved_back, "a lasting 150 px offset was never corrected");
+    }
+
+    /// The planet scenario of the Saturn session (issue #240): a steady drift of about 1 px/s on the declination axis, seeing of about
+    /// 1 px, and a slow 100 s wander of 15 px on the right-ascension axis. Returns (steady error along the declination axis, RMS error
+    /// along right ascension, worst total error, pulses, diverged), measured over the last 400 s of 900.
+    fn planet_run(params: GuideParams, learned_drift: bool, wander_amp: f64) -> (f64, f64, f64, usize, bool) {
+        let mut w = World::new(Vec2::default(), 0.0);
+        let cal = calibrate(&mut w);
+        let (p, q) = axis_dirs();
+        w.jitter = 1.7; // uniform +-1.7 px: a standard deviation of 1 px
+        w.drift = q * 1.0;
+        w.wander = Some((p, wander_amp, 100.0));
+        let target = w.pos;
+        let mut g = Guider::new(target, cal, params);
+        if learned_drift { g.set_drift(Some(q * 1.0)); }
+        let (mut dec_sum, mut ra_sq, mut n, mut worst, mut pulses, mut diverged) = (0.0, 0.0, 0usize, 0f64, 0usize, false);
+        let start = w.elapsed();
+        while w.elapsed() - start < 900.0 {
+            let m = w.measured();
+            if let Some(c) = g.step(w.now, m) {
+                if c != GuideCommand::STOP { pulses += 1; }
+                w.issue(c);
+            }
+            w.tick();
+            diverged |= g.diverged();
+            if w.elapsed() - start > 500.0 {
+                let e = w.pos - target;
+                dec_sum += e.x * q.x + e.y * q.y;
+                ra_sq += (e.x * p.x + e.y * p.y).powi(2);
+                n += 1;
+                worst = worst.max(e.len());
+            }
+        }
+        (dec_sum / n as f64, (ra_sq / n as f64).sqrt(), worst, pulses, diverged)
+    }
+
+    /// The planet profile against the Sun's tuning on the scenario of the Saturn session. With the drift known (the guider learns it after a
+    /// minute) the Sun's loop leaves the 10 to 12 px offset the session had; the integral term brings it to a few px, the 6 px
+    /// right-ascension dead band sends fewer pulses, and nothing oscillates or diverges. Run with `--nocapture` for the numbers.
+    #[test]
+    fn planet_tuning_removes_the_steady_offset_without_oscillating() {
+        let sun = GuideParams::default();
+        let planet = GuideParams::default().planet();
+        for amp in [0.0, 10.0, 15.0] {
+            let r = |p: GuideParams, known: bool| planet_run(p, known, amp);
+            let (s_k, s_u, p_k, p_u) = (r(sun, true), r(sun, false), r(planet, true), r(planet, false));
+            for (name, v) in [("sun tuning, drift known", s_k), ("sun tuning, drift unknown", s_u), ("planet tuning, drift known", p_k), ("planet tuning, drift unknown", p_u)] {
+                eprintln!("wander {amp:4} px  {name:28} dec offset {:6.2} px  ra rms {:5.2} px  worst {:5.1} px  {:3} pulses  diverged {}", v.0, v.1, v.2, v.3, v.4);
+            }
+            assert!(s_k.0 > 8.0, "the scenario no longer shows the steady offset ({:.1} px)", s_k.0);
+            assert!(p_k.0.abs() < 3.5 && p_u.0.abs() < 3.5, "steady declination offset with the planet tuning: {:.1} / {:.1} px", p_k.0, p_u.0);
+            assert!(p_k.2 < 0.8 * s_k.2.max(15.0) + 5.0 && p_k.2 < 25.0, "worst error {:.1} px", p_k.2);
+            // the wander itself (rms amp/1.41) is reduced, not amplified
+            assert!(p_k.1 <= 0.85 * (amp / 1.414) + 0.5, "ra rms {:.1} px for a wander of {amp} px", p_k.1);
+            assert!(p_k.3 <= s_k.3, "the planet tuning sent more pulses ({} against {})", p_k.3, s_k.3);
+            if amp <= 10.0 { assert!(!p_k.4 && !p_u.4, "the planet tuning tripped the divergence rule on a healthy guider"); }
+        }
+    }
+
+    /// The divergence rule is the same for planets: a mount that moves the wrong way is stopped (the session stopped at 94 px, rightly).
+    #[test]
+    fn planet_tuning_still_stops_on_a_mount_that_moves_the_wrong_way() {
+        let mut w = World::new(Vec2::default(), 1.7);
+        let cal = calibrate(&mut w);
+        let (p, q) = axis_dirs();
+        w.drift = q * 1.0;
+        let mut g = Guider::new(w.pos, cal, GuideParams::default().planet());
+        g.set_drift(Some(q * 1.0));
+        run(&mut w, &mut g, 200.0, 0.0);
+        assert!(!g.diverged());
+        w.axes = Some((p * -1.0, q * -1.0));
+        w.pos = w.pos + Vec2::new(30.0, 25.0);
+        let start = w.elapsed();
+        while w.elapsed() - start < 400.0 && !g.diverged() {
+            let m = w.measured();
+            if let Some(c) = g.step(w.now, m) { w.issue(c); }
+            w.tick();
+        }
+        assert!(g.diverged(), "reversed axes were not noticed with the planet tuning");
+    }
+
+    /// The integral term does not wind up on a large error (a slew, a bad measurement): it only takes small ones.
+    #[test]
+    fn the_integral_term_ignores_large_errors() {
+        let mut w = World::new(Vec2::default(), 0.5);
+        let cal = calibrate(&mut w);
+        let mut g = Guider::new(w.pos, cal, GuideParams::default().planet());
+        let target = g.target;
+        w.pos = w.pos + Vec2::new(60.0, 0.0);
+        run(&mut w, &mut g, 150.0, 0.0);
+        let (_, worst) = run(&mut w, &mut g, 120.0, 120.0);
+        assert!((w.pos - target).len() < 6.0 && worst < 12.0, "still {worst:.1} px off after a 60 px offset was removed");
+    }
+
+    /// Runs a calibration to its end, like the engine does: pulses with their lengths, a stop at the end. Returns the result, the
+    /// calibrator (for its report and events) and the smallest distance of a measured position from the top or left edge.
+    fn calibrate_with(w: &mut World, mut c: Calibrator) -> (Result<Calibration, String>, Calibrator, f64) {
+        let mut worst_edge = f64::MAX;
+        for _ in 0..3000 {
+            let m = w.measured();
+            worst_edge = worst_edge.min(m.x.min(m.y));
+            match c.step(w.now, m) {
+                CalAction::Guide(g) => w.issue_for(g, c.pulse_for()),
+                CalAction::Done(cal) => { w.issue(GuideCommand::STOP); return (Ok(cal), c, worst_edge); }
+                CalAction::Failed(e) => { w.issue(GuideCommand::STOP); return (Err(e), c, worst_edge); }
+                CalAction::None => {}
+            }
+            w.tick();
+        }
+        panic!("calibration never finished");
+    }
+
+    #[test]
+    fn calibration_returns_the_target_near_where_it_started() {
+        // no drift, a little seeing: out and back along the measured axes ends within a few pixels of the start
+        let mut w = World::new(Vec2::default(), 0.5);
+        let start = w.pos;
+        let (cal, c, _) = calibrate_with(&mut w, Calibrator::new());
+        let cal = cal.unwrap();
+        let rep = c.report();
+        assert!(rep.returned && !rep.cut_short);
+        assert!(rep.moved_px.iter().all(|m| *m > 25.0), "{rep:?}");
+        let residual = (w.pos - start).len();
+        assert!(residual < 3.0, "the target ended {residual:.1} px from where it began (moved {:?})", rep.moved_px);
+        assert!(rep.residual_px.unwrap() < 3.0, "{rep:?}");
+        assert!((cal.rate[0] - PX_PER_SIDEREAL).abs() < 1.5);
+        // with the sky drifting, the rest is the drift over the calibration (about 25 s at 0.47 px/s): the guider takes it from there
+        let mut w = World::new(TRACKING_DRIFT, 0.5);
+        let start = w.pos;
+        let (cal, _, _) = calibrate_with(&mut w, Calibrator::new());
+        assert!(cal.is_ok());
+        let residual = (w.pos - start).len();
+        assert!(residual < 0.47 * 30.0 + 3.0, "ended {residual:.1} px away with the drift");
+    }
+
+    #[test]
+    fn the_return_sends_equal_and_opposite_pulses() {
+        let mut w = World::new(Vec2::default(), 0.0);
+        let mut c = Calibrator::new();
+        let mut sent: Vec<(GuideCommand, Duration)> = vec![];
+        for _ in 0..3000 {
+            let m = w.measured();
+            match c.step(w.now, m) {
+                CalAction::Guide(g) => { if let Some(d) = c.pulse_for() { sent.push((g, d)); } w.issue_for(g, c.pulse_for()); }
+                CalAction::Done(_) => break,
+                CalAction::Failed(e) => panic!("{e}"),
+                CalAction::None => {}
+            }
+            w.tick();
+        }
+        let net_primary: f64 = sent.iter().map(|(g, d)| g.primary.signum() * if g.primary != 0.0 { d.as_secs_f64() } else { 0.0 }).sum();
+        let net_secondary: f64 = sent.iter().map(|(g, d)| g.secondary.signum() * if g.secondary != 0.0 { d.as_secs_f64() } else { 0.0 }).sum();
+        assert!(net_primary.abs() < 1e-9 && net_secondary.abs() < 1e-9, "not equal and opposite: {sent:?}");
+        // the default move is 4 s per axis as pulses of 2.5 s and 1.5 s, and the same back
+        let lens: Vec<f64> = sent.iter().map(|(_, d)| d.as_secs_f64()).collect();
+        assert_eq!(lens, vec![2.5, 1.5, 2.5, 1.5, 2.5, 1.5, 2.5, 1.5]);
+        // out on axis 1 then 2, back on axis 2 then 1
+        assert!(sent[0].0.primary > 0.0 && sent[2].0.secondary > 0.0 && sent[4].0.secondary < 0.0 && sent[6].0.primary < 0.0);
+    }
+
+    #[test]
+    fn moves_are_sized_to_the_field() {
+        // the Saturn session: 496 px frame, a 44 px disc, 80 px/s at 1x: the default would carry it 160 px per axis
+        let f = CalField { width: 496.0, height: 496.0, radius: Some(44.0), px_per_sec_1x: Some(80.0), edge_margin: 50.0 };
+        assert!((move_limit_px(&f) - 99.2).abs() < 0.1);
+        let (speed, time, predicted) = plan_move(Some(&f));
+        assert!(predicted.unwrap() <= 99.3, "{predicted:?}");
+        assert!(speed <= 0.5 && time.as_secs_f64() >= 1.0 && time.as_secs_f64() <= 4.0);
+        // a very fast mount on a tiny field: the speed comes down too, never below 0.2x or 1 s
+        let tight = CalField { width: 300.0, height: 300.0, radius: Some(30.0), px_per_sec_1x: Some(200.0), edge_margin: 25.0 };
+        let (speed, time, _) = plan_move(Some(&tight));
+        assert!((0.2..0.5).contains(&speed) && (time.as_secs_f64() - 1.0).abs() < 1e-9, "{speed} {time:?}");
+        // a Sun on a wide frame, or an unknown scale: the default move, unchanged
+        let sun = CalField { width: 1936.0, height: 1096.0, radius: Some(420.0), px_per_sec_1x: Some(14.0), edge_margin: 88.0 };
+        assert_eq!(plan_move(Some(&sun)).0, 0.5);
+        assert_eq!(plan_move(Some(&sun)).1, Duration::from_secs(4));
+        assert_eq!(plan_move(Some(&CalField { px_per_sec_1x: None, ..f })).1, Duration::from_secs(4));
+        assert_eq!(plan_move(None).0, 0.5);
+    }
+
+    #[test]
+    fn a_sized_calibration_keeps_a_small_target_inside_a_small_field() {
+        // a world where the mount is five times as fast as the default move expects (75 px/s at 1x): the default would move 150 px
+        let (p, q) = axis_dirs();
+        let field = CalField { width: 496.0, height: 496.0, radius: Some(44.0), px_per_sec_1x: Some(75.0), edge_margin: 50.0 };
+        let mut w = World::new(Vec2::default(), 0.5);
+        w.axes = Some((p * 5.0, q * 5.0));
+        w.pos = Vec2::new(248.0, 248.0);
+        let start = w.pos;
+        let (cal, c, _) = calibrate_with(&mut w, Calibrator::for_field(field));
+        let cal = cal.unwrap();
+        let rep = c.report();
+        assert!(rep.predicted_px.unwrap() <= 100.0 && rep.moved_px.iter().all(|m| *m <= 110.0), "{rep:?}");
+        assert!(!rep.cut_short);
+        assert!((cal.rate[0] - 75.0).abs() < 5.0 && (cal.rate[1] - 75.0).abs() < 5.0, "{:?}", cal.rate);
+        assert!((cal.primary_dir - p).len() < 0.1);
+        assert!((w.pos - start).len() < 5.0);
+        // and the unsized one on the same mount goes much further
+        let mut w = World::new(Vec2::default(), 0.5);
+        w.axes = Some((p * 5.0, q * 5.0));
+        w.pos = start;
+        let (_, c, _) = calibrate_with(&mut w, Calibrator::new());
+        assert!(c.report().moved_px[0] > 130.0);
+    }
+
+    #[test]
+    fn a_move_toward_the_frame_edge_is_stopped_and_brought_back() {
+        // the sizing is switched off (no optics), so the default move would go 150 px; the edge guard has to catch it
+        let (p, q) = axis_dirs();
+        let field = CalField { width: 496.0, height: 496.0, radius: Some(44.0), px_per_sec_1x: None, edge_margin: 50.0 };
+        let mut w = World::new(Vec2::default(), 0.3);
+        w.axes = Some((p * 5.0, q * 5.0));
+        w.pos = Vec2::new(300.0, 248.0);
+        let start = w.pos;
+        let (cal, mut c, worst_edge) = calibrate_with(&mut w, Calibrator::for_field(field));
+        let events = c.take_events();
+        assert!(events.iter().any(|e| matches!(e, CalEvent::CutShort { .. })), "{events:?}");
+        assert!(events.iter().any(|e| matches!(e, CalEvent::Returning { .. })), "{events:?}");
+        assert!(worst_edge > 20.0, "the target came within {worst_edge:.0} px of the edge");
+        assert!(c.report().cut_short);
+        // the shorter move is still a valid calibration
+        let cal = cal.unwrap();
+        assert!((cal.rate[0] - 75.0).abs() < 8.0, "{:?}", cal.rate);
+        assert!((w.pos - start).len() < 12.0, "ended {:.1} px away", (w.pos - start).len());
+    }
+
+    #[test]
+    fn a_field_too_tight_for_any_move_fails_cleanly_with_the_target_back() {
+        let (p, q) = axis_dirs();
+        let field = CalField { width: 100.0, height: 100.0, radius: Some(10.0), px_per_sec_1x: None, edge_margin: 40.0 };
+        let mut w = World::new(Vec2::default(), 0.0);
+        w.axes = Some((p * 0.4, q * 0.4)); // a slow mount: the part of the move before the edge guard stops it is below what can be measured
+        w.pos = Vec2::new(70.0, 50.0);
+        let start = w.pos;
+        let (cal, _, _) = calibrate_with(&mut w, Calibrator::for_field(field));
+        let e = cal.expect_err("a field this small cannot be calibrated");
+        assert!(e.contains("too tight") || e.contains("moved only"), "{e}");
+        assert!((w.pos - start).len() < 6.0, "left {:.1} px away", (w.pos - start).len());
+    }
+
+    #[test]
+    fn a_calibration_that_would_move_too_long_or_loses_its_measurements_stops() {
+        // total guide time is capped
+        let mut c = Calibrator::new();
+        c.move_time = Duration::from_secs(30);
+        let mut w = World::new(Vec2::default(), 0.0);
+        let mut why = None;
+        for _ in 0..3000 {
+            let m = w.measured();
+            match c.step(w.now, m) {
+                CalAction::Guide(g) => w.issue_for(g, c.pulse_for()),
+                CalAction::Failed(e) => { why = Some(e); break; }
+                CalAction::Done(_) => panic!("finished"),
+                CalAction::None => {}
+            }
+            w.tick();
+        }
+        assert!(why.expect("the cap did not stop it").contains("more than 20 s"));
+        // no measurement for a long time while moving: failed (the engine then stops the mount)
+        let mut c = Calibrator::new();
+        let t = Instant::now();
+        let p = Vec2::new(100.0, 100.0);
+        let mut k = 0;
+        let mut a = CalAction::None;
+        while k < 40 { a = c.step(t + Duration::from_millis(100 * k), p); if matches!(a, CalAction::Guide(_)) { break; } k += 1; }
+        assert!(matches!(a, CalAction::Guide(_)));
+        assert!(matches!(c.step(t + Duration::from_millis(100 * k + 9000), p), CalAction::Failed(_)));
     }
 
     #[test]
