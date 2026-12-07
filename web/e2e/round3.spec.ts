@@ -236,19 +236,132 @@ test.describe('P2c: failures say what to do', () => {
     await req
   })
 
-  test('off target says what to do and the Track tab is not green; locked is', async ({ page }) => {
-    await patchStatus(page, (s) => { tracking(s); s.guiding.state = 'guiding'; s.guiding.calibration = { primary_dir: { x: 1, y: 0 }, secondary_dir: { x: 0, y: 1 } }; s.guiding.error_px = 165.4 })
+  const guiding = (s: any, err: number, radius = 300) => { tracking(s); s.tracking.radius = radius; s.guiding.state = 'guiding'; s.guiding.calibration = { primary_dir: { x: 1, y: 0 }, secondary_dir: { x: 0, y: 1 } }; s.guiding.error_px = err } // eslint-disable-line @typescript-eslint/no-explicit-any
+  /** Moves the page's clock forward, so "for more than 30 s" can be seen without waiting. */
+  const skewClock = async (page: Page) => { await page.addInitScript(() => { const real = Date.now.bind(Date); (window as any).__skew = 0; Date.now = () => real() + (window as any).__skew }) } // eslint-disable-line @typescript-eslint/no-explicit-any
+
+  test('off target is said only after 30 s, then says what to do and the Track tab is not green', async ({ page }) => {
+    await skewClock(page)
+    await patchStatus(page, (s) => guiding(s, 165.4))
     await page.goto('/')
     await tab(page, 'Track')
+    // at first it is just the number beside the steady mark: no warning for a moment of error
+    const hold = page.locator('[data-tour="hold"]')
+    await expect(hold).toContainText('Holding')
+    await expect(hold).toContainText('165.4')
+    await expect(page.getByRole('alert').filter({ hasText: 'Off target' })).toHaveCount(0)
+    await page.evaluate(() => { (window as any).__skew = 31_000 }) // eslint-disable-line @typescript-eslint/no-explicit-any
     await expect(page.getByRole('alert').filter({ hasText: 'Off target by 165 px' })).toContainText('recalibrate')
     await expect(page.getByRole('tab', { name: /^Track/ })).toHaveAttribute('title', /needs attention, off target by 165 px/)
     await expect(page.getByRole('tab', { name: /^Track/ }).locator('.tone-icon.t-ok')).toHaveCount(0)
   })
 
-  test('locked is the one state where the Track tab is ok', async ({ page }) => {
-    await patchStatus(page, (s) => { tracking(s); s.guiding.state = 'guiding'; s.guiding.calibration = { primary_dir: { x: 1, y: 0 }, secondary_dir: { x: 0, y: 1 } }; s.guiding.error_px = 3 })
+  test('holding is one steady green check whatever the error, relative to the size of the target', async ({ page }) => {
+    // Saturn: a planet 40 px in radius sits at 9 to 17 px of error all the time
+    const err = { v: 9 }
+    await page.routeWebSocket(/\/api\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      server.onMessage((m) => { try { const s = JSON.parse(String(m)); guiding(s, err.v, 40); ws.send(JSON.stringify(s)) } catch { ws.send(m) } })
+      ws.onMessage((m) => server.send(m))
+    })
     await page.goto('/')
-    await expect(page.getByRole('tab', { name: /^Track/ })).toHaveAttribute('title', /ready, holding the target/)
+    const trackTab = page.getByRole('tab', { name: /^Track/ })
+    await expect(trackTab).toHaveAttribute('title', /ready, holding the target/)
+    await tab(page, 'Track')
+    const hold = page.locator('[data-tour="hold"]')
+    for (const e of [9, 17, 12, 4]) {
+      err.v = e
+      await expect(hold).toContainText(`${e}.`, { timeout: 10_000 })
+      await expect(hold).toContainText('Holding')
+      await expect(hold).not.toContainText(/Locked|Settling|Off target/)
+      await expect(hold.locator('.tone-icon.t-ok').first()).toBeVisible()
+      await expect(trackTab).toHaveAttribute('title', /ready, holding the target/)
+    }
+  })
+
+  test('a lost target is the one thing that turns the Track tab red', async ({ page }) => {
+    await patchStatus(page, (s) => { guiding(s, 5, 40); s.tracking.lost = true })
+    await page.goto('/')
+    await expect(page.getByRole('tab', { name: /^Track/ })).toHaveAttribute('title', /the target is lost/)
+  })
+
+  test('every status bar message can be dismissed, and comes back when its words change', async ({ page }) => {
+    const msg = { text: 'Sun hidden or unclear (cloud?): holding its last position.' }
+    await page.routeWebSocket(/\/api\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      server.onMessage((m) => { try { const s = JSON.parse(String(m)); s.notices = []; s.error = null; s.tracking = null; s.guiding.held = false; if (msg.text) s.error = msg.text; ws.send(JSON.stringify(s)) } catch { ws.send(m) } })
+      ws.onMessage((m) => server.send(m))
+    })
+    await page.goto('/')
+    await page.evaluate(() => sessionStorage.removeItem('rf.barGone'))
+    await page.reload()
+    await expect(page.locator('.sbar-btn')).toContainText('Sun hidden')
+    await page.locator('.sbar-dismiss').click()
+    await expect(page.locator('.sbar-btn')).toContainText('Ready')
+    await expect(page.locator('.sbar-dismiss')).toHaveCount(0)
+    await page.reload()
+    await expect(page.locator('.sbar-btn')).toContainText('Ready') // still hidden after a reload
+    msg.text = 'The mount stopped answering.' // a new cause: shown again
+    await expect(page.locator('.sbar-btn')).toContainText('The mount stopped answering', { timeout: 10_000 })
+    msg.text = '' // it ends ...
+    await expect(page.locator('.sbar-btn')).toContainText('Ready', { timeout: 10_000 })
+    msg.text = 'Sun hidden or unclear (cloud?): holding its last position.' // ... and happens again: back
+    await expect(page.locator('.sbar-btn')).toContainText('Sun hidden', { timeout: 10_000 })
+  })
+
+  for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) test(`the status bar shows that it opens (${vp.width} px), and every message offers the same Dismiss`, async ({ page }) => {
+    const sent = { notices: false }
+    await page.routeWebSocket(/\/api\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      server.onMessage((m) => { try { const s = JSON.parse(String(m)); s.notices = sent.notices ? [{ id: 1, level: 'warning', text: 'A notice from the server.', at: '12:00:00', acked: false }] : []; s.error = 'Some problem the user should know about.'; ws.send(JSON.stringify(s)) } catch { ws.send(m) } })
+      ws.onMessage((m) => server.send(m))
+    })
+    await page.setViewportSize(vp)
+    await page.goto('/')
+    await page.evaluate(() => sessionStorage.removeItem('rf.barGone'))
+    await page.reload()
+    const btn = page.locator('.sbar-btn')
+    await expect(btn).toContainText('Some problem')
+    await expect(page.locator('.sbar-chev')).toBeVisible()
+    await expect(btn).toHaveAttribute('data-open', 'false')
+    await btn.click()
+    await expect(btn).toHaveAttribute('data-open', 'true')
+    await expect(btn).toHaveAttribute('aria-expanded', 'true')
+    // the opened bar has the same Dismiss link, whatever the message is
+    await expect(page.locator('.sbar-pop').getByRole('button', { name: 'Dismiss' })).toBeVisible()
+    await page.locator('.sbar-pop').getByRole('button', { name: 'Dismiss' }).click()
+    await expect(page.locator('.sbar-btn')).toContainText('Ready')
+    // two messages: a count says so
+    sent.notices = true
+    await expect(page.locator('.sbar-count')).toHaveCount(0) // one message needs no count
+    await expect(page.locator('.sbar-btn')).toContainText('A notice from the server')
+    await page.locator('.sbar-btn').click()
+    await expect(page.locator('.sbar-pop').getByRole('button', { name: 'Dismiss' })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= window.innerHeight + 1)).toBe(true)
+  })
+
+  test('a count on the status bar says how many messages it holds', async ({ page }) => {
+    await page.routeWebSocket(/\/api\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      server.onMessage((m) => { try { const s = JSON.parse(String(m)); s.notices = [{ id: 1, level: 'warning', text: 'A notice from the server.', at: '12:00:00', acked: false }]; s.error = 'Some problem the user should know about.'; ws.send(JSON.stringify(s)) } catch { ws.send(m) } })
+      ws.onMessage((m) => server.send(m))
+    })
+    await page.goto('/')
+    await page.evaluate(() => sessionStorage.removeItem('rf.barGone'))
+    await page.reload()
+    await expect(page.locator('.sbar-count')).toHaveText('2')
+  })
+
+  test('the chip close button is a solid disc with a 44 px tap target', async ({ page }) => {
+    await patchStatus(page, (s) => { s.sun = null; s.tracking = null })
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/')
+    const x = page.locator('.chip-x').first()
+    await expect(x).toBeVisible()
+    const box = (await x.boundingBox())!
+    expect(box.width).toBeGreaterThanOrEqual(44)
+    expect(box.height).toBeGreaterThanOrEqual(44)
+    expect(await x.evaluate((e) => getComputedStyle(e).backgroundImage)).toContain('radial-gradient')
   })
 
   test('a recalibrate that is off says why', async ({ page }) => {
@@ -267,7 +380,7 @@ test.describe('P2c: failures say what to do', () => {
     // the page believes nothing is running, so it offers Start; the engine refuses, and the page adds the hint
     await patchStatus(page, (s) => { s.capture.state = 'idle'; s.capture.paused = false })
     await page.goto('/')
-    await page.getByRole('button', { name: /^Start/ }).click()
+    await page.locator('.quick-rec').click()
     await expect(page.locator('.strip .err')).toContainText('Stop it first (Record tab)')
     await post(page, '/capture/stop')
   })
