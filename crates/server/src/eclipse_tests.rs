@@ -327,7 +327,8 @@ async fn lunar_eclipse_run() {
 #[ignore = "about 2 minutes: run in CI with --ignored; cargo test lunar_eclipse_whole -- --ignored --nocapture"]
 async fn lunar_eclipse_whole() {
     let (h, sky, dir) = start().await;
-    moon_setup(&h).await;
+    // the Moon's apparent size follows the date (perigee to apogee is about 14 %): the simulated Moon is made the size the engine expects today
+    let expected = moon_setup(&h).await;
     h.call(Command::SetControl { id: "sim_phase".into(), value: 0.5 }).await.unwrap();
     tokio::time::sleep(Duration::from_secs(2)).await;
     h.call(Command::StartTracking { mode: "limb".into(), x: None, y: None, radius: None }).await.unwrap();
@@ -339,7 +340,7 @@ async fn lunar_eclipse_whole() {
         if let Some(s) = r.sun {
             let d = dist((s.0, s.1), r.truth);
             assert!(d < 15.0, "at {:.0} s (shadow {:.2}) the outline is {d:.0} px from the Moon\n{}", r.t, r.progress, report(&rows));
-            assert!((s.2 - 314.0).abs() < 25.0, "the outline's radius is {:.0} at {:.0} s\n{}", s.2, r.t, report(&rows));
+            assert!((s.2 - expected).abs() < 0.08 * expected, "the outline's radius is {:.0} (expected {expected:.0}) at {:.0} s\n{}", s.2, r.t, report(&rows));
         } else if r.t > 3.0 {
             panic!("the Moon's outline vanished at {:.0} s\n{}", r.t, report(&rows));
         }
