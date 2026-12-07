@@ -464,8 +464,8 @@ async fn eclipse_rehearsal() {
 /// Sun's place by degrees (the wrong object), and when it is a few arcminutes off the mount's model is corrected and says by how much.
 #[tokio::test]
 async fn a_sync_corrects_the_mounts_idea_of_where_the_sun_is() {
-    let _g = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner()); // both set the simulated mount's pointing, which is global
-    let (h, _sky, dir) = start().await;
+    let _g = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner()); // the solver's answers are global (the mount's pointing is per engine)
+    let (h, sky, dir) = start().await;
     let e = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap_err();
     assert!(e.contains("no mount connected"), "{e}");
     h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
@@ -488,13 +488,13 @@ async fn a_sync_corrects_the_mounts_idea_of_where_the_sun_is() {
     let (ra, dec) = rustflare_tracking::solar::sun_equatorial(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64());
 
     // the mount thinks it points degrees away: the sync goes through anyway and says how far off it was
-    rustflare_mount::simulator::set_sim_pointing(ra + 2.0, dec);
+    rustflare_mount::simulator::set_sim_pointing(&sky, ra + 2.0, dec);
     let r = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap();
     assert!(r["before_arcmin"].as_f64().unwrap() > 600.0, "{r}");
     assert!(r["after_arcmin"].as_f64().unwrap() < 1.0, "{r}");
 
     // a few arcminutes off (0.01 hour of right ascension is 9 arcminutes): corrected, and it says how far off it was
-    rustflare_mount::simulator::set_sim_pointing(ra + 0.01, dec);
+    rustflare_mount::simulator::set_sim_pointing(&sky, ra + 0.01, dec);
     let r = h.call(Command::MountSync { target: "sun".into(), allow_unsynced_clock: true }).await.unwrap();
     let before = r["before_arcmin"].as_f64().unwrap();
     assert!((before - 9.0 * dec.to_radians().cos()).abs() < 1.5, "the model was {before} arcminutes off");
@@ -634,10 +634,10 @@ fn goto_residual_events(dir: &std::path::Path) -> Vec<serde_json::Value> {
 #[tokio::test]
 async fn a_go_to_the_moon_that_stops_short_is_sent_again_and_the_residual_is_logged() {
     let _turn = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-    let (h, _sky, dir) = start().await;
+    let (h, sky, dir) = start().await;
     h.call(Command::SetSite { latitude: 20.0, longitude: 10.0 }).await.unwrap();
     h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
-    rustflare_mount::simulator::set_sim_goto_shortfall(0.05, 0.0); // 0.05 hour is 45 arcminutes of right ascension
+    rustflare_mount::simulator::set_sim_goto_shortfall(&sky, 0.05, 0.0); // 0.05 hour is 45 arcminutes of right ascension
     h.call(Command::MountGoto { target: "moon".into(), allow_unsynced_clock: true, allow_below_horizon: true }).await.unwrap();
     wait_for(&h, 40.0, "the Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true) && m.tracking)).await;
     let t0 = Instant::now();
@@ -658,10 +658,10 @@ async fn a_go_to_the_moon_that_stops_short_is_sent_again_and_the_residual_is_log
 #[tokio::test]
 async fn a_go_to_says_where_it_goes_where_it_was_and_how_far_is_left() {
     let _turn = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-    let (h, _sky, dir) = start().await;
+    let (h, sky, dir) = start().await;
     h.call(Command::SetSite { latitude: 20.0, longitude: 10.0 }).await.unwrap();
     h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
-    rustflare_mount::simulator::set_sim_goto_shortfall(0.05, 0.0);
+    rustflare_mount::simulator::set_sim_goto_shortfall(&sky, 0.05, 0.0);
     h.call(Command::MountGoto { target: "moon".into(), allow_unsynced_clock: true, allow_below_horizon: true }).await.unwrap();
     wait_for(&h, 10.0, "the Go to is reported with its target", |s| s.goto.as_ref().is_some_and(|g| g.distance_deg.is_some())).await;
     let g = h.status.borrow().goto.clone().unwrap();
@@ -688,7 +688,7 @@ async fn a_go_to_says_where_it_goes_where_it_was_and_how_far_is_left() {
 #[tokio::test]
 async fn a_go_to_that_lands_right_or_is_nonsense_is_not_sent_again_and_the_sun_is_left_alone() {
     let _turn = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-    let (h, _sky, dir) = start().await;
+    let (h, sky, dir) = start().await;
     // a site where the Sun is up whatever the time (about eleven in the morning by the Sun now)
     let utc_h = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64() % 86400.0 / 3600.0;
     let lon = (((11.0 - utc_h) * 15.0 + 180.0).rem_euclid(360.0)) - 180.0;
@@ -698,11 +698,11 @@ async fn a_go_to_that_lands_right_or_is_nonsense_is_not_sent_again_and_the_sun_i
     h.call(Command::MountGoto { target: "jupiter".into(), allow_unsynced_clock: true, allow_below_horizon: true }).await.unwrap();
     wait_for(&h, 40.0, "the Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true) && m.tracking)).await;
     // three hours off: more than the limit, so it is not believed and not chased
-    rustflare_mount::simulator::set_sim_goto_shortfall(3.0, 0.0);
+    rustflare_mount::simulator::set_sim_goto_shortfall(&sky, 3.0, 0.0);
     h.call(Command::MountGoto { target: "moon".into(), allow_unsynced_clock: true, allow_below_horizon: true }).await.unwrap();
     wait_for(&h, 40.0, "the second Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true) && m.tracking)).await;
     // the Sun with a shortfall: no look at all
-    rustflare_mount::simulator::set_sim_goto_shortfall(0.05, 0.0);
+    rustflare_mount::simulator::set_sim_goto_shortfall(&sky, 0.05, 0.0);
     h.call(Command::MountGoto { target: "sun".into(), allow_unsynced_clock: true, allow_below_horizon: true }).await.unwrap();
     wait_for(&h, 40.0, "the Sun Go to is done", |s| s.goto.is_none() && s.mount.as_ref().is_some_and(|m| m.slewing != Some(true) && m.tracking)).await;
     let t0 = Instant::now();
@@ -720,7 +720,7 @@ async fn a_go_to_that_lands_right_or_is_nonsense_is_not_sent_again_and_the_sun_i
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// The simulated mount's pointing and its Go to shortfall are process-global: the tests that set them take this lock.
+/// The simulated solver's sky and scale (`platesolve::set_sim_sky`, `set_sim_scale`) are process-global: the tests that set them take this lock.
 static SOLVE_TESTS: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// A plate solve measures the picture's scale, and that is the same suggestion the size of a disc gives: the effective focal length (and so the
@@ -769,7 +769,7 @@ async fn a_solve_measures_the_scale_and_suggests_the_focal_length_the_stars_impl
 #[tokio::test]
 async fn a_solve_reports_the_offset_and_a_sync_after_it_corrects_the_mount() {
     let _g = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
-    let (h, _sky, dir) = start().await;
+    let (h, sky, dir) = start().await;
     // nothing to solve without a picture
     assert!(h.call(Command::PlateSolve { blind: false }).await.unwrap_err().contains("no picture"));
     h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
@@ -789,7 +789,7 @@ async fn a_solve_reports_the_offset_and_a_sync_after_it_corrects_the_mount() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
     let (ra, dec) = rustflare_tracking::solar::sun_equatorial(now);
-    rustflare_mount::simulator::set_sim_pointing(ra + 0.02, dec);
+    rustflare_mount::simulator::set_sim_pointing(&sky, ra + 0.02, dec);
     crate::platesolve::set_sim_sky(Some((ra, dec)));
     h.call(Command::PlateSolve { blind: false }).await.unwrap();
     wait_for(&h, 10.0, "the solve", |s| s.solve.as_ref().is_some_and(|v| v.phase != "solving")).await;
@@ -799,12 +799,12 @@ async fn a_solve_reports_the_offset_and_a_sync_after_it_corrects_the_mount() {
     assert!((solve.offset_arcmin.unwrap() - expect).abs() < 1.5, "offset {:?} expected {expect}", solve.offset_arcmin);
     assert!(!solve.synced && solve.simulated);
     // the mount moves after the picture: the solution no longer says where it points
-    rustflare_mount::simulator::set_sim_pointing(ra + 0.5, dec);
+    rustflare_mount::simulator::set_sim_pointing(&sky, ra + 0.5, dec);
     tokio::time::sleep(Duration::from_millis(500)).await;
     let e = h.call(Command::SolveSync { goto: None, allow_unsynced_clock: true }).await.unwrap_err();
     assert!(e.contains("moved since the picture"), "{e}");
     // solve again with the mount still: the sync corrects it and says how far off it was
-    rustflare_mount::simulator::set_sim_pointing(ra + 0.02, dec);
+    rustflare_mount::simulator::set_sim_pointing(&sky, ra + 0.02, dec);
     tokio::time::sleep(Duration::from_millis(500)).await;
     h.call(Command::PlateSolve { blind: false }).await.unwrap();
     wait_for(&h, 10.0, "the second solve", |s| s.solve.as_ref().is_some_and(|v| v.phase == "solved")).await;

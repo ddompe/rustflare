@@ -6,19 +6,33 @@ use rustflare_core::{Axis, Mount, MountSiteTime, MountState, ParkState, RadPerSe
 static PENDING_CLOCK: std::sync::Mutex<Option<SimClock>> = std::sync::Mutex::new(None);
 
 /// Test hook: where the simulated mount believes it points (a wrong pointing model on purpose), applied the next time it is read.
-static PENDING_POINTING: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+/// Kept per simulated sky (each engine has its own), so a mount of another test running side by side cannot take it.
+static PENDING_POINTING: std::sync::Mutex<Vec<(u64, (f64, f64))>> = std::sync::Mutex::new(Vec::new());
+
+fn set_pending(list: &std::sync::Mutex<Vec<(u64, (f64, f64))>>, sky: &SimSky, v: (f64, f64)) {
+    let mut l = list.lock().unwrap_or_else(|e| e.into_inner());
+    l.retain(|(id, _)| *id != sky.id());
+    l.push((sky.id(), v));
+}
+
+fn take_pending(list: &std::sync::Mutex<Vec<(u64, (f64, f64))>>, sky: &SimSky) -> Option<(f64, f64)> {
+    let mut l = list.lock().unwrap_or_else(|e| e.into_inner());
+    let i = l.iter().position(|(id, _)| *id == sky.id())?;
+    Some(l.remove(i).1)
+}
 
 /// Makes the simulated mount report that it points at (`ra_hours`, `dec_deg`) from now on, so a sync has something to correct.
-pub fn set_sim_pointing(ra_hours: f64, dec_deg: f64) {
-    *PENDING_POINTING.lock().unwrap_or_else(|e| e.into_inner()) = Some((ra_hours, dec_deg));
+/// Only the mount made with this `sky` (the engine's) takes it.
+pub fn set_sim_pointing(sky: &SimSky, ra_hours: f64, dec_deg: f64) {
+    set_pending(&PENDING_POINTING, sky, (ra_hours, dec_deg));
 }
 
 /// Test hook: the next simulated Go to stops short of the target by this much (RA hours, Dec degrees), like a mount that lands off.
-static PENDING_SHORTFALL: std::sync::Mutex<Option<(f64, f64)>> = std::sync::Mutex::new(None);
+static PENDING_SHORTFALL: std::sync::Mutex<Vec<(u64, (f64, f64))>> = std::sync::Mutex::new(Vec::new());
 
 /// Makes the next simulated Go to stop `(dra_hours, ddec_deg)` away from where it was sent; the one after lands exactly.
-pub fn set_sim_goto_shortfall(dra_hours: f64, ddec_deg: f64) {
-    *PENDING_SHORTFALL.lock().unwrap_or_else(|e| e.into_inner()) = Some((dra_hours, ddec_deg));
+pub fn set_sim_goto_shortfall(sky: &SimSky, dra_hours: f64, ddec_deg: f64) {
+    set_pending(&PENDING_SHORTFALL, sky, (dra_hours, ddec_deg));
 }
 
 /// A simulated mount's own site and clock: `time_offset_s` is the mount's clock minus the real one.
@@ -84,7 +98,7 @@ impl Mount for SimMount {
     }
 
     fn equatorial(&mut self) -> Result<Option<(f64, f64)>> {
-        if let Some(p) = PENDING_POINTING.lock().unwrap_or_else(|e| e.into_inner()).take() { self.pointing = p; }
+        if let Some(p) = take_pending(&PENDING_POINTING, &self.sky) { self.pointing = p; }
         Ok(Some(self.pointing))
     }
 
@@ -97,7 +111,7 @@ impl Mount for SimMount {
     fn can_sync(&self) -> bool { true }
 
     fn goto_equatorial(&mut self, ra: f64, dec: f64) -> Result<()> {
-        let (sr, sd) = PENDING_SHORTFALL.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or((0.0, 0.0));
+        let (sr, sd) = take_pending(&PENDING_SHORTFALL, &self.sky).unwrap_or((0.0, 0.0));
         self.pointing = (ra + sr, dec + sd);
         self.at_home = false;
         self.goto_until = Some(std::time::Instant::now() + std::time::Duration::from_secs(3));
