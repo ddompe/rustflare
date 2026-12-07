@@ -2516,6 +2516,15 @@
               "null"
             ]
           },
+          "limit_seconds": {
+            "description": "While solving: the seconds the solver is given before it gives up.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "message": {
             "type": "string"
           },
@@ -2528,7 +2537,7 @@
             ]
           },
           "phase": {
-            "description": "\"solving\", \"solved\" or \"failed\".",
+            "description": "\"solving\", \"solved\", \"failed\" or \"cancelled\" (the user pressed Cancel).",
             "type": "string"
           },
           "ra_hours": {
@@ -2561,6 +2570,7 @@
             ]
           },
           "seconds": {
+            "description": "While solving: the seconds since it started (updated every second); after: how long it took.",
             "format": "double",
             "type": [
               "number",
@@ -3164,7 +3174,7 @@
   "info": {
     "description": "The recorder, mount, tracker and guider of a RustFlare Pi. JSON over HTTP; errors are 400 {\"error\": \"...\"}. The web page uses only this API. This is an access-controlled LAN service, not an internet service: set a password (and HTTPS) before giving anything outside your network access to it. Every operation carries a safety tag (`x-safety`, the first of its `tags`): an agent can be allowed `read` and `debug` freely and asked to confirm the rest. The state an agent reads most is `GET /api/status` (schema `Status`).",
     "title": "RustFlare API",
-    "version": "0.16.0"
+    "version": "0.17.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -4743,6 +4753,48 @@
           }
         },
         "summary": "Test hook (simulated camera only): what the power readings say.",
+        "tags": [
+          "test"
+        ],
+        "x-safety": "test"
+      }
+    },
+    "/api/debug/sim-solve-delay": {
+      "put": {
+        "description": "Body `{\"seconds\": 5}`; 0 answers at once. Simulated camera only.",
+        "operationId": "put_api_debug_sim_solve_delay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Test hook: how many seconds the simulated plate solve takes, so Cancel can be tried.",
         "tags": [
           "test"
         ],
@@ -7182,6 +7234,48 @@
           }
         },
         "summary": "Plate solves the picture on the screen in the background; moves nothing.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/solve/cancel": {
+      "post": {
+        "description": "Plate solve: cancel. Stops `solve-field` and everything it started within a fraction of a second, removes its temporary files and leaves `status.solve.phase` \"cancelled\" (not \"failed\"). Refused with an error when no solve is running. While solving, `status.solve.seconds` counts the seconds since it started and `status.solve.limit_seconds` is the time the solver is given (120).",
+        "operationId": "post_api_solve_cancel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Stops the plate solve that is running (the solver program is killed, its files removed).",
         "tags": [
           "session"
         ],

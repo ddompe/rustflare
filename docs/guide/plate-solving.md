@@ -48,6 +48,8 @@ The limit is the **stars in the picture**, not the program. Tested on the Pi wit
 2. Tap **Plate solve** on the picture. Choose **Solve**. After a few seconds the card says where the picture points and how far the mount is from that.
 3. **Sync** tells the mount where it really is (a confirmation says by how much its model changes; it moves nothing). **Sync and go to the Moon** (or a planet, chosen in the list) does that, then a Go to: the mount **moves**, and the confirmation says so.
 
+While it solves, the card counts the seconds against the limit (for example *Solving… 12 s of 120 s*) and has a **Cancel** button that stops the solver at once. A cancelled solve says *Cancelled* and is not a failure; press **Solve** to try again (a longer exposure, or the focal length checked). In **Video** mode the **Solve** button is greyed with the reason written under it: the live picture is a short exposure that rarely shows enough stars, so choose **Still** and press **Expose** first.
+
 A solution is good for 15 minutes and only while the mount has not moved since the picture was taken. After a sync, solve again before the next one.
 
 If it fails, the card says why: *only N stars* (lengthen the exposure), *did not match* (check the focal length in the optical setup, and that the index files for this picture size are installed), or no answer in two minutes.

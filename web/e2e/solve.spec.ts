@@ -10,6 +10,15 @@ const noonSite = () => {
   return { latitude: 20, longitude: (((11 - utcH) * 15 + 180) % 360 + 360) % 360 - 180 }
 }
 
+/** One Still exposure is on the screen (the picture a solve uses): exposes until the server says there is one. */
+async function expectStill(page: Page) {
+  await expect.poll(async () => {
+    const cam = ((await (await page.request.get('/api/status')).json()) as { camera: { manual_exposure: boolean; exposing: boolean; picture_ready: boolean } }).camera
+    if (cam.manual_exposure && !cam.exposing) await page.request.post('/api/camera/expose')
+    return cam.manual_exposure && cam.picture_ready
+  }, { timeout: 20_000 }).toBe(true)
+}
+
 test.describe('Plate solve on the picture', () => {
   test.beforeEach(async ({ page }) => {
     await resetSimulators(page)
@@ -17,6 +26,10 @@ test.describe('Plate solve on the picture', () => {
     await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } })
     await page.request.put('/api/profile', { data: { id: 'moon' } })
     await page.request.post('/api/mount/connect', { data: { driver: 'simulator' } })
+    // a solve needs a Still picture: this browser is in Still mode (it tells the server so) and one exposure has been taken
+    await page.addInitScript(() => localStorage.setItem('rf.exposureMode', 'long'))
+    await page.request.put('/api/camera/manual-exposure', { data: { enabled: true } })
+    await expectStill(page)
   })
   test.afterEach(async ({ page }) => {
     await page.request.put('/api/profile', { data: { id: 'sun_ha' } })
@@ -97,6 +110,52 @@ test.describe('Plate solve on the picture', () => {
     await card.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click()
     await page.request.put('/api/profile', { data: { id: 'sun_ha' } })
     await expect(page.getByTestId('solve-open')).toHaveCount(0, { timeout: 10_000 })
+  })
+
+  test('in Video mode the button is greyed with the reason; Still and Expose enable it', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.request.put('/api/camera/manual-exposure', { data: { enabled: false } })
+    await page.addInitScript(() => localStorage.setItem('rf.exposureMode', 'video'))
+    await page.goto('/')
+    await page.getByTestId('solve-open').click()
+    const card = page.getByRole('dialog', { name: 'Plate solve' })
+    const solve = card.getByRole('button', { name: /^Solve( again)?$/ })
+    await expect(solve).toBeDisabled()
+    await expect(card.getByRole('note')).toContainText('Use Still and Expose first')
+    // the API does not refuse, it says what to expect
+    const r = await page.request.post('/api/solve')
+    expect(((await r.json()) as { warning?: string }).warning).toContain('Still')
+    await expect.poll(async () => (await status(page)).solve?.phase, { timeout: 15_000 }).toBe('solved')
+    // the switch to Still enables it (the server's mode is what counts, so a reload or another viewer sees the same)
+    await page.getByRole('radiogroup', { name: 'Exposure mode' }).getByRole('radio', { name: 'Still' }).click()
+    await expectStill(page)
+    await expect(solve).toBeEnabled({ timeout: 15_000 })
+    await expect(card.getByRole('note').filter({ hasText: 'Use Still and Expose first' })).toHaveCount(0)
+  })
+
+  test('while it solves the card counts the seconds against the limit, and Cancel stops it', async ({ page }) => {
+    test.setTimeout(60_000)
+    await page.request.put('/api/debug/sim-solve-delay', { data: { seconds: 30 } })
+    try {
+      await page.goto('/')
+      await page.getByTestId('solve-open').click()
+      const card = page.getByRole('dialog', { name: 'Plate solve' })
+      const solve = card.getByRole('button', { name: /^Solve( again)?$/ })
+      await expect(solve).toBeEnabled({ timeout: 15_000 })
+      await solve.click()
+      await expect(card).toContainText(/Solving… [1-9]\d* s of 120 s/, { timeout: 15_000 })
+      await card.getByRole('button', { name: 'Cancel', exact: true }).click()
+      await expect(card).toContainText('Cancelled', { timeout: 10_000 })
+      expect((await status(page)).solve?.phase).toBe('cancelled')
+      await expect(solve).toBeEnabled()
+      // a cancelled solve is not an error, and the next one works
+      await expect(card.getByRole('alert')).toHaveCount(0)
+      await page.request.put('/api/debug/sim-solve-delay', { data: { seconds: 0 } })
+      await solve.click()
+      await expect(card).toContainText('Solved in', { timeout: 15_000 })
+    } finally {
+      await page.request.put('/api/debug/sim-solve-delay', { data: { seconds: 0 } })
+    }
   })
 
   test('More has the plate solving settings: the longest focal length and the storage give a plan', async ({ page }) => {

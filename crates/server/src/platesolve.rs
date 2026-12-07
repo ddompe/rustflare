@@ -8,6 +8,7 @@
 use rustflare_core::{Frame, PixelFormat};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -185,16 +186,48 @@ static SIM_SCALE: Mutex<Option<f64>> = Mutex::new(None);
 pub fn set_sim_scale(scale: Option<f64>) { *SIM_SCALE.lock().unwrap_or_else(|e| e.into_inner()) = scale; }
 pub fn sim_scale() -> Option<f64> { *SIM_SCALE.lock().unwrap_or_else(|e| e.into_inner()) }
 
+/// How long the simulated solve takes (milliseconds), so a test can press Cancel while it runs. Zero: it answers at once.
+static SIM_DELAY_MS: Mutex<u64> = Mutex::new(0);
+pub fn set_sim_delay_ms(ms: u64) { *SIM_DELAY_MS.lock().unwrap_or_else(|e| e.into_inner()) = ms; }
+pub fn sim_delay() -> Duration { Duration::from_millis(*SIM_DELAY_MS.lock().unwrap_or_else(|e| e.into_inner())) }
+
+/// The error a solve ends with when `cancel` was set: the engine shows it as "cancelled", not as a failure.
+pub const CANCELLED: &str = "cancelled";
+
+/// Waits `delay` (the simulated solve) and says whether `cancel` was set meanwhile.
+pub fn sim_wait(delay: Duration, cancel: &AtomicBool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < delay {
+        if cancel.load(Ordering::Relaxed) { return true; }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    cancel.load(Ordering::Relaxed)
+}
+
 pub fn sim_sky() -> Option<(f64, f64)> {
     *SIM_SKY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn clean_workdir(workdir: &Path) {
+    for ext in ["fits", "axy", "solved", "wcs", "match", "rdls", "corr"] { let _ = std::fs::remove_file(workdir.join(format!("solve.{ext}"))); }
+}
+
+/// Stops the solver and what it started (`solve-field` runs `astrometry-engine` and others): it leads a process group of its own.
+fn kill_solver(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    // SAFETY: killpg only sends a signal to the group the child leads (made by `process_group(0)` when it was started)
+    unsafe { libc::killpg(child.id() as i32, libc::SIGKILL); }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
 /// Runs `solve-field` on `frame`. Blocks for up to `req.timeout`: call it from a thread of its own. `workdir` is a folder for the small files it writes.
-pub fn solve(solver: &Path, frame: &Frame, req: &Request, workdir: &Path) -> Result<Solution, String> {
+/// Setting `cancel` stops the solver within a fraction of a second, removes its files and answers `Err(CANCELLED)`.
+pub fn solve(solver: &Path, frame: &Frame, req: &Request, workdir: &Path, cancel: &AtomicBool) -> Result<Solution, String> {
     std::fs::create_dir_all(workdir).map_err(|e| format!("cannot write the picture for the solver: {e}"))?;
     let mono = mono_for_solving(frame);
     let fits = workdir.join("solve.fits");
-    for ext in ["axy", "solved", "wcs", "match", "rdls", "corr"] { let _ = std::fs::remove_file(workdir.join(format!("solve.{ext}"))); }
+    clean_workdir(workdir);
     rustflare_capture::fits::write_fits(&fits, &mono, &rustflare_capture::fits::FitsMeta::default()).map_err(|e| format!("cannot write the picture for the solver: {e}"))?;
     let mut cmd = Command::new(solver);
     cmd.args(["--no-plots", "--overwrite", "-N", "none", "--new-fits", "none", "--corr", "none", "--match", "none", "--rdls", "none", "--index-xyls", "none"])
@@ -207,6 +240,8 @@ pub fn solve(solver: &Path, frame: &Frame, req: &Request, workdir: &Path) -> Res
     if let Some((ra, dec)) = req.hint {
         cmd.arg("--ra").arg(format!("{:.5}", ra * 15.0)).arg("--dec").arg(format!("{dec:.5}")).arg("--radius").arg(format!("{:.1}", req.radius_deg.clamp(0.2, 30.0)));
     }
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     cmd.arg(&fits).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("cannot run the solver {}: {e}", solver.display()))?;
     // read the output on threads of their own so a full pipe cannot stop the solver
@@ -218,9 +253,13 @@ pub fn solve(solver: &Path, frame: &Frame, req: &Request, workdir: &Path) -> Res
     loop {
         match child.try_wait() {
             Ok(Some(_)) => break,
+            Ok(None) if cancel.load(Ordering::Relaxed) => {
+                kill_solver(&mut child);
+                clean_workdir(workdir);
+                return Err(CANCELLED.into());
+            }
             Ok(None) if started.elapsed() > req.timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
+                kill_solver(&mut child);
                 return Err(format!("the solver gave no answer in {} seconds (check the mount's position and the focal length)", req.timeout.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
@@ -305,18 +344,28 @@ mod tests {
         let frame = Frame::new(4, 4, PixelFormat::Mono16, vec![0; 32]);
         let work = dir.join("work");
         let req = Request { hint: Some((12.6667, 10.0)), scale_arcsec_px: Some(0.554), radius_deg: 3.0, timeout: Duration::from_secs(10), config: Some(dir.join("cfg")) };
-        let s = solve(&script, &frame, &req, &work).unwrap();
+        let s = solve(&script, &frame, &req, &work, &AtomicBool::new(false)).unwrap();
         assert_eq!(s.stars, Some(18));
         assert_eq!(s.wcs.as_ref().map(|w| (w.crval, w.cd[0])), Some(((190.0, 10.0), -1.0e-4)), "the solver's WCS file is picked up");
         let args = std::fs::read_to_string(dir.join("args")).unwrap();
         assert!(args.contains("--scale-low 0.4875") && args.contains("--scale-high 0.6205") && args.contains("--ra 190.00050") && args.contains("--dec 10.00000") && args.contains("--radius 3.0") && args.contains("--config") && args.contains("--no-plots"), "{args}");
         // one that never answers
         std::fs::write(&script, "#!/bin/sh\nsleep 30\n").unwrap();
-        let e = solve(&script, &frame, &Request { timeout: Duration::from_millis(600), ..req.clone() }, &work).unwrap_err();
+        let e = solve(&script, &frame, &Request { timeout: Duration::from_millis(600), ..req.clone() }, &work, &AtomicBool::new(false)).unwrap_err();
         assert!(e.contains("no answer"), "{e}");
+        // Cancel: the solver is killed (with what it started), its files are removed, and the answer is "cancelled"
+        std::fs::write(&script, format!("#!/bin/sh\n(sleep 30; echo x > \"{0}/orphan\") &\nsleep 30\n", dir.display())).unwrap();
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let c2 = cancel.clone();
+        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(500)); c2.store(true, Ordering::Relaxed); });
+        let t = Instant::now();
+        let e = solve(&script, &frame, &Request { timeout: Duration::from_secs(20), ..req.clone() }, &work, &cancel).unwrap_err();
+        assert_eq!(e, CANCELLED);
+        assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
+        assert!(!work.join("solve.fits").exists(), "the picture written for the solver is removed");
         // one that finds too few stars
         std::fs::write(&script, "#!/bin/sh\necho 'simplexy: found 2 sources.'\n").unwrap();
-        let e = solve(&script, &frame, &Request { timeout: Duration::from_secs(10), ..req }, &work).unwrap_err();
+        let e = solve(&script, &frame, &Request { timeout: Duration::from_secs(10), ..req }, &work, &AtomicBool::new(false)).unwrap_err();
         assert!(e.contains("only 2 stars"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -817,3 +817,27 @@ async fn a_solve_reports_the_offset_and_a_sync_after_it_corrects_the_mount() {
     crate::platesolve::set_sim_sky(None);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// Cancel stops a running solve, counts the seconds while it runs, and leaves the engine ready for the next one.
+#[tokio::test]
+async fn a_solve_can_be_cancelled_and_counts_its_seconds() {
+    let _g = SOLVE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let (h, _sky, dir) = start().await;
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "moon".into() }).await.unwrap();
+    wait_for(&h, 15.0, "a picture", |s| s.camera.as_ref().is_some_and(|c| c.width > 0) && s.solver.ready).await;
+    assert!(h.call(Command::SolveCancel).await.unwrap_err().contains("no solve is running"));
+    h.call(Command::SimSolveDelay { seconds: 30.0 }).await.unwrap();
+    let r = h.call(Command::PlateSolve { blind: false }).await.unwrap();
+    assert!(r["warning"].as_str().unwrap().contains("Still"), "Video mode: the call is allowed, the answer says what to expect: {r}");
+    wait_for(&h, 5.0, "the seconds count", |s| s.solve.as_ref().is_some_and(|v| v.phase == "solving" && v.seconds.is_some_and(|t| t >= 1.0))).await;
+    assert_eq!(h.status.borrow().solve.as_ref().unwrap().limit_seconds, Some(120));
+    h.call(Command::SolveCancel).await.unwrap();
+    wait_for(&h, 5.0, "cancelled", |s| s.solve.as_ref().is_some_and(|v| v.phase == "cancelled")).await;
+    // a clean state: another solve runs and answers
+    h.call(Command::SimSolveDelay { seconds: 0.0 }).await.unwrap();
+    h.call(Command::PlateSolve { blind: false }).await.unwrap();
+    wait_for(&h, 10.0, "the solve", |s| s.solve.as_ref().is_some_and(|v| v.phase == "solved")).await;
+    let _ = std::fs::remove_dir_all(dir);
+}
