@@ -1789,7 +1789,7 @@ impl Engine {
                             f.cal_gen = self.cal_generation;
                             f.phase = "recalibrating";
                             self.status.guiding.error_px = None;
-                            self.guide = GuideState::Calibrating(Calibrator::new());
+                            self.guide = GuideState::Calibrating(self.new_calibrator());
                             return;
                         }
                         let tail = if f.was_guiding { ", recalibrated and guiding" } else { " and held" };
@@ -2978,7 +2978,7 @@ impl Engine {
             }
             Command::Calibrate => {
                 self.require_ready_to_guide(false)?;
-                self.guide = GuideState::Calibrating(Calibrator::new());
+                self.guide = GuideState::Calibrating(self.new_calibrator());
                 Ok(json!({}))
             }
             Command::StartGuiding { center } => {
@@ -4727,6 +4727,18 @@ impl Engine {
         self.status.perf.frame_ms = ema(self.status.perf.frame_ms, t_frame.elapsed().as_secs_f64() * 1000.0);
     }
 
+    /// A calibrator sized to the picture: the frame, the tracked radius and the optics' expected image speed (issue #246).
+    fn new_calibrator(&self) -> Calibrator {
+        let Some(f) = self.last_frame.as_ref() else { return Calibrator::new() };
+        let (w, h) = (f.width as f64, f.height as f64);
+        let radius = self.tracker.as_ref().and_then(|t| t.position().radius).filter(|r| *r > 0.0).or_else(|| self.radius_hint());
+        // the sidereal rate is 15.04 arcsec/s; the plate scale says how many pixels that is
+        let px_per_sec_1x = self.status.optics.scale_arcsec_per_px.filter(|s| *s > 0.0).map(|s| 15.041 / s);
+        let min_dim = w.min(h);
+        let margin = if self.status.profile == "planet" { radius.map_or(0.08 * min_dim, |r| (r * 1.15).clamp(0.08 * min_dim, 0.3 * min_dim)) } else { 0.08 * min_dim };
+        Calibrator::for_field(CalField { width: w, height: h, radius, px_per_sec_1x, edge_margin: margin })
+    }
+
     /// Feeds the one Sun model with a measurement (or `None`) and publishes its estimate. A cloud, a shadow or an eclipse makes
     /// a measurement jump or vanish, and nothing downstream may follow that: it gets the model's prediction, corrected only by
     /// measurements that agree with it.
@@ -4736,6 +4748,7 @@ impl Engine {
     /// need them set by hand (an optical setup with a known scale is needed; without one the pixel values stand).
     fn effective_guide_params(&self) -> GuideParams {
         let mut p = self.guide_params;
+        if self.status.profile == "planet" { p = p.planet(); }
         if let Some(scale) = self.status.optics.scale_arcsec_per_px.filter(|s| *s > 0.0) {
             // a planet's centre is measured far more exactly than the Sun's edge, so its floor is lower (issue #154)
             let floor_arcsec = if self.status.profile == "planet" { PLANET_DEADBAND_ARCSEC } else { 2.5 };
@@ -5235,7 +5248,9 @@ impl Engine {
             "cam": { "fps": self.fps_ema, "mean": frame.mean_fraction(), "sat": frame.saturated_fraction(), "w": frame.width, "h": frame.height, "exposure_us": ctl(CTRL_EXPOSURE_US), "gain": ctl("gain") },
             "sun": self.status.sun.as_ref().map(|s| json!({ "x": s.pos.x, "y": s.pos.y, "r": s.radius, "partial": s.partial, "fit_rms": s.fit_rms })),
             "track": self.status.tracking.as_ref().map(|t| json!({ "mode": t.mode, "x": t.x, "y": t.y, "lost": t.lost })),
-            "guide": { "state": match &self.guide { GuideState::Off => "off", GuideState::Calibrating(_) => "calibrating", GuideState::Guiding(_) => "guiding" }, "error_px": self.status.guiding.error_px },
+            // the tracker's own position and radius (what the guider is fed), and where the guider wants it: kept while a recording runs
+            "tracker": self.tracker.as_ref().map(|t| { let p = t.position(); json!({ "x": p.pos.x, "y": p.pos.y, "r": p.radius }) }),
+            "guide": { "state": match &self.guide { GuideState::Off => "off", GuideState::Calibrating(_) => "calibrating", GuideState::Guiding(_) => "guiding" }, "error_px": self.status.guiding.error_px, "target": self.status.guiding.target },
             "mount": self.status.mount.as_ref().map(|m| json!({ "tracking": m.tracking, "slewing": m.slewing })),
             "capture": self.status.capture.state,
             // for the post-mortem of an eclipse: what we believed, the Moon model, the darkness rule and the mode
@@ -5290,29 +5305,44 @@ impl Engine {
                     }
                 }
             }
-            GuideState::Calibrating(c) => match (if let GuideInput::Pos(pos) = input { c.step(now, pos) } else { CalAction::None }) {
-                CalAction::None => {}
-                CalAction::Guide(g) => cmd = Some(g),
-                CalAction::Done(cal) => {
-                    self.event("calibration_done", json!(cal));
-                    self.calibration = Some(cal);
-                    self.cal_restored_from = None;
-                    self.cal_generation += 1;
-                    if let Some(ctx) = self.cal_context() {
-                        let now = chrono::Utc::now().timestamp();
-                        if let Err(e) = crate::calstore::save(self.storage.config_file(), &ctx, &cal, now) { log::warn!("the guiding calibration was not saved: {e}"); }
-                        self.cal_restore_tried = Some(ctx);
+            GuideState::Calibrating(c) => {
+                let action = if let GuideInput::Pos(pos) = input { c.step(now, pos) } else { CalAction::None };
+                let (cal_events, report) = (c.take_events(), c.report());
+                for ev in cal_events {
+                    match ev {
+                        CalEvent::Returning { moved_px, secs, speed } => self.event("calibration_returning", json!({ "moved_px": moved_px, "secs": secs, "speed": speed })),
+                        CalEvent::CutShort { axis, moved_px, secs, planned_secs, margin_px } => {
+                            self.event("calibration_cut_short", json!({ "axis": axis + 1, "moved_px": moved_px, "secs": secs, "planned_secs": planned_secs, "margin_px": margin_px }));
+                            self.notice("warning", format!("The field is too tight for the default calibration move: the target came within {margin_px:.0} px of the edge after {moved_px:.0} px on axis {}, so the move was stopped after {secs:.1} s (planned {planned_secs:.1} s) and is being brought back. The calibration uses the shorter move; a wider field (lower binning, a shorter focal length) gives a better one.", axis + 1));
+                        }
                     }
-                    self.guide = GuideState::Off;
-                    cmd = Some(GuideCommand::STOP);
                 }
-                CalAction::Failed(msg) => {
-                    self.event("calibration_failed", json!({ "why": msg.to_string() }));
-                    failure = Some(format!("calibration failed: {msg}"));
-                    self.guide = GuideState::Off;
-                    cmd = Some(GuideCommand::STOP);
+                match action {
+                    CalAction::None => {}
+                    CalAction::Guide(g) => cmd = Some(g),
+                    CalAction::Done(cal) => {
+                        let mut ev = serde_json::to_value(cal).unwrap_or(json!({}));
+                        if let (Some(o), Ok(Value::Object(r))) = (ev.as_object_mut(), serde_json::to_value(&report)) { o.extend(r); }
+                        self.event("calibration_done", ev);
+                        self.calibration = Some(cal);
+                        self.cal_restored_from = None;
+                        self.cal_generation += 1;
+                        if let Some(ctx) = self.cal_context() {
+                            let now = chrono::Utc::now().timestamp();
+                            if let Err(e) = crate::calstore::save(self.storage.config_file(), &ctx, &cal, now) { log::warn!("the guiding calibration was not saved: {e}"); }
+                            self.cal_restore_tried = Some(ctx);
+                        }
+                        self.guide = GuideState::Off;
+                        cmd = Some(GuideCommand::STOP);
+                    }
+                    CalAction::Failed(msg) => {
+                        self.event("calibration_failed", json!({ "why": msg.to_string(), "moved_px": report.moved_px, "secs": report.secs, "returned": report.returned, "residual_px": report.residual_px }));
+                        failure = Some(format!("calibration failed: {msg}"));
+                        self.guide = GuideState::Off;
+                        cmd = Some(GuideCommand::STOP);
+                    }
                 }
-            },
+            }
         }
         if diverged {
             self.event("guiding_diverged", json!({}));
@@ -5328,7 +5358,7 @@ impl Engine {
             if !self.pulsing { self.pulse_settle_until = now + Duration::from_millis(1500); }
             self.slog.note_pulse(c.primary, c.secondary);
             // a pulse the guider just started has a length: a mount that takes it in the command (the HAE69C) ends the pulse itself
-            let pulse_for = if c != GuideCommand::STOP { if let GuideState::Guiding(g) = &self.guide { g.pulse_remaining(now) } else { None } } else { None };
+            let pulse_for = if c != GuideCommand::STOP { match &self.guide { GuideState::Guiding(g) => g.pulse_remaining(now), GuideState::Calibrating(cal) => cal.pulse_for(), _ => None } } else { None };
             let r = match self.mount.as_mut() {
                 Some(m) => match pulse_for {
                     Some(d) if d > Duration::ZERO => m.guide_for(RadPerSec(c.primary * SIDEREAL_RATE.0), RadPerSec(c.secondary * SIDEREAL_RATE.0), d).map_err(s),
@@ -7393,5 +7423,94 @@ mod power_tests {
         h.call(Command::CloseCamera).await.unwrap();
         assert!(h.call(hw(true, true)).await.unwrap_err().contains("simulated camera"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod calibration_return_tests {
+    use super::*;
+    use rustflare_core::sim::SimSky;
+
+    fn jsonl_files(dir: &std::path::Path, want: &dyn Fn(&str) -> bool) -> Vec<PathBuf> {
+        fn find(d: &std::path::Path, want: &dyn Fn(&str) -> bool, out: &mut Vec<PathBuf>) {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() { find(&p, want, out) } else if p.file_name().is_some_and(|n| want(&n.to_string_lossy())) { out.push(p) }
+            }
+        }
+        let mut files = Vec::new();
+        find(dir, want, &mut files);
+        files
+    }
+
+    fn lines_of(files: Vec<PathBuf>) -> Vec<Value> {
+        files.iter().filter_map(|f| std::fs::read_to_string(f).ok()).flat_map(|t| t.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).collect::<Vec<_>>()).collect()
+    }
+
+    fn events_named(dir: &std::path::Path, name: &str) -> Vec<Value> {
+        lines_of(jsonl_files(dir, &|n| n == "events.jsonl")).into_iter().filter(|v| v["event"] == name).collect()
+    }
+
+    fn session_lines(dir: &std::path::Path) -> Vec<Value> {
+        lines_of(jsonl_files(dir, &|n| n.starts_with("session_") && n.ends_with(".jsonl")))
+    }
+
+    async fn until<F: Fn(&Status) -> bool>(h: &Handle, secs: f64, what: &str, f: F) {
+        let t0 = Instant::now();
+        while t0.elapsed().as_secs_f64() < secs {
+            if f(&h.status.borrow()) { return; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{what}: not within {secs} s");
+    }
+
+    /// The calibration through the real engine on the simulators: it moves out on both axes, brings the target back with equal and opposite
+    /// pulses, says so in the event log, and the mount is stopped at the end. While a recording runs the session log keeps writing the
+    /// tracker's position (the Saturn session of 2026-12-07 had none after 02:43).
+    #[tokio::test]
+    async fn the_calibration_returns_the_target_and_the_session_log_survives_a_recording() {
+        let dir = std::env::temp_dir().join(format!("rustflare-calret-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
+        let sky = SimSky::new();
+        let (h, _jh) = spawn_with_sky(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()), sky.clone());
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        h.call(Command::SetProfile { id: "sun_ha".into() }).await.unwrap();
+        h.call(Command::SetOptics { focal_length_mm: Some(242.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+        h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+        h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+        until(&h, 15.0, "the Sun is found", |s| s.sun.is_some()).await;
+        h.call(Command::StartTracking { mode: "limb".into(), x: None, y: None, radius: None }).await.unwrap();
+        until(&h, 15.0, "the tracker runs", |s| s.tracking.as_ref().is_some_and(|t| !t.lost)).await;
+        h.call(Command::SetSessionLog { enabled: true, frame_every_s: None }).await.unwrap();
+        let before = sky.offset();
+        h.call(Command::Calibrate).await.unwrap();
+        until(&h, 120.0, "calibration finishes", |s| s.guiding.state == "off" && s.guiding.calibration.is_some()).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let after = sky.offset();
+        let moved_back = ((after.x - before.x).powi(2) + (after.y - before.y).powi(2)).sqrt();
+        assert!(moved_back < 25.0, "the simulated Sun ended {moved_back:.1} px from where the calibration began");
+        let returning = events_named(&dir, "calibration_returning");
+        let done = events_named(&dir, "calibration_done");
+        assert_eq!(returning.len(), 1, "calibration_returning");
+        assert_eq!(done.len(), 1, "calibration_done");
+        assert_eq!(done[0]["detail"]["returned"], json!(true), "{}", done[0]);
+        assert!(done[0]["detail"]["moved_px"][0].as_f64().unwrap() > 5.0);
+        assert!(done[0]["detail"]["residual_px"].as_f64().is_some());
+        assert!(h.status.borrow().error.is_none(), "{:?}", h.status.borrow().error);
+
+        // a recording runs: the session log still gets its line a second, with the tracker's position
+        let n0 = session_lines(&dir).len();
+        h.call(Command::CaptureBursts { name: Some("slog".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false }).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert_ne!(h.status.borrow().capture.state, "idle");
+        h.call(Command::SetSessionLog { enabled: false, frame_every_s: None }).await.unwrap(); // flushes
+        let lines = session_lines(&dir);
+        h.call(Command::CaptureStop).await.unwrap();
+        let during: Vec<&Value> = lines.iter().skip(n0).filter(|l| l["capture"] != json!("idle")).collect();
+        assert!(during.len() >= 3, "{} session lines during the recording", during.len());
+        assert!(during.iter().all(|l| l["tracker"]["x"].as_f64().is_some()), "the tracker's position is missing in a line");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
