@@ -1,7 +1,7 @@
 import { ReactNode } from 'react'
 import { api, Status, CALIBRATION_FAILED, isCalibrationFailure } from '../api'
 import { Disclosure, Empty, Section, Segmented, ToneIcon, useAction } from './ui'
-import { HOLD_WORD, holdLevel as holdLevelOf } from '../vocab'
+import { useHold } from '../hold'
 import { noun, profileOf, why } from '../profile'
 import { useSetting } from '../settings'
 import { GuideSettings } from './GuideSettings'
@@ -58,6 +58,7 @@ export function TrackTab({ status, anchorPick, setAnchorPick, next, toCamera }: 
   const { err, run } = useAction()
   const t = status?.tracking
   const g = status?.guiding
+  const hold = useHold(status)
   const cam = status?.camera
   if (!cam || !status) return <Empty>Open the camera first: tracking follows the {noun(profileOf(status))} in the live view.<div className="btnrow"><button type="button" className="primary grow" onClick={toCamera}>Open the camera (Camera tab)</button></div></Empty>
 
@@ -71,8 +72,6 @@ export function TrackTab({ status, anchorPick, setAnchorPick, next, toCamera }: 
   const mountTracking = !!status.mount?.tracking
   const calibrated = !!g?.calibration
   const guiding = g?.state === 'guiding'
-  // the error as a word first, with a mark, so the colour is never the only signal: a few pixels is locked, a few tens still settling
-  const holdLevel = holdLevelOf(g?.error_px)
   const calibrating = g?.state === 'calibrating'
   const ready = !!t && !t.lost && calibrated && mountTracking && g?.state === 'off'
   // a failed calibration stays visible where it happened, says what to do, and offers the retry
@@ -136,10 +135,10 @@ export function TrackTab({ status, anchorPick, setAnchorPick, next, toCamera }: 
             {g?.calibration_from && <div className="hint-text" role="note">This calibration is from {g.calibration_from}, restored from an earlier session. Calibrate again if the camera was turned, or after a meridian flip.</div>}
             <div className="hint-text">{calibrated ? `Calibrated. Mount directions: RA+ moves the image ${angle(g!.calibration!.primary_dir)}, Dec+ ${angle(g!.calibration!.secondary_dir)}.` : 'Teaches RustFlare which way each mount axis moves the image. Takes a few seconds per axis.'}</div>
           </Step>
-          <Step tour="hold" done={guiding && holdLevel === 'locked'} warn={guiding && holdLevel === 'settling'} bad={guiding && holdLevel === 'off'} title="Hold position" state={guiding ? <><ToneIcon tone={holdLevel === 'locked' ? 'ok' : holdLevel === 'settling' ? 'warn' : 'bad'} size={12} /> {HOLD_WORD[holdLevel]} · <b className="bignum">{g?.error_px?.toFixed(1) ?? '–'}</b> px</> : 'not holding'}>
-            {guiding && holdLevel === 'off' && (
+          <Step tour="hold" done={guiding && hold.ok} warn={guiding && hold.warn} bad={guiding && hold.bad} title="Hold position" state={guiding ? <><ToneIcon tone={hold.ok ? 'ok' : hold.bad ? 'bad' : 'warn'} size={12} /> {hold.ok ? 'Holding' : hold.state === 'off_target' ? 'Off target' : hold.state === 'dead_reckoning' ? 'Dead reckoning' : hold.state === 'paused' ? 'Paused' : 'Target lost'} · <b className="bignum">{g?.error_px?.toFixed(1) ?? '–'}</b> px</> : 'not holding'}>
+            {guiding && hold.state === 'off_target' && (
               <div className="err" role="alert">
-                Off target by {offBy} px: wait for it to settle. If it stays this far off, recalibrate (after rotating the camera or a meridian flip) and check that the mount is tracking.
+                Off target by {offBy} px for more than 30 s. If it stays this far off, recalibrate (after rotating the camera or a meridian flip) and check that the mount is tracking.
                 <div className="btnrow tight"><button type="button" className="small" onClick={() => run(async () => { await api('POST', '/guiding/stop'); await api('POST', '/guiding/calibrate') })}>Stop guiding and recalibrate</button></div>
               </div>
             )}

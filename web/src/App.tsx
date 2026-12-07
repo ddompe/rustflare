@@ -14,7 +14,7 @@ import { FileManagerScreen } from './components/FileManager'
 import { OpticalSetupsModal } from './components/OpticalSetups'
 import { ToneIcon, Tone } from './components/ui'
 import { SetupStrip, SetupStepId } from './components/SetupStrip'
-import { holdLevel } from './vocab'
+import { useHold } from './hold'
 import { useSaved } from './saved'
 import { RegionDone, RegionPanel, useRegion } from './components/RegionPanel'
 import { FirstRun, GuidesMenu, Tour, TourLevel } from './components/Tour'
@@ -77,11 +77,7 @@ export function App() {
   // A tab is ok only when its job is done; it warns only for something the user can act on.
   const g = status?.guiding
   const t = status?.tracking
-  const level = holdLevel(g?.error_px)
-  // "still settling" is only a problem when it goes on: the guider needs a minute to pull in after a slew
-  const settleSince = useRef<number | null>(null)
-  if (g?.state === 'guiding' && level === 'settling') { if (settleSince.current == null) settleSince.current = Date.now() } else settleSince.current = null
-  const settlingLong = settleSince.current != null && Date.now() - settleSince.current > 60_000
+  const hold = useHold(status)
   const tone = (id: TabId): { tone: Tone; reason: string } | null => {
     if (id === 'camera') {
       if (!cam) return null
@@ -100,10 +96,9 @@ export function App() {
     if (id === 'track') {
       if (t?.lost) return { tone: 'bad', reason: 'the target is lost' }
       if (isCalibrationFailure(status?.error) && !g?.calibration) return { tone: 'warn', reason: 'calibration failed' }
-      if (g?.state === 'guiding') {
-        if (level === 'off') return { tone: 'warn', reason: `off target by ${g.error_px?.toFixed(0)} px` }
-        if (level === 'settling' && settlingLong) return { tone: 'warn', reason: 'still settling after a minute' }
-        if (level === 'locked') return { tone: 'ok', reason: 'holding the target' }
+      if (hold.guiding && hold.state !== 'idle') {
+        if (hold.ok) return { tone: 'ok', reason: hold.reason }
+        return { tone: hold.bad ? 'bad' : 'warn', reason: hold.reason }
       }
       return null
     }
@@ -213,30 +208,49 @@ function StatusBar({ status, connected }: { status: Status | null; connected: bo
   const notices = (status?.notices ?? []).filter((n) => !n.acked).reverse()
   const [uiError, clearUiError] = useUiError()
   const dismiss = (id?: number) => api('POST', '/notices/ack', id === undefined ? {} : { id }).catch((e) => reportError(e, 'Dismissing the message'))
+  // the messages the server's state gives rise to, most important first; each can be dismissed. A dismissed one stays away only while it reads the same
+  // and has not ended: when the condition ends, or the words change (a new cause), it shows again.
+  const derived: { tone: 'bad' | 'warn'; text: string }[] = []
+  if (status?.error && !(lost && /^tracking lost/i.test(status.error))) derived.push({ tone: 'bad', text: explainStatus(status.error) })
+  if (status?.auto_flip?.message && (status.auto_flip.stage === 'flipping' || status.auto_flip.stage === 'done')) derived.push({ tone: 'warn', text: status.auto_flip.message }) // an active flip explains everything else
+  if (status?.capture?.stopped_early) derived.push({ tone: 'bad', text: status.capture.stopped_early })
+  if (lost && status?.guiding?.dead_reckoning) derived.push({ tone: 'warn', text: 'Sun not visible: guiding goes on from the measured drift to keep the framing.' })
+  else if (lost) derived.push({ tone: 'bad', text: held ? 'Target lost: guiding is paused and resumes by itself when the limb is back in view.' : 'Target lost: slew it back into view (Aim) or restart tracking.' })
+  else if (held) derived.push({ tone: 'warn', text: 'Guiding is paused until the target is found again.' })
+  else if (status?.sun_held) derived.push({ tone: 'warn', text: 'Sun hidden or unclear (cloud?): holding its last position.' })
+  if (status?.auto_flip?.message && status.auto_flip.stage !== 'off') derived.push({ tone: 'warn', text: status.auto_flip.message })
+  const [barGone, setBarGone] = useState<string[]>(() => { try { return JSON.parse(sessionStorage.getItem('rf.barGone') ?? '[]') } catch { return [] } })
+  const derivedKey = derived.map((d) => d.text).join('\n')
+  useEffect(() => {
+    if (!status) return
+    const keep = barGone.filter((g) => derived.some((d) => d.text === g))
+    if (keep.length !== barGone.length) { setBarGone(keep); sessionStorage.setItem('rf.barGone', JSON.stringify(keep)) }
+  }, [derivedKey, !!status]) // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = derived.find((d) => !barGone.includes(d.text))
+  const dismissDerived = (text: string) => { const next = [...barGone, text]; setBarGone(next); sessionStorage.setItem('rf.barGone', JSON.stringify(next)) }
   if (!connected && !status) { tone = 'warn'; text = 'Connecting to the RustFlare server…' }
   else if (uiError) { tone = 'bad'; text = uiError }
   else if (notices.length) { tone = notices.some((n) => n.level === 'error') ? 'bad' : 'warn'; text = notices[0].text + (notices.length > 1 ? ` (+${notices.length - 1} more)` : '') }
-  else if (status?.error && !(lost && /^tracking lost/i.test(status.error))) { tone = 'bad'; text = explainStatus(status.error) }
-  else if (status?.auto_flip?.message && (status.auto_flip.stage === 'flipping' || status.auto_flip.stage === 'done')) { tone = 'warn'; text = status.auto_flip.message } // an active flip explains everything else
-  else if (status?.capture?.stopped_early) { tone = 'bad'; text = status.capture.stopped_early }
-  else if (lost && status?.guiding?.dead_reckoning) { tone = 'warn'; text = 'Sun not visible: guiding goes on from the measured drift to keep the framing.' }
-  else if (lost) { tone = 'bad'; text = held ? 'Target lost: guiding is paused and resumes by itself when the limb is back in view.' : 'Target lost: slew it back into view (Aim) or restart tracking.' }
-  else if (held) { tone = 'warn'; text = 'Guiding is paused until the target is found again.' }
-  else if (status?.sun_held) { tone = 'warn'; text = 'Sun hidden or unclear (cloud?): holding its last position.' }
-  else if (status?.auto_flip?.message && status.auto_flip.stage !== 'off') { tone = 'warn'; text = status.auto_flip.message }
+  else if (shown) { tone = shown.tone; text = shown.text }
+  const count = (uiError ? 1 : 0) + notices.length + derived.filter((d) => !barGone.includes(d.text)).length
+  const closeDismiss = (f: () => void) => () => { setOpen(false); f() }
   return (
     <div className={`sbar ${tone}`} role="status" aria-live="polite">
       {text ? (
-        <button type="button" className="sbar-btn" aria-expanded={open} aria-label={`${text}. Tap to read all of it.`} onClick={() => setOpen(!open)}>
+        <button type="button" className="sbar-btn" aria-expanded={open} data-open={open} aria-label={`${text}. ${count > 1 ? `${count} messages. ` : ''}Tap to read all of it.`} onClick={() => setOpen(!open)}>
           <i aria-hidden="true" /><span aria-hidden="true">{text}</span>
+          {count > 1 && <b className="sbar-count" aria-hidden="true">{count}</b>}
+          <svg className="sbar-chev" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" focusable="false"><path d="M3 10.5l5-5 5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
       ) : <span className="sbar-btn"><span className="sbar-idle">Ready</span></span>}
       {status?.version && <span className="sbar-ver" title="RustFlare version">v{status.version}</span>}
       {uiError && <button type="button" className="sbar-dismiss" onClick={() => { setOpen(false); clearUiError() }}>Dismiss</button>}
+      {!uiError && notices.length === 0 && shown && text === shown.text && <button type="button" className="sbar-dismiss" title="Hide this message (it comes back if it happens again)" onClick={() => { setOpen(false); dismissDerived(shown.text) }}>Dismiss</button>}
       {!uiError && notices.length > 0 && <button type="button" className="sbar-dismiss" onClick={() => { setOpen(false); void dismiss() }}>{notices.length > 1 ? 'Dismiss all' : 'Dismiss'}</button>}
       {open && text && (notices.length
         ? <div className="sbar-pop">{notices.map((n) => <p key={n.id} className={n.level}><b>{n.at}</b> {n.text} <button type="button" className="link" onClick={() => void dismiss(n.id)}>Dismiss</button></p>)}</div>
-        : <div className="sbar-pop" onClick={() => setOpen(false)}>{text}</div>)}
+        : <div className="sbar-pop"><p className={tone === 'bad' ? 'error' : 'warning'} onClick={() => setOpen(false)}>{text}</p>
+          {uiError ? <button type="button" className="link" onClick={closeDismiss(clearUiError)}>Dismiss</button> : shown && text === shown.text ? <button type="button" className="link" onClick={closeDismiss(() => dismissDerived(shown.text))}>Dismiss</button> : null}</div>)}
     </div>
   )
 }

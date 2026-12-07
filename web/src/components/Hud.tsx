@@ -1,11 +1,11 @@
 import { KeyboardEvent, PointerEvent, ReactNode, useEffect, useRef, useState } from 'react'
-import { Snow } from './ui'
+import { Snow, ToneIcon } from './ui'
 import { api as callApi, Status, reportError } from '../api'
 import { FocusBody } from './FocusAssist'
 import { clipText, HistPlot } from './Histogram'
 import { clipping, profileOf } from '../profile'
 import { useSetting } from '../settings'
-import { HOLD_WORD, holdLevel } from '../vocab'
+import { useHold } from '../hold'
 import { dms, hms, meridianText, spanText } from './MountPosition'
 import { ExposureBar, useExposureProgress } from './LongExposure'
 
@@ -166,6 +166,7 @@ const expo = (us: number) => (us >= 1e6 ? `${(us / 1e6).toFixed(2)} s` : us >= 1
 
 export function HudLayer({ status, api, previewFps }: { status: Status | null; api: HudApi; previewFps?: number }) {
   const errHist = useErrorHistory(status)
+  const hold = useHold(status)
   const expProgress = useExposureProgress(status)
   const cam = status?.camera
   const c = status?.capture
@@ -203,17 +204,17 @@ export function HudLayer({ status, api, previewFps }: { status: Status | null; a
   }
   if (w('guide').on && tracking) {
     const lost = !!t?.lost
-    const label = lost ? 'Lost' : g.state === 'guiding' ? 'Holding' : g.state === 'calibrating' ? 'Calibrating' : t ? `Tracking ${t.mode}` : 'Idle'
+    const holdWord = hold.ok ? 'Holding' : hold.state === 'off_target' ? 'Off target' : hold.state === 'dead_reckoning' ? 'Dead reckoning' : hold.state === 'paused' ? 'Paused' : 'Lost'
+    const holdTone = hold.ok ? 'ok' : hold.bad ? 'bad' : 'warn'
+    const label = lost && g.state !== 'guiding' ? 'Lost' : g.state === 'guiding' ? holdWord : g.state === 'calibrating' ? 'Calibrating' : t ? `Tracking ${t.mode}` : 'Idle'
+    const errPx = g.error_px?.toFixed(1) ?? '–'
     out.push(
       <Widget key="guide" id="guide" label="Guiding" w={w('guide')} api={api}
-        mini={<span className={lost ? 'bad-text' : ''}>{lost ? 'LOST' : g.state === 'guiding' ? <>{HOLD_WORD[holdLevel(g.error_px)]} <b className="cv">{g.error_px?.toFixed(1) ?? '–'}</b> px</> : label}</span>}>
-        <div className={lost ? 'hud-lost' : ''}><b>{label}</b></div>
-        {g.state === 'guiding' && (
-          <>
-            <div><b>{HOLD_WORD[holdLevel(g.error_px)]}</b> <b className="cv">{g.error_px?.toFixed(1) ?? '–'}</b> <span className="cl">px error (averaged)</span></div>
-            <Spark v={errHist} />
-          </>
-        )}
+        mini={<span className={lost ? 'bad-text' : ''}>{g.state === 'guiding' ? <><ToneIcon tone={holdTone} size={12} /> {holdWord} <b className="cv">{errPx}</b> px</> : lost ? 'LOST' : label}</span>}>
+        {g.state === 'guiding'
+          ? <div className={hold.bad ? 'hud-lost' : ''}><ToneIcon tone={holdTone} size={14} /> <b>{holdWord}</b> <b className="cv">{errPx}</b> <span className="cl">px error (averaged)</span></div>
+          : <div className={lost ? 'hud-lost' : ''}><b>{label}</b></div>}
+        {g.state === 'guiding' && <Spark v={errHist} />}
       </Widget>,
     )
   }
