@@ -3372,7 +3372,14 @@ impl Engine {
             return;
         }
         self.last_pointing_read = Some(Instant::now());
-        self.mount_pointing = self.mount.as_mut().and_then(|m| m.equatorial().ok().flatten()).map(|p| (p, Instant::now()));
+        // one failed read (a slow mount that answered late) keeps the last position, whose age grows; a driver that has none reports nothing
+        match self.mount.as_mut().map(|m| m.equatorial()) {
+            Some(Ok(p)) => self.mount_pointing = p.map(|p| (p, Instant::now())),
+            Some(Err(_)) => {}
+            None => self.mount_pointing = None,
+        }
+        // with no camera, or in Still mode, nothing else publishes between commands: the new reading (and its age) would not reach the status
+        if self.camera.is_none() || self.manual_exposure { self.publish(); }
     }
 
     /// The camera, optics and mount a guiding calibration belongs to (None until there is a camera and a mount).
@@ -6879,6 +6886,22 @@ mod focuser_tests {
             if !f.moving { return f; }
         }
         panic!("the focuser never stopped");
+    }
+
+    /// `status.mount.pointing` is the one position of the mount (there is no `ra_hours` beside it, issue #248): it appears after connecting and has an age.
+    #[tokio::test]
+    async fn the_mount_position_is_status_mount_pointing() {
+        let (h, dir) = engine("pointing");
+        h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+        let t0 = Instant::now();
+        while h.status.borrow().mount.as_ref().and_then(|m| m.pointing.as_ref()).is_none() && t0.elapsed() < Duration::from_secs(5) { tokio::time::sleep(Duration::from_millis(50)).await; }
+        let st = h.status.borrow().clone();
+        let p = st.mount.as_ref().unwrap().pointing.as_ref().expect("pointing is filled");
+        assert!(p.ra_hours.is_finite() && p.dec_deg.is_finite() && p.age_s >= 0.0 && p.age_s < 5.0);
+        let j = serde_json::to_value(&st).unwrap();
+        assert!(j["mount"]["pointing"]["ra_hours"].is_number());
+        assert!(j["mount"].get("ra_hours").is_none(), "one position, in pointing");
+        let _ = dir;
     }
 
     #[tokio::test]
