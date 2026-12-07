@@ -46,16 +46,20 @@ struct State {
 }
 
 #[derive(Clone, Debug)]
-pub struct SimSky(Arc<Mutex<State>>);
+pub struct SimSky(Arc<Mutex<State>>, u64);
 
 impl SimSky {
+    /// A number no other simulated sky has: test hooks of the simulated mount are kept per sky, so tests that run side by side cannot take each other's.
+    pub fn id(&self) -> u64 { self.1 }
+
     pub fn new() -> SimSky {
+        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         SimSky(Arc::new(Mutex::new(State {
             offset: Vec2::default(),
             last: Instant::now(),
             tracking: false,
             axis_rate: [0.0; 2],
-        })))
+        })), NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
     }
 
     fn advance(s: &mut State) {
