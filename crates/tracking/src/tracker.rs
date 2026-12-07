@@ -11,7 +11,7 @@ const MAX_JUMP_RADII: f64 = 0.5;
 
 #[derive(Debug, Error)]
 pub enum TrackError {
-    #[error("no solar disc found in frame")]
+    #[error("no disc found in frame")]
     NoDisc,
     #[error("no usable limb arc found (is part of the solar edge in frame?)")]
     NoLimb,
@@ -19,6 +19,19 @@ pub enum TrackError {
     OutOfBounds,
     #[error("the picture went dark (a shadow or a cloud over the telescope): nothing can be measured")]
     Dark,
+}
+
+impl TrackError {
+    /// The message for the user, naming what is tracked (`"Sun"`, `"Moon"`, `"planet"`, `"target"`): the `Display` text is neutral.
+    pub fn describe(&self, noun: &str) -> String {
+        match self {
+            TrackError::NoDisc if noun == "Sun" => "no solar disc found in frame".into(),
+            TrackError::NoDisc => format!("no {noun} found in frame"),
+            TrackError::NoLimb if noun == "Sun" => self.to_string(),
+            TrackError::NoLimb => format!("no usable edge of the {noun} found (is part of it out of the frame, or did the measurement jump away and stay away?)"),
+            TrackError::OutOfBounds | TrackError::Dark => self.to_string(),
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, Serialize)]
@@ -1091,6 +1104,26 @@ mod tests {
         let mut d = vec![0u8; 1280 * 960 * 2];
         for (i, px) in d.chunks_exact_mut(2).enumerate() { px.copy_from_slice(&((1500 + (i * 7919) % 400) as u16).to_le_bytes()); }
         assert!(locate_planet(&Frame::new(1280, 960, PixelFormat::Mono16, d), None).is_none());
+    }
+
+    #[test]
+    fn loss_messages_name_what_is_tracked() {
+        assert_eq!(TrackError::NoDisc.describe("Sun"), "no solar disc found in frame");
+        assert_eq!(TrackError::NoDisc.describe("planet"), "no planet found in frame");
+        assert_eq!(TrackError::NoDisc.describe("Moon"), "no Moon found in frame");
+        for noun in ["planet", "Moon", "target"] {
+            for e in [TrackError::NoDisc, TrackError::NoLimb] {
+                let m = e.describe(noun);
+                assert!(!m.contains("solar") && !m.contains("Sun"), "{m}");
+                assert!(m.contains(noun), "{m}");
+            }
+        }
+        assert!(TrackError::NoLimb.describe("Sun").contains("solar edge"));
+        // an empty sky made a planet tracker fail with the planet's own words
+        let mut d = vec![0u8; 1280 * 960 * 2];
+        for (i, px) in d.chunks_exact_mut(2).enumerate() { px.copy_from_slice(&((1500 + (i * 7919) % 400) as u16).to_le_bytes()); }
+        let e = Tracker::planet(&Frame::new(1280, 960, PixelFormat::Mono16, d)).err().expect("nothing to track");
+        assert_eq!(e.describe("planet"), "no planet found in frame");
     }
 
     #[test]
