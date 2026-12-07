@@ -225,6 +225,13 @@
  },
  {
   "method": "POST",
+  "path": "/api/solve/cancel",
+  "tag": "session",
+  "summary": "Stops the plate solve that is running (the solver program is killed, its files removed).",
+  "description": "Plate solve: cancel. Stops `solve-field` and everything it started within a fraction of a second, removes its temporary files and leaves `status.solve.phase` \"cancelled\" (not \"failed\"). Refused with an error when no solve is running. While solving, `status.solve.seconds` counts the seconds since it started and `status.solve.limit_seconds` is the time the solver is given (120)."
+ },
+ {
+  "method": "POST",
   "path": "/api/solve/sync",
   "tag": "moves",
   "summary": "After a solve: tells the mount where the picture points; with goto, then slews to a target.",
@@ -334,6 +341,13 @@
   "tag": "test",
   "summary": "Test hook: the scale (arcseconds per pixel) the simulated plate solve answers.",
   "description": "Body `{\"scale_arcsec_px\": 0.5}`, or null for the optical setup's own. Simulated camera only."
+ },
+ {
+  "method": "PUT",
+  "path": "/api/debug/sim-solve-delay",
+  "tag": "test",
+  "summary": "Test hook: how many seconds the simulated plate solve takes, so Cancel can be tried.",
+  "description": "Body `{\"seconds\": 5}`; 0 answers at once. Simulated camera only."
  },
  {
   "method": "POST",

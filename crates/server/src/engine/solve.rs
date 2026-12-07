@@ -18,6 +18,8 @@ pub(super) struct SolveJob {
     /// Where the mount said it pointed when the picture was taken (equinox of date).
     mount_date: Option<(f64, f64)>,
     simulated: bool,
+    /// Set by Cancel: the solver thread kills the program and answers `platesolve::CANCELLED`.
+    cancel: Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The last solution that can still be used to sync the mount.
@@ -63,6 +65,8 @@ impl Engine {
 }
 
 /// A solution is good for this long: the mount must not have moved since, and the picture should be fresh.
+/// What the solver is given before it gives up.
+const SOLVE_LIMIT: Duration = Duration::from_secs(120);
 const SOLUTION_VALID: Duration = Duration::from_secs(900);
 /// The mount may differ this much (arcminutes) from where it was when the picture was taken (tracking at the wrong rate drifts a little).
 const MOUNT_MOVED_ARCMIN: f64 = 3.0;
@@ -158,6 +162,13 @@ impl Engine {
     }
 
     /// Pauses the download while a recording runs (the disk and the network belong to the recording).
+    /// Cancel: the solver thread stops the program, removes its files and answers "cancelled"; `step_solve` then shows that on the card.
+    pub(super) fn cmd_solve_cancel(&mut self) -> Reply {
+        let job = self.solve_job.as_ref().ok_or("no solve is running")?;
+        job.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(json!({}))
+    }
+
     pub(super) fn step_solver_data(&mut self) {
         let recording = matches!(self.job, Job::Capture(_) | Job::Darks(_) | Job::Flats(_) | Job::Prominence(_));
         self.solver_dl.set_paused(recording);
@@ -216,11 +227,17 @@ impl Engine {
         let mount_date = self.mount.as_mut().and_then(|m| m.equatorial().ok().flatten());
         let hint = mount_date.map(|(r, d)| platesolve::date_to_j2000(r, d, now));
         let (tx, rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
         if simulated {
             // no solver and no stars: the answer is where the simulated sky says (a test hook) or where the mount says
             let truth = platesolve::sim_sky().or(mount_date).ok_or("the simulated solve needs a mount: connect one")?;
             let (ra, dec) = platesolve::date_to_j2000(truth.0, truth.1, now);
-            let _ = tx.send(Ok(Solution { ra_j2000_hours: ra, dec_j2000_deg: dec, scale_arcsec_px: platesolve::sim_scale().or(self.status.optics.scale_arcsec_per_px), rotation_deg: Some(0.0), stars: Some(25), index: None, wcs: None }));
+            let sol = Solution { ra_j2000_hours: ra, dec_j2000_deg: dec, scale_arcsec_px: platesolve::sim_scale().or(self.status.optics.scale_arcsec_per_px), rotation_deg: Some(0.0), stars: Some(25), index: None, wcs: None };
+            let delay = platesolve::sim_delay();
+            if delay.is_zero() { let _ = tx.send(Ok(sol)); } else {
+                let cancel = cancel.clone();
+                std::thread::spawn(move || { let _ = tx.send(if platesolve::sim_wait(delay, &cancel) { Err(platesolve::CANCELLED.into()) } else { Ok(sol) }); });
+            }
         } else {
             let solver = self.solver_program.clone().ok_or("Plate solving needs the astrometry.net program: sudo apt install astrometry.net")?;
             let installed = solverdata::installed(&self.solver_dirs());
@@ -231,24 +248,30 @@ impl Engine {
             let scale = if blind { None } else { self.status.optics.scale_arcsec_per_px.map(|s| if frame.bayer.is_some() { s * 2.0 } else { s }) };
             let dir = self.solver_dir();
             let config = platesolve_config(&dir, &solverdata::system_dirs())?;
-            let req = platesolve::Request { hint, scale_arcsec_px: scale, radius_deg: 5.0, timeout: Duration::from_secs(120), config: Some(config) };
+            let req = platesolve::Request { hint, scale_arcsec_px: scale, radius_deg: 5.0, timeout: SOLVE_LIMIT, config: Some(config) };
             let work = dir.join("work");
-            std::thread::Builder::new().name("plate-solve".into()).spawn(move || { let _ = tx.send(platesolve::solve(&solver, &frame, &req, &work)); }).map_err(|e| format!("cannot start the solver: {e}"))?;
+            std::thread::Builder::new().name("plate-solve".into()).spawn({ let cancel = cancel.clone(); move || { let _ = tx.send(platesolve::solve(&solver, &frame, &req, &work, &cancel)); } }).map_err(|e| format!("cannot start the solver: {e}"))?;
         }
-        self.solve_job = Some(SolveJob { rx, scale_divisor: if !simulated && bayer { 2.0 } else { 1.0 }, blind, frame_at, started: Instant::now(), mount_date, simulated });
-        self.status.solve = Some(SolveStatus { phase: "solving", message: "Solving the picture…".into(), at_unix: now, seconds: None, stars: None, ra_hours: None, dec_deg: None, ra_j2000_hours: None, dec_j2000_deg: None, offset_arcmin: None, rotation_deg: None, scale_arcsec_px: None, synced: false, simulated });
+        self.solve_job = Some(SolveJob { rx, scale_divisor: if !simulated && bayer { 2.0 } else { 1.0 }, blind, frame_at, started: Instant::now(), mount_date, simulated, cancel });
+        self.status.solve = Some(SolveStatus { phase: "solving", message: "Solving the picture…".into(), at_unix: now, seconds: Some(0.0), limit_seconds: Some(SOLVE_LIMIT.as_secs() as u32), stars: None, ra_hours: None, dec_deg: None, ra_j2000_hours: None, dec_j2000_deg: None, offset_arcmin: None, rotation_deg: None, scale_arcsec_px: None, synced: false, simulated });
         self.last_solve = None;
         self.exposure_astrometry = None;
         self.event("plate_solve", json!({ "started": true, "simulated": simulated, "mount_date": mount_date }));
         self.publish();
-        Ok(json!({}))
+        // allowed in Video mode (the API refuses nothing for the screen's sake), but the answer says what to expect
+        if self.manual_exposure { Ok(json!({})) } else { Ok(json!({ "warning": "Video mode: the picture is a short exposure that rarely shows enough stars to solve. Use Still and Expose first." })) }
     }
 
     pub(super) fn step_solve(&mut self) {
         let Some(job) = self.solve_job.as_ref() else { return };
         let res = match job.rx.try_recv() {
             Ok(r) => r,
-            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Empty) => {
+                // the seconds on the card: counted here, so every viewer sees the server's clock
+                let secs = job.started.elapsed().as_secs_f64().floor();
+                if let Some(st) = self.status.solve.as_mut().filter(|st| st.phase == "solving" && st.seconds != Some(secs)) { st.seconds = Some(secs); self.publish(); }
+                return;
+            }
             Err(TryRecvError::Disconnected) => Err("the solver stopped without an answer".into()),
         };
         let job = self.solve_job.take().unwrap();
@@ -275,12 +298,16 @@ impl Engine {
                     Some(o) => format!("Solved in {seconds:.0} s: the mount is {} from where the picture points.", if o < 100.0 { format!("{o:.1}′") } else { format!("{:.2}°", o / 60.0) }),
                     None => format!("Solved in {seconds:.0} s."),
                 };
-                self.status.solve = Some(SolveStatus { phase: "solved", message, at_unix: now, seconds: Some(seconds), stars: sol.stars, ra_hours: Some(ra), dec_deg: Some(dec), ra_j2000_hours: Some(sol.ra_j2000_hours), dec_j2000_deg: Some(sol.dec_j2000_deg),
+                self.status.solve = Some(SolveStatus { phase: "solved", message, at_unix: now, seconds: Some(seconds), limit_seconds: None, stars: sol.stars, ra_hours: Some(ra), dec_deg: Some(dec), ra_j2000_hours: Some(sol.ra_j2000_hours), dec_j2000_deg: Some(sol.dec_j2000_deg),
                     offset_arcmin: offset, rotation_deg: sol.rotation_deg, scale_arcsec_px: true_scale, synced: false, simulated: job.simulated });
+            }
+            Err(e) if e == platesolve::CANCELLED => {
+                self.event("plate_solve", json!({ "cancelled": true, "seconds": (seconds * 10.0).round() / 10.0, "simulated": job.simulated }));
+                self.status.solve = Some(SolveStatus { phase: "cancelled", message: "Cancelled.".into(), at_unix: now, seconds: Some(seconds), limit_seconds: None, stars: None, ra_hours: None, dec_deg: None, ra_j2000_hours: None, dec_j2000_deg: None, offset_arcmin: None, rotation_deg: None, scale_arcsec_px: None, synced: false, simulated: job.simulated });
             }
             Err(e) => {
                 self.event("plate_solve", json!({ "solved": false, "seconds": (seconds * 10.0).round() / 10.0, "error": e }));
-                self.status.solve = Some(SolveStatus { phase: "failed", message: e, at_unix: now, seconds: Some(seconds), stars: None, ra_hours: None, dec_deg: None, ra_j2000_hours: None, dec_j2000_deg: None, offset_arcmin: None, rotation_deg: None, scale_arcsec_px: None, synced: false, simulated: job.simulated });
+                self.status.solve = Some(SolveStatus { phase: "failed", message: e, at_unix: now, seconds: Some(seconds), limit_seconds: None, stars: None, ra_hours: None, dec_deg: None, ra_j2000_hours: None, dec_j2000_deg: None, offset_arcmin: None, rotation_deg: None, scale_arcsec_px: None, synced: false, simulated: job.simulated });
             }
         }
         self.publish();

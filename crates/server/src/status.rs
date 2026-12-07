@@ -467,11 +467,14 @@ pub struct SolverStatus {
 /// The last plate solve: where the picture says the telescope points, and how far from where the mount says.
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct SolveStatus {
-    /// "solving", "solved" or "failed".
+    /// "solving", "solved", "failed" or "cancelled" (the user pressed Cancel).
     pub phase: &'static str,
     pub message: String,
     pub at_unix: f64,
+    /// While solving: the seconds since it started (updated every second); after: how long it took.
     pub seconds: Option<f64>,
+    /// While solving: the seconds the solver is given before it gives up.
+    pub limit_seconds: Option<u32>,
     pub stars: Option<u32>,
     /// The centre of the picture (the equinox of date, as the mount and the sky list use it).
     pub ra_hours: Option<f64>,

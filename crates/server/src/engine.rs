@@ -164,8 +164,12 @@ pub enum Command {
     /// Plate solve the picture on the screen (in the background): where does it point, and how far is the mount from that. Moves nothing.
     /// Plate solve the picture on the screen. `blind`: without the optical setup's scale (the focal length is unknown or wrong).
     PlateSolve { blind: bool },
+    /// Stops the plate solve that is running (the solver program is killed and its files removed). Answers an error if none runs.
+    SolveCancel,
     /// For tests and the demo: the scale (arcsec per pixel) the simulated solve answers; None the optical setup's own.
     SimSolveScale { scale: Option<f64> },
+    /// For tests: how many seconds the simulated solve takes (so Cancel can be pressed while it runs); 0 answers at once.
+    SimSolveDelay { seconds: f64 },
     /// After a solve: tell the mount where the picture points (and with `goto`, then Go to that target: `moon`, `sun`, a planet).
     SolveSync { goto: Option<String>, allow_unsynced_clock: bool },
     /// The longest focal length and the storage limit for plate solving's index files.
@@ -2931,6 +2935,12 @@ impl Engine {
                 Ok(json!({ "target": target, "before_arcmin": before, "after_arcmin": after, "centre_offset_px": off_px, "side_known": !unknown_side }))
             }
             Command::PlateSolve { blind } => self.cmd_plate_solve(blind),
+            Command::SolveCancel => self.cmd_solve_cancel(),
+            Command::SimSolveDelay { seconds } => {
+                if !self.simulated_camera() && self.camera.is_some() { return Err("this hook is for the simulated camera only".into()); }
+                crate::platesolve::set_sim_delay_ms((seconds.clamp(0.0, 120.0) * 1000.0) as u64);
+                Ok(json!({}))
+            }
             Command::SimSolveScale { scale } => {
                 if !self.simulated_camera() && self.camera.is_some() { return Err("this hook is for the simulated camera only".into()); }
                 crate::platesolve::set_sim_scale(scale);

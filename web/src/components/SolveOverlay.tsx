@@ -43,15 +43,30 @@ export function SolveOverlay({ status }: { status: Status | null }) {
   const syncWhy = !m ? 'Connect the mount.' : !m.can_sync ? "This mount's driver cannot sync yet." : m.park === 'parked' || m.park === 'parking' ? 'The mount is parked.' : moving ? 'The mount is moving.' : !status.site ? 'Set your site first (More, Site).' : null
   const gotoWhy = syncWhy ?? (!body ? 'Choose where to go.' : body.altitude_deg < 0 ? `${body.name} is below the horizon.` : null)
   const sync = (goto: boolean) => run(async () => { await api('POST', '/solve/sync', goto ? { goto: target, confirm: true } : {}); setAsk(null) })
+  // the picture the solver gets is the Still exposure: in Video it is a short one that rarely shows enough stars. The server's own mode is the truth
+  // (it is the same after a reload and for every viewer; this browser's choice is sent to it by the Video/Still switch)
+  const video = status.camera.manual_exposure === false
+  const noPicture = status.camera.manual_exposure === true && status.camera.picture_ready === false
+  const modeWhy = video ? 'Video mode: the picture is a short exposure that rarely solves. Use Still and Expose first.' : noPicture ? 'Press Expose first: there is no Still picture yet.' : null
+  const solveWhy = modeWhy ?? (!sv?.ready ? sv?.reason ?? null : null)
+  const cancel = () => run(async () => { await api('POST', '/solve/cancel') })
   const solveNow = () => run(async () => { setAsk(null); await api('POST', '/solve', { blind }) })
   return (
     <>
       {open && (
         <PictureCard id="solve" home="right" title="Plate solve" testId="solve-card" onClose={() => { closeIt(); setAsk(null) }}>
           <p className="hint-text">Solves the picture on the screen against the stars to find where the telescope really points. Choose Still beside the record button and press <b>Expose</b> first (a 5 to 30 second picture){expS != null ? <>; now <b>{expS >= 1 ? `${expS.toFixed(expS < 10 ? 1 : 0)} s` : `${(expS * 1000).toFixed(0)} ms`}</b>{expS < 1 ? ': too short to show stars' : ''}</> : null}.</p>
-          <button type="button" className="wide" disabled={busy || solving || !sv?.ready} onClick={solveNow} aria-describedby={!sv?.ready ? 'why-solve' : undefined}>{solving ? 'Solving…' : solve?.phase === 'solved' ? 'Solve again' : 'Solve'}</button>
+          {solving ? (
+            <div className="btnrow tight">
+              <button type="button" className="wide grow" disabled aria-live="off">Solving… {Math.floor(solve?.seconds ?? 0)} s{solve?.limit_seconds ? ` of ${solve.limit_seconds} s` : ''}</button>
+              <button type="button" className="danger" disabled={busy} onClick={() => void cancel()}>Cancel</button>
+            </div>
+          ) : (
+            <button type="button" className="wide" disabled={busy || !!solveWhy} onClick={solveNow} aria-describedby={solveWhy ? 'why-solve' : undefined}>{solve?.phase === 'solved' ? 'Solve again' : 'Solve'}</button>
+          )}
           <label className="switch-line"><input type="checkbox" checked={blind} onChange={(e) => setBlind(e.target.checked)} /> <span>Solve without the focal length (it is unknown or wrong): slower, and the stars tell the scale</span></label>
-          {!sv?.ready && sv?.reason && <p className="gate-why hint-text" id="why-solve" role="note">{sv.reason}</p>}
+          {solveWhy && !solving && <p className="gate-why hint-text" id="why-solve" role="note">{solveWhy}</p>}
+          {solve?.phase === 'cancelled' && !solving && <p className="hint-text" role="status">Cancelled.</p>}
           {solve?.phase === 'failed' && <p className="solve-fail" role="alert">{solve.message}</p>}
           {solve?.phase === 'solved' && solve.ra_hours != null && solve.dec_deg != null && (
             <div className="solve-result" role="status">
