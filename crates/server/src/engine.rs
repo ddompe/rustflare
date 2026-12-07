@@ -737,6 +737,8 @@ pub struct Engine {
     held_since: Option<Instant>,
     /// The engine's own darkness decision of the last analysis (with its hysteresis)
     dark_now: bool,
+    /// the sensitivity (exposure times gain) when the picture last turned dark: a picture that is bright only because the exposure was raised since is not light
+    dark_sens: f64,
     last_occluder_fit: Instant,
     auto_flip: AutoFlip,
     /// Pointing and Sun position recorded shortly before the meridian by the automatic flip.
@@ -992,6 +994,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         bright_ref: 0.0,
         held_since: None,
         dark_now: false,
+        dark_sens: 0.0,
         last_occluder_fit: Instant::now(),
         auto_pre: None,
         last_capture: None,
@@ -4656,7 +4659,9 @@ impl Engine {
                 // A planet is a few tens of pixels in a dark sky: the mean of the frame is the sky, not the planet, and does not follow the exposure
                 // (the black level and the noise do not scale with it), so the light-level test called a planet frame dark whenever the exposure
                 // had changed (the 2026-12-06 Saturn session). The locator's own gate (8 sigma above the sky) is the judge there.
-                let dark = self.status.profile != "planet" && picture_is_dark(settled, light_expected(self.bright_ref, sens), mean, self.dark_now);
+                let dark = self.status.profile != "planet"
+                    && (picture_is_dark(settled, light_expected(self.bright_ref, sens), mean, self.dark_now) || hold_dark(self.dark_now, sens, self.dark_sens));
+                if dark && !self.dark_now { self.dark_sens = sens; }
                 self.dark_now = dark;
                 if settled && !dark {
                     // analysis runs at 10 Hz: 0.998 per analysis is about a minute; held per unit of sensitivity
@@ -6320,25 +6325,40 @@ fn light_expected(per_sens: f64, sens: f64) -> f64 {
     (per_sens * sens).min(0.5)
 }
 
+/// The exposure raised to see the corona in totality (issue #134): the picture is then bright (the corona, 40 times the exposure) though the Sun is
+/// still covered, and the light-level test cannot tell (it is capped, a saturating Sun is not dark). The picture stays dark while the sensitivity is
+/// more than twice what it was when it turned dark; it is judged again when the exposure is brought back (then after the settling seconds). The
+/// 2026-12-07 CI failures: the tracker fitted the corona (radius 316 for 298), and fitted noise the moment the exposure went down.
+fn hold_dark(was_dark: bool, sens: f64, sens_when_dark: f64) -> bool {
+    was_dark && sens_when_dark > 0.0 && sens > 2.0 * sens_when_dark
+}
+
 fn picture_is_dark(settled: bool, reference: f64, mean: f64, was_dark: bool) -> bool {
     // Under a quarter of the usual light the tracker is handed over to dead reckoning on the drift learned before; it takes a bit more (30 percent) to
     // come back. Cloud, a shadow, a tree and an eclipse all take light away, and below this the target is either gone or too thin to fit: in the end-to-end
     // simulation a tracker kept on a bright crescent was 36 px off at 8 percent lit and 66 px at 15 percent, and the guider followed it. (Letting a bright
     // crescent be tracked down to a tenth of the light, as the first review of the tracking page proposed, was tried and made it worse.) The crescent
     // that returns after totality is as thin as the one that left, hence the hysteresis.
+    // Just after an exposure change the level says nothing about the light, so the last judgement stands: a picture that was dark (the Sun covered)
+    // is still dark when the exposure is lowered again at the end of a corona exposure (before, it was called lit for five seconds, the tracker fitted
+    // the faint corona and the Sun model took the fit: 17 to 35 px off the Sun, seen only on a loaded CI runner).
+    if !settled { return was_dark; }
     let thr = if was_dark { 0.30 } else { 0.25 };
-    settled && reference > 0.01 && mean < thr * reference
+    reference > 0.01 && mean < thr * reference
 }
 
 #[cfg(test)]
 mod dark_tests {
-    use super::picture_is_dark;
+    use super::{hold_dark, picture_is_dark};
     #[test]
     fn a_picture_that_falls_to_a_quarter_of_its_usual_light_is_dark_but_not_while_the_exposure_just_changed() {
         assert!(picture_is_dark(true, 0.064, 0.003, false), "the 2026-11-26 shadow: 0.064 to 0.003");
         assert!(picture_is_dark(true, 0.4, 0.09, false));
         assert!(!picture_is_dark(true, 0.4, 0.2, false), "thin cloud halving the light is not darkness");
         assert!(!picture_is_dark(false, 0.4, 0.01, false), "just after an exposure change the level is meaningless");
+        assert!(hold_dark(true, 40_000.0, 1_000.0), "the corona exposure (40 times) is not the Sun coming back");
+        assert!(!hold_dark(true, 1_500.0, 1_000.0) && !hold_dark(false, 40_000.0, 1_000.0) && !hold_dark(true, 40_000.0, 0.0));
+        assert!(picture_is_dark(false, 0.4, 0.4, true), "a dark picture stays dark through the seconds after an exposure change (corona exposure undone in totality)");
         assert!(!picture_is_dark(true, 0.005, 0.0001, false), "no reference yet, or a night sky: nothing to compare with");
         // the hysteresis: the crescent that returns after totality must be brighter than the one that went before it is trusted again
         assert!(!picture_is_dark(true, 0.4, 0.11, false));
