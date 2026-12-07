@@ -237,4 +237,28 @@ test.describe('Controls on the picture', () => {
     await setExp(2000) // the next test starts from a quick camera
     await page.request.put('/api/preview', { data: { stretch: false } })
   })
+
+  test('a refused switch to Still on load keeps Still (issue 247) and tries again', async ({ page }) => {
+    test.setTimeout(60_000)
+    const manual = async () => ((await (await page.request.get('/api/status')).json()) as { camera: { manual_exposure: boolean } }).camera.manual_exposure
+    await page.request.put('/api/camera/manual-exposure', { data: { enabled: false } })
+    await page.addInitScript(() => { if (!sessionStorage.getItem('seeded')) { sessionStorage.setItem('seeded', '1'); localStorage.setItem('rf.exposureMode', 'long') } })
+    let refusals = 0
+    await page.route('**/api/camera/manual-exposure', (route) => {
+      if (route.request().method() === 'PUT' && refusals < 2) { refusals++; return route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ error: 'the camera is busy' }) }) }
+      return route.continue()
+    })
+    await page.goto('/')
+    const mode = page.getByRole('radiogroup', { name: 'Exposure mode' })
+    await expect(mode.getByRole('radio', { name: 'Still' })).toHaveAttribute('aria-checked', 'true')
+    await expect.poll(() => refusals, { timeout: 10_000 }).toBe(2)
+    expect(await page.evaluate(() => localStorage.getItem('rf.exposureMode'))).toBe('long')
+    await expect(mode.getByRole('radio', { name: 'Still' })).toHaveAttribute('aria-checked', 'true')
+    await expect.poll(manual, { timeout: 15_000 }).toBe(true) // asked again, the server follows
+    expect(await page.evaluate(() => localStorage.getItem('rf.exposureMode'))).toBe('long')
+    await mode.getByRole('radio', { name: 'Video' }).click()
+    await expect.poll(manual, { timeout: 10_000 }).toBe(false)
+    await page.request.put('/api/camera/control', { data: { id: 'exposure_us', value: 2000 } })
+    await page.request.put('/api/preview', { data: { stretch: false } })
+  })
 })

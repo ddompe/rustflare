@@ -68,12 +68,20 @@ export function ModeSwitch({ status }: { status: Status | null }) {
   const want = mode === 'long'
   const have = status?.camera?.manual_exposure
   const sent = useRef<boolean | null>(null)
+  const tries = useRef(0)
+  const [retry, setRetry] = useState(0)
   useEffect(() => {
     if (!status?.camera || have === undefined || have === want || !idle) { if (have === want) sent.current = null; return }
     if (sent.current === want) return
     sent.current = want
-    api('PUT', '/camera/manual-exposure', { enabled: want }).catch((e) => { reportError(e, 'Still mode'); if (want) setMode('video') })
-  }, [want, have, idle, !!status?.camera]) // eslint-disable-line react-hooks/exhaustive-deps
+    // a refusal (the camera busy while the page reloads) is not a change of mind: the mode stays what the user chose, and the server is asked again
+    // a few times; if it stays refused the screen says so (the choice is still kept)
+    api('PUT', '/camera/manual-exposure', { enabled: want }).then(() => { tries.current = 0 }).catch((e) => {
+      sent.current = null
+      if (tries.current++ >= 4) reportError(e, want ? 'Switching to Still (the camera was busy; it stays on Still and tries again)' : 'Switching to Video')
+      setTimeout(() => setRetry((n) => n + 1), 2000)
+    })
+  }, [want, have, idle, !!status?.camera, retry]) // eslint-disable-line react-hooks/exhaustive-deps
   // each mode keeps its own exposure and stretch for this camera: a change made while in the mode is remembered, and when the mode and the server agree
   // (a camera just opened, a page just loaded) the mode's own setting is put back once
   const camKey = cameraKey(status?.camera)
