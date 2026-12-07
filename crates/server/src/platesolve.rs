@@ -208,8 +208,13 @@ pub fn sim_sky() -> Option<(f64, f64)> {
     *SIM_SKY.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+fn clean_outputs(workdir: &Path) {
+    for ext in ["axy", "solved", "wcs", "match", "rdls", "corr"] { let _ = std::fs::remove_file(workdir.join(format!("solve.{ext}"))); }
+}
+
 fn clean_workdir(workdir: &Path) {
-    for ext in ["fits", "axy", "solved", "wcs", "match", "rdls", "corr"] { let _ = std::fs::remove_file(workdir.join(format!("solve.{ext}"))); }
+    clean_outputs(workdir);
+    for ext in ["fits", "xyls"] { let _ = std::fs::remove_file(workdir.join(format!("solve.{ext}"))); }
 }
 
 /// Stops the solver and what it started (`solve-field` runs `astrometry-engine` and others): it leads a process group of its own.
@@ -221,17 +226,43 @@ fn kill_solver(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
+/// How long the first try, on the stars found here (see `starfind.rs`), may take before the solver is left to find its own: a good list solves in
+/// a few seconds, and a bad one should not use up the time of the second try.
+const OWN_STARS_LIMIT: Duration = Duration::from_secs(30);
+/// Fewer stars than this and the solver is better left to find its own.
+const OWN_STARS_MIN: usize = 6;
+
 /// Runs `solve-field` on `frame`. Blocks for up to `req.timeout`: call it from a thread of its own. `workdir` is a folder for the small files it writes.
 /// Setting `cancel` stops the solver within a fraction of a second, removes its files and answers `Err(CANCELLED)`.
+///
+/// At a long focal length (stars much wider than a hot pixel) it first gives the solver a list of the stars found here, without the narrow
+/// sources that `image2xy` takes for stars (hot pixels, fixed bright spots, noise); only if that does not solve does the solver look at the picture itself.
 pub fn solve(solver: &Path, frame: &Frame, req: &Request, workdir: &Path, cancel: &AtomicBool) -> Result<Solution, String> {
     std::fs::create_dir_all(workdir).map_err(|e| format!("cannot write the picture for the solver: {e}"))?;
     let mono = mono_for_solving(frame);
     let fits = workdir.join("solve.fits");
     clean_workdir(workdir);
     rustflare_capture::fits::write_fits(&fits, &mono, &rustflare_capture::fits::FitsMeta::default()).map_err(|e| format!("cannot write the picture for the solver: {e}"))?;
+    let started = Instant::now();
+    if let Some(stars) = crate::starfind::find_stars(&mono, OWN_STARS_MIN) {
+        let xyls = workdir.join("solve.xyls");
+        if std::fs::write(&xyls, crate::starfind::xyls_bytes(&stars, mono.width, mono.height)).is_ok() {
+            let limit = OWN_STARS_LIMIT.min(req.timeout / 4);
+            match run_solver(solver, &xyls, limit, req, workdir, cancel) {
+                Ok(sol) => return Ok(sol),
+                Err(e) if e == CANCELLED => return Err(e),
+                Err(_) => clean_outputs(workdir),
+            }
+        }
+    }
+    run_solver(solver, &fits, req.timeout.saturating_sub(started.elapsed()).max(Duration::from_secs(5).min(req.timeout)), req, workdir, cancel)
+}
+
+/// One run of `solve-field` on `input` (a picture or a list of stars), for at most `limit`.
+fn run_solver(solver: &Path, input: &Path, limit: Duration, req: &Request, workdir: &Path, cancel: &AtomicBool) -> Result<Solution, String> {
     let mut cmd = Command::new(solver);
     cmd.args(["--no-plots", "--overwrite", "-N", "none", "--new-fits", "none", "--corr", "none", "--match", "none", "--rdls", "none", "--index-xyls", "none"])
-        .arg("--cpulimit").arg(format!("{}", req.timeout.as_secs().saturating_sub(2).max(5)))
+        .arg("--cpulimit").arg(format!("{}", limit.as_secs().saturating_sub(2).max(5)))
         .arg("-D").arg(workdir);
     if let Some(c) = &req.config { cmd.arg("--config").arg(c); }
     if let Some(sc) = req.scale_arcsec_px.filter(|s| *s > 0.0) {
@@ -242,7 +273,7 @@ pub fn solve(solver: &Path, frame: &Frame, req: &Request, workdir: &Path, cancel
     }
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-    cmd.arg(&fits).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.arg(input).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = cmd.spawn().map_err(|e| format!("cannot run the solver {}: {e}", solver.display()))?;
     // read the output on threads of their own so a full pipe cannot stop the solver
     let mut out = child.stdout.take();
@@ -258,9 +289,9 @@ pub fn solve(solver: &Path, frame: &Frame, req: &Request, workdir: &Path, cancel
                 clean_workdir(workdir);
                 return Err(CANCELLED.into());
             }
-            Ok(None) if started.elapsed() > req.timeout => {
+            Ok(None) if started.elapsed() > limit => {
                 kill_solver(&mut child);
-                return Err(format!("the solver gave no answer in {} seconds (check the mount's position and the focal length)", req.timeout.as_secs()));
+                return Err(format!("the solver gave no answer in {} seconds (check the mount's position and the focal length)", limit.as_secs()));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
             Err(e) => return Err(format!("the solver did not finish: {e}")),
@@ -367,6 +398,42 @@ mod tests {
         std::fs::write(&script, "#!/bin/sh\necho 'simplexy: found 2 sources.'\n").unwrap();
         let e = solve(&script, &frame, &Request { timeout: Duration::from_secs(10), ..req }, &work, &AtomicBool::new(false)).unwrap_err();
         assert!(e.contains("only 2 stars"), "{e}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn at_a_long_focal_length_the_solver_gets_the_stars_found_here_first() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rustflare-solve-xyls-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let script = dir.join("solve-field");
+        let work = dir.join("work");
+        // a stand-in that logs the file it is given as its last argument, and answers only when `ANSWER_FOR` says so
+        let make = |answers_for: &str| {
+            std::fs::write(&script, format!("#!/bin/sh\nfor a; do last=\"$a\"; done\necho \"$last\" >> \"{0}/calls\"\ncase \"$last\" in *.{1}) cat <<'X'\n{2}X\n;; *) echo 'Did not solve';; esac\n", dir.display(), answers_for, OUT)).unwrap();
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let _ = std::fs::remove_file(dir.join("calls"));
+        };
+        let stars = [(100.0, 120.0, 3000.0), (300.5, 80.0, 1500.0), (220.0, 260.0, 400.0), (60.0, 250.0, 300.0), (340.0, 300.0, 250.0), (180.0, 40.0, 220.0), (350.0, 180.0, 200.0), (120.0, 330.0, 180.0)];
+        let frame = crate::starfind::test_sky(&stars, &[(150, 150), (250, 200)], 400, 380);
+        let req = Request { hint: Some((12.6667, 10.0)), scale_arcsec_px: Some(0.239), radius_deg: 5.0, timeout: Duration::from_secs(20), config: None };
+        // the list of stars solves: one run, on the list
+        make("xyls");
+        assert_eq!(solve(&script, &frame, &req, &work, &AtomicBool::new(false)).unwrap().stars, Some(18));
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        assert_eq!(calls.lines().count(), 1, "{calls}");
+        assert!(calls.trim().ends_with("solve.xyls"), "{calls}");
+        // it does not: the solver then looks at the picture itself
+        make("fits");
+        assert_eq!(solve(&script, &frame, &req, &work, &AtomicBool::new(false)).unwrap().stars, Some(18));
+        let calls = std::fs::read_to_string(dir.join("calls")).unwrap();
+        let l: Vec<&str> = calls.lines().collect();
+        assert!(l.len() == 2 && l[0].ends_with("solve.xyls") && l[1].ends_with("solve.fits"), "{calls}");
+        // a picture with no wide stars (a short focal length): straight to the picture, as before
+        make("fits");
+        let blank = Frame::new(100, 100, PixelFormat::Mono16, vec![0; 20000]);
+        solve(&script, &blank, &req, &work, &AtomicBool::new(false)).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("calls")).unwrap().lines().count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
