@@ -4993,9 +4993,10 @@ impl Engine {
                     self.feed_sun_model(None, now, dims); // the model goes on predicting while the picture is too dark to measure
                 }
                 let since = *self.fail_since.get_or_insert(now);
+                let why = e.describe(self.noun());
                 if !self.fail_saved {
                     self.fail_saved = true;
-                    self.save_lost_frame(frame, &e.to_string()); // keep the first bad frame even if it turns out to be a blink
+                    self.save_lost_frame(frame, &why); // keep the first bad frame even if it turns out to be a blink
                 }
                 if !self.lost && now.duration_since(since) < Duration::from_secs(2) {
                     return;
@@ -5008,19 +5009,19 @@ impl Engine {
                 if first {
                     let held = match (&self.guide, self.calibration) { (GuideState::Guiding(g), Some(c)) => Some((g.target, c)), _ => None };
                     let drift = self.drift_model.drift();
-                    log::warn!("tracking lost: {e}");
-                    self.event("tracking_lost", json!({ "why": e.to_string(), "was_guiding": held.is_some(), "drift_px_s": drift.map(|d| [d.x, d.y]), "seconds_since_exposure_change": self.last_exposure_change.elapsed().as_secs_f64() }));
+                    log::warn!("tracking lost: {why}");
+                    self.event("tracking_lost", json!({ "why": why, "was_guiding": held.is_some(), "drift_px_s": drift.map(|d| [d.x, d.y]), "seconds_since_exposure_change": self.last_exposure_change.elapsed().as_secs_f64() }));
                     match (&self.guide, drift, self.last_good) {
                         (GuideState::Guiding(_), Some(d), Some((t0, p0, a0))) => {
                             // keep guiding on the learned drift: the framing is what matters
                             self.dead = Some(DeadReckoning::new(t0, p0, a0, d));
                             self.event("dead_reckoning_start", json!({ "drift_px_s": [d.x, d.y] }));
-                            self.status.error = Some(format!("tracking lost: {e}. Guiding goes on from the measured drift"));
+                            self.status.error = Some(format!("tracking lost: {why}. Guiding goes on from the measured drift"));
                         }
                         // a calibration rides out blinks of the tracker (it works from medians); only a long loss ends it
                         (GuideState::Calibrating(_), _, _) if now.duration_since(since) < Duration::from_secs(30) => {}
                         _ => {
-                            self.status.error = Some(format!("tracking lost: {e}"));
+                            self.status.error = Some(format!("tracking lost: {why}"));
                             self.stop_guiding_quietly();
                             self.guide_hold = held; // pulses stop while blind; the mount keeps tracking on its own
                         }
