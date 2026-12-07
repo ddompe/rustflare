@@ -453,8 +453,7 @@ async fn eclipse_rehearsal() {
 
     // a shallow partial eclipse (30 percent) can be stopped part way
     h.call(Command::EclipseRehearsal { action: "start".into(), mode: Some("partial".into()), totality_s: None, depth_pct: Some(30.0), speed: Some(60.0) }).await.unwrap();
-    tokio::time::sleep(Duration::from_secs(8)).await;
-    assert!(h.status.borrow().rehearsal.as_ref().is_some_and(|r| r.mode == "partial"));
+    wait_for(&h, 15.0, "the partial rehearsal runs", |s| s.rehearsal.as_ref().is_some_and(|r| r.mode == "partial")).await;
     h.call(Command::EclipseRehearsal { action: "stop".into(), mode: None, totality_s: None, depth_pct: None, speed: None }).await.unwrap();
     assert!(h.status.borrow().rehearsal.is_none());
     assert!(h.call(Command::EclipseRehearsal { action: "stop".into(), mode: None, totality_s: None, depth_pct: None, speed: None }).await.unwrap_err().contains("no rehearsal"));
