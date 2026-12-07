@@ -715,6 +715,9 @@ pub struct Engine {
     lane_prev: Option<(Instant, Vec2)>,
     pulse_settle_until: Instant,
     manual_slew_until: Instant,
+    /// Confirms the stops we send (see stopwatch.rs) and the axes the slew pad is moving now.
+    stop_watch: crate::stopwatch::StopWatch,
+    pad_axes: [bool; 2],
     /// The mount reports tracking off and no move of ours explains it: since when, and whether the user has been told.
     tracking_off_since: Option<Instant>,
     tracking_off_noticed: bool,
@@ -979,6 +982,8 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         lane_prev: None,
         pulse_settle_until: Instant::now(),
         manual_slew_until: Instant::now(),
+        stop_watch: Default::default(),
+        pad_axes: [false; 2],
         tracking_off_since: None,
         tracking_off_noticed: false,
         sun_held: false,
@@ -2352,9 +2357,18 @@ impl Engine {
                     return Err("stop guiding before slewing manually".into());
                 }
                 let m = self.mount.as_mut().ok_or("no mount connected")?;
+                let axis_no = if axis == Axis::Primary { 0 } else { 1 };
                 if speed == 0.0 {
+                    let sent = Instant::now();
                     m.slew(axis, SlewSpeed::zero()).map_err(s)?;
+                    self.pad_axes[axis_no] = false;
+                    // Confirm the release (stopwatch.rs), but only when the pad moves nothing else: a resent `:Q#` would stop the other axis too.
+                    if !self.pad_axes.iter().any(|a| *a) {
+                        self.stop_watch.arm(sent, Instant::now());
+                    }
                 } else {
+                    self.pad_axes[axis_no] = true;
+                    self.stop_watch.disarm();
                     let rate = RadPerSec(speed * SIDEREAL_RATE.0);
                     if !m.slewing_speed_supported(RadPerSec(rate.0.abs())) {
                         return Err(format!("slew speed {}x sidereal not supported by this mount", speed.abs()));
@@ -2367,7 +2381,10 @@ impl Engine {
                 self.goto = None; // STOP also cancels a GoTo
                 self.cancel_flip("stopped");
                 self.stop_guiding_quietly();
+                let sent = Instant::now();
                 self.mount.as_mut().ok_or("no mount connected")?.stop().map_err(s)?;
+                self.pad_axes = [false; 2];
+                self.stop_watch.arm(sent, Instant::now()); // read the slewing flag shortly after and resend if the stop did not take (stopwatch.rs)
                 Ok(json!({}))
             }
             Command::MountHome => {
@@ -2375,6 +2392,7 @@ impl Engine {
                 self.require_idle()?;
                 self.require_not_parked()?;
                 self.stop_guiding_quietly();
+                self.stop_watch.disarm();
                 self.mount.as_mut().ok_or("no mount connected")?.go_home().map_err(s)?;
                 self.mount_tracking = false; // the mount stops tracking to go home; the next poll confirms
                 self.manual_slew_until = Instant::now() + Duration::from_secs(60); // going home takes about 30 s and the mount reports "not tracking" meanwhile
@@ -2385,6 +2403,7 @@ impl Engine {
                 self.require_idle()?;
                 self.require_not_parked()?;
                 self.stop_guiding_quietly();
+                self.stop_watch.disarm();
                 let m = self.mount.as_mut().ok_or("no mount connected")?;
                 if !m.can_search_home() {
                     return Err("this mount cannot search for its home position".into());
@@ -3414,7 +3433,9 @@ impl Engine {
     fn poll_mount(&mut self) {
         self.check_link();
         self.maybe_restore_calibration();
-        if self.mount.is_none() || self.last_mount_poll.elapsed() < Duration::from_secs(2) {
+        // while a stop of ours is being confirmed the mount is read at the shortest gap the HAE69C can take (stopwatch::MIN_GAP), not every 2 s
+        let every = if self.stop_watch.is_armed() { crate::stopwatch::MIN_GAP } else { Duration::from_secs(2) };
+        if self.mount.is_none() || self.last_mount_poll.elapsed() < every {
             return;
         }
         self.last_mount_poll = Instant::now();
@@ -3462,6 +3483,7 @@ impl Engine {
                 }
                 let changed = st != self.mount_state;
                 self.mount_state = st;
+                self.verify_our_stop(st.slewing);
                 if changed {
                     self.publish(); // the state can change under us; show it now, not at the next command
                 }
@@ -3484,6 +3506,38 @@ impl Engine {
                 }
             }
             None => {}
+        }
+    }
+
+    /// Confirms a stop WE sent (MountStop, the slew pad's release): see stopwatch.rs for the observations, the hypothesis and the two rules.
+    /// Observed on the HAE69C: a stop is not always obeyed while the mount moves, and every command takes 300 to 600 ms. HYPOTHESIS: a
+    /// command that arrives while the firmware is busy is dropped. So: inside a 5 s window after our own stop, while the mount still says
+    /// "slewing", send `:Q#` again (3 times at most, 700 ms apart), and log every step. Outside that window, and for a motion we did not start
+    /// (a hand controller, ASIAIR, the iOptron app on the same mount), NOTHING is sent: stopping someone else's move would be a worse bug
+    /// than the one fixed here. Keep the window and the "not ours" rule when changing this. Pulses (guiding, calibration) are not part of it.
+    fn verify_our_stop(&mut self, slewing: Option<bool>) {
+        use crate::stopwatch::Verdict;
+        let now = Instant::now();
+        // anything of ours that moves the mount now: a stop to confirm is then void (we started a new move), and "not ours" does not apply
+        let new_motion = self.goto.is_some() || self.flip.is_some() || self.pulsing || now < self.pulse_settle_until || matches!(self.guide, GuideState::Calibrating(_));
+        if new_motion {
+            self.stop_watch.disarm();
+        }
+        let ours = new_motion || now < self.manual_slew_until || self.pad_axes.iter().any(|a| *a);
+        match self.stop_watch.observe(now, slewing, ours) {
+            Verdict::Nothing => {}
+            Verdict::Confirmed { latency_ms, retries } => self.event("mount_stop_confirmed", json!({ "latency_ms": latency_ms, "retries": retries })),
+            Verdict::Retry { attempt, since_ms } => {
+                let reply = self.mount.as_mut().map(|m| m.stop_again().map_err(|e| e.to_string()));
+                let (reply, error) = match reply { Some(Ok(r)) => (Some(r), None), Some(Err(e)) => (None, Some(e)), None => (None, None) };
+                self.event("mount_stop_retry", json!({ "attempt": attempt, "since_stop_ms": since_ms, "reply": reply, "error": error }));
+            }
+            Verdict::Unconfirmed { retries, since_ms } => {
+                self.event("mount_stop_unconfirmed", json!({ "retries": retries, "since_stop_ms": since_ms }));
+                self.notice("warning", "The mount still reports moving after the stop was sent several times. Stop it by hand (the hand controller) or with its power switch before it hits something.".into());
+                self.publish();
+            }
+            Verdict::NotOurs => self.event("mount_moving_not_ours", json!({ "note": "the mount reports slewing and nothing of ours is moving it: nothing is sent" })),
         }
     }
 
@@ -3684,6 +3738,11 @@ impl Engine {
     fn connect_mount(&mut self, driver: &str, device: Option<&str>) -> Result<(), String> {
         self.disconnect_mount();
         let opts = rustflare_mount::ConnectOptions { ble_token: crate::config::read(self.storage.config_file()).get("zwo_ble_token").and_then(|v| v.as_str()).map(String::from) };
+        #[cfg(test)]
+        if let Some(m) = crate::stopwatch::test_support::take(driver) {
+            self.adopt_mount(m);
+            return Ok(());
+        }
         let m = rustflare_mount::connect_with(driver, device, &self.sky, &opts).map_err(s)?;
         self.adopt_mount(m);
         Ok(())

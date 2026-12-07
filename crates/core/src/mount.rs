@@ -152,4 +152,7 @@ pub trait Mount: Send {
     fn slewing_speed_supported(&self, speed: RadPerSec) -> bool;
     /// Stops all motion. Does *not* change tracking.
     fn stop(&mut self) -> Result<()>;
+    /// A stop sent again after the engine saw the mount still slewing (stopwatch.rs): one command if the driver can, and its reply as text.
+    /// The default is `stop`. Only drivers whose mount is known to drop a stop need more.
+    fn stop_again(&mut self) -> Result<String> { self.stop().map(|_| String::new()) }
 }
