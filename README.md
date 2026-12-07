@@ -21,16 +21,25 @@
 
 **RustFlare is a small observatory computer for the Sun, the Moon and the planets.** It lives next to the telescope, on a Raspberry Pi or an x86 mini PC or laptop, and you run it from the browser on your phone: find the target, centre it, hold it there, record, and look at the result, without a keyboard or a Windows PC at the scope. It began as a solar tool and the Sun is still the best-supported target.
 
-**Contents:** [Pictures](#pictures) · [Who it is for](#who-it-is-for) · [Why it exists](#why-it-exists) · [A session, step by step](#a-session-step-by-step) · [What you get](#what-you-get) · [How it differs](#how-it-differs-from-other-projects) · [What you need](#what-you-need) · [Install](#install) · [Status](#status) · [Try it without hardware](#try-it-without-hardware) · [Documentation](#documentation) · [Support](#support-the-project)
+**Contents:** [Screenshots](#screenshots) · [Who it is for](#who-it-is-for) · [Why it exists](#why-it-exists) · [A session, step by step](#a-session-step-by-step) · [What you get](#what-you-get) · [How it differs](#how-it-differs-from-other-projects) · [What you need](#what-you-need) · [Install](#install) · [Status](#status) · [Try it without hardware](#try-it-without-hardware) · [Documentation](#documentation) · [Support](#support-the-project)
 
-## Pictures
+## Screenshots
+
+Real pictures from real sessions, none of them simulated: the app on a tablet and a frame taken with it. More will be added as they are captured. To add one, put the file in `docs/img/readme/` (under about 400 KB) and add a figure under the right heading.
+
+### Live view and tracking
+
+<p align="center">
+  <img src="docs/img/readme/tracking-saturn.jpg" alt="The RustFlare Track tab on a tablet: tracking Saturn, calibrated, guiding locked at 3.1 pixels, with the live view, the tracking circle and the left rail" width="900"><br>
+  <sub>Following Saturn: the Track tab holds the planet within about 3 px while it is guided (RustFlare v0.17.0, ZWO ASI533MC Pro).</sub>
+</p>
+
+### Pictures
 
 <p align="center">
   <img src="docs/img/readme/saturn.jpg" alt="Saturn with its rings seen almost edge-on, a single colour frame on a black sky" width="360"><br>
   <sub>Saturn, a single colour frame (cropped, no stacking) taken with RustFlare on 2026-12-06: ZWO ASI533MC Pro on a C11 with a 2x Barlow.</sub>
 </p>
-
-Every picture in this README was taken with RustFlare, not simulated. More real pictures will be added as they are captured.
 
 ## Who it is for
 
