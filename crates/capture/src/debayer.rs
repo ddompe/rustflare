@@ -51,6 +51,12 @@ pub fn bilinear(frame: &Frame, pattern: BayerPattern, gains: [f64; 3]) -> Rgb16 
 /// White-balance gains (R, G = 1, B) that make the bright part of the picture neutral: the Sun is taken as white. Uses
 /// the 2x2 blocks (sampled sparsely) whose green is at least half of the brightest sampled green.
 pub fn auto_white_balance(frame: &Frame, pattern: BayerPattern) -> [f64; 3] {
+    auto_white_balance_measured(frame, pattern).unwrap_or([1.0; 3])
+}
+
+/// Like [`auto_white_balance`], but `None` when nothing in the frame is clearly brighter than the sky: a picture of cloud or of noise has no
+/// colour to make neutral, and balancing it turns the next picture purple (the channels' black levels differ, and that is all there is to measure).
+pub fn auto_white_balance_measured(frame: &Frame, pattern: BayerPattern) -> Option<[f64; 3]> {
     let (bw, bh) = (frame.width as usize / 2, frame.height as usize / 2);
     let step = (bw.max(bh) / 200).max(1);
     let blk = pattern.block();
@@ -73,6 +79,14 @@ pub fn auto_white_balance(frame: &Frame, pattern: BayerPattern) -> [f64; 3] {
         }
         by += step;
     }
+    // a dim picture (under a tenth of full scale at its brightest) needs a target that stands four times above the typical sky block;
+    // a bright or uniform one (the Sun filling the frame) is balanced as before
+    let mut greens: Vec<f64> = blocks.iter().map(|v| v[1]).collect();
+    greens.sort_by(|a, b| a.total_cmp(b));
+    let gmed = greens.get(greens.len() / 2).copied().unwrap_or(0.0);
+    if gmax < 0.1 * frame.format.full_scale() && gmax < 4.0 * gmed {
+        return None;
+    }
     let (mut r, mut g, mut b, mut cnt) = (0.0, 0.0, 0.0, 0.0);
     for v in blocks.iter().filter(|v| v[1] >= gmax * 0.5 && v[1] > 0.0 && v[0] < 65000.0 && v[2] < 65000.0) {
         r += v[0];
@@ -81,10 +95,10 @@ pub fn auto_white_balance(frame: &Frame, pattern: BayerPattern) -> [f64; 3] {
         cnt += 1.0;
     }
     if cnt == 0.0 || r <= 0.0 || b <= 0.0 {
-        return [1.0, 1.0, 1.0];
+        return Some([1.0, 1.0, 1.0]);
     }
     let _ = cnt;
-    [(g / r).clamp(0.25, 4.0), 1.0, (g / b).clamp(0.25, 4.0)]
+    Some([(g / r).clamp(0.25, 4.0), 1.0, (g / b).clamp(0.25, 4.0)])
 }
 
 #[cfg(test)]
@@ -122,6 +136,23 @@ mod tests {
         assert!((40000.0 * g[0] - 30000.0).abs() < 1.0 && (15000.0 * g[2] - 30000.0).abs() < 1.0, "{g:?}");
         let img = bilinear(&f, BayerPattern::Rggb, g);
         assert_eq!(&img.data[..3], &[30000, 30000, 30000]);
+    }
+
+    #[test]
+    fn a_frame_of_noise_has_no_colour_to_balance() {
+        // sky noise with different black levels per channel (what turned the cloud-covered pictures purple), no target
+        let (w, h) = (64usize, 64usize);
+        let mut d = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let base: u16 = match (x & 1, y & 1) { (0, 0) => 300, (1, 1) => 380, _ => 340 };
+                let v = base + ((x * 7 + y * 13) % 9) as u16;
+                d.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let mut f = Frame::new(w as u32, h as u32, PixelFormat::Mono16, d);
+        f.bayer = Some(BayerPattern::Rggb);
+        assert_eq!(auto_white_balance_measured(&f, BayerPattern::Rggb), None);
     }
 
     #[test]

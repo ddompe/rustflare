@@ -4636,7 +4636,10 @@ impl Engine {
                 // (a few seconds after an exposure change are not judged: the frames in flight were taken with the old setting)
                 let settled = self.last_exposure_change.elapsed() > Duration::from_secs(5);
                 let sens = self.sensitivity();
-                let dark = picture_is_dark(settled, light_expected(self.bright_ref, sens), mean, self.dark_now);
+                // A planet is a few tens of pixels in a dark sky: the mean of the frame is the sky, not the planet, and does not follow the exposure
+                // (the black level and the noise do not scale with it), so the light-level test called a planet frame dark whenever the exposure
+                // had changed (the 2026-12-06 Saturn session). The locator's own gate (8 sigma above the sky) is the judge there.
+                let dark = self.status.profile != "planet" && picture_is_dark(settled, light_expected(self.bright_ref, sens), mean, self.dark_now);
                 self.dark_now = dark;
                 if settled && !dark {
                     // analysis runs at 10 Hz: 0.998 per analysis is about a minute; held per unit of sensitivity
@@ -4878,7 +4881,7 @@ impl Engine {
             let per = level / sens;
             self.good_level = Some(self.good_level.map_or(per, |g| 0.995 * g + 0.005 * per));
         }
-        let dark = crate::sunmodel::too_dark(self.good_level.map(|g| light_expected(g, sens)), level);
+        let dark = self.status.profile != "planet" && crate::sunmodel::too_dark(self.good_level.map(|g| light_expected(g, sens)), level);
         let meas = if dark { None } else { meas };
         let est = self.sun_model.update(meas, now, dims, free, None);
         let was_held = self.sun_held;

@@ -227,7 +227,26 @@ pub fn spawn(tx: JpegTx, stretch: Arc<AtomicBool>, peak_stretch: Arc<AtomicBool>
     std::thread::Builder::new()
         .name("preview".into())
         .spawn(move || {
-            while let Ok(mut frame) = frx.recv() {
+            // The picture the viewer sees after a pause (a still, a slow exposure) is kept so that a change of the stretch or the white balance
+            // draws it again at once, instead of waiting for the next exposure. Video frames arrive faster than this and are not kept.
+            let mut last: Option<Frame> = None;
+            let mut last_at = std::time::Instant::now() - std::time::Duration::from_secs(60);
+            let mut shown: Option<(bool, bool, &'static str, f64, f64)> = None;
+            loop {
+                let (mut frame, smooth) = match frx.recv_timeout(std::time::Duration::from_millis(250)) {
+                    Ok(f) => {
+                        let slow = last_at.elapsed() > std::time::Duration::from_millis(300);
+                        last_at = std::time::Instant::now();
+                        last = if slow { Some(f.clone()) } else { None };
+                        (f, !slow)
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                        let now_set = { let c = colour.lock().unwrap(); (stretch.load(Ordering::Relaxed), peak_stretch.load(Ordering::Relaxed), c.mode, c.r, c.b) };
+                        if shown == Some(now_set) { continue; }
+                        match last.clone() { Some(f) => (f, false), None => continue }
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                };
                 // flat-field correction is for display only: recordings stay raw
                 let (dark, field) = { let s = flat.lock().unwrap(); (if s.dark_enabled { s.dark.clone() } else { None }, if s.enabled { s.field.clone() } else { None }) };
                 if let Some(dk) = dark.filter(|d| d.matches(&frame)) {
@@ -252,18 +271,26 @@ pub fn spawn(tx: JpegTx, stretch: Arc<AtomicBool>, peak_stretch: Arc<AtomicBool>
                             "manual" => [c.r, 1.0, c.b],
                             _ => {
                                 // auto: measured on this frame, smoothed so the picture does not flicker
-                                let m = rustflare_capture::debayer::auto_white_balance(&frame, p);
-                                let o = c.applied;
-                                if o == [1.0; 3] { m } else { [o[0] * 0.8 + m[0] * 0.2, 1.0, o[2] * 0.8 + m[2] * 0.2] }
+                                // nothing brighter than the sky (cloud, a covered telescope): keep the balance of the last picture that had a target
+                                match rustflare_capture::debayer::auto_white_balance_measured(&frame, p) {
+                                    None => c.applied,
+                                    Some(m) => {
+                                        let o = c.applied;
+                                        // a picture after a pause (a still, a slow exposure) is not a step of a smooth video: take its own balance
+                                        if o == [1.0; 3] || !smooth { m } else { [o[0] * 0.8 + m[0] * 0.2, 1.0, o[2] * 0.8 + m[2] * 0.2] }
+                                    }
+                                }
                             }
                         };
                         c.applied = g;
                         g
                     }
                 };
-                if let Some(jpg) = encode_peak(&frame, st, mask.is_some(), gains, peak_stretch.load(Ordering::Relaxed)) {
+                let pk = peak_stretch.load(Ordering::Relaxed);
+                if let Some(jpg) = encode_peak(&frame, st, mask.is_some(), gains, pk) {
                     tx.send_replace(Some(Arc::new(jpg)));
                 }
+                shown = { let c = colour.lock().unwrap(); Some((st, pk, c.mode, c.r, c.b)) };
             }
         })
         .expect("spawn preview thread");
@@ -369,5 +396,26 @@ mod tests {
         // SOF0 marker: FF C0, length, precision, height, width
         let i = jpg.windows(2).position(|p| p == [0xFF, 0xC0]).unwrap();
         (u16::from_be_bytes([jpg[i + 7], jpg[i + 8]]), u16::from_be_bytes([jpg[i + 5], jpg[i + 6]]))
+    }
+
+    #[test]
+    fn a_change_of_stretch_draws_the_last_still_again_without_a_new_exposure() {
+        // a dim 16-bit picture: sky ~200, a patch ~2000
+        let (w, h) = (64u32, 64u32);
+        let mut d = Vec::new();
+        for y in 0..h { for x in 0..w { let v: u16 = if (20..40).contains(&x) && (20..40).contains(&y) { 2000 } else { 200 }; d.extend_from_slice(&v.to_le_bytes()); } }
+        let frame = Frame::new(w, h, PixelFormat::Mono16, d);
+        let (tx, mut rx) = watch::channel(None);
+        let stretch = Arc::new(AtomicBool::new(false));
+        let ftx = spawn(tx, stretch.clone(), Arc::new(AtomicBool::new(false)), Default::default(), Default::default(), Arc::new(std::sync::Mutex::new(Colour::default())));
+        ftx.send(frame).unwrap();
+        let wait = |rx: &mut watch::Receiver<Option<Arc<Vec<u8>>>>| {
+            for _ in 0..100 { if rx.has_changed().unwrap_or(false) { return rx.borrow_and_update().clone(); } std::thread::sleep(std::time::Duration::from_millis(50)); }
+            None
+        };
+        let plain = wait(&mut rx).expect("the first picture");
+        stretch.store(true, Ordering::Relaxed);
+        let stretched = wait(&mut rx).expect("the same picture drawn again with the stretch, no new frame sent");
+        assert_ne!(*plain, *stretched);
     }
 }
