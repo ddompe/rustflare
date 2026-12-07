@@ -42,6 +42,15 @@ The limit is the **stars in the picture**, not the program. Tested on the Pi wit
 - **2800 mm (14′):** solved everything, including a sparse patch of sky away from the Milky Way with only 18 stars detected.
 - **6000 mm (6.5′):** solved everywhere in the Milky Way region, and **failed in the sparse patch** (only about twenty catalogue stars in the whole picture). Point at a richer part of the sky for the solve, sync there, then go to the object.
 
+A first real sky at about 6500 mm (the edge of M42, a 6 arcminute picture) did not solve, and the reason is the same: the picture held only 6 stars that the star catalogue also lists, 2 of them bright. The solver needs about **8 or more stars** that it can match; with 6 it fails even when every one of them is measured exactly. What can be done about it:
+
+- **Aim at a richer field** for the solve, as above, and sync there. A 6 arcminute picture far from the Milky Way holds only 1 to 4 stars down to magnitude 12 to 13 (about what a 5 to 30 second exposure shows), too few to solve.
+- **Lengthen the exposure** (10 to 30 seconds, the gain so that the sky background stays well below the bright stars' saturation) or take a few and use the best: the picture above had 6 stars in 5 seconds and about 14 in the sum of eight.
+- **A shorter focal length for the solve**: with a focal reducer or without the Barlow the picture is 2 to 3 times wider and holds 4 to 10 times the stars. Sync with that, then put the Barlow back.
+- A bright star in the picture does not help by itself: the quads the solver matches need four stars close together.
+
+RustFlare's own star finder helps with one thing: at a long focal length the stars are 8 to 14 pixels wide, and the sensor has fixed bright spots (hot pixels, 2 to 3 pixels wide) that `solve-field` ranks among the best stars. The solver is therefore first given a list of the stars found here, without anything much narrower than the brightest stars, and looks at the picture itself only if that list does not solve (see [the M42 note](../project/2026-12-07-plate-solve-m42-6500mm.md)).
+
 ## Using it
 
 1. Point near the target, choose **Still** beside the record button (5 to 30 seconds), and press **Expose**: one picture with stars.
