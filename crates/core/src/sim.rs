@@ -91,6 +91,13 @@ impl SimSky {
         s.offset = Vec2::default();
     }
 
+    /// Moves the Sun image by `d` pixels at once (a test hook: a push off the target for the guider to correct).
+    pub fn nudge(&self, d: Vec2) {
+        let mut s = self.0.lock().unwrap();
+        Self::advance(&mut s);
+        s.offset = s.offset + d;
+    }
+
     /// Current displacement of the Sun image from frame centre, in pixels.
     pub fn offset(&self) -> Vec2 {
         let mut s = self.0.lock().unwrap();
