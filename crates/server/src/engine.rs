@@ -4799,7 +4799,8 @@ impl Engine {
         // the sidereal rate is 15.04 arcsec/s; the plate scale says how many pixels that is
         let px_per_sec_1x = self.status.optics.scale_arcsec_per_px.filter(|s| *s > 0.0).map(|s| 15.041 / s);
         let min_dim = w.min(h);
-        let margin = if self.status.profile == "planet" { radius.map_or(0.08 * min_dim, |r| (r * 1.15).clamp(0.08 * min_dim, 0.3 * min_dim)) } else { 0.08 * min_dim };
+        // a Sun (or Moon) disc is larger than the frame: the edge is not where the target is lost, and a partial disc has its centre only estimated
+        let margin = if self.status.profile.starts_with("sun") { 0.0 } else if self.status.profile == "planet" { radius.map_or(0.08 * min_dim, |r| (r * 1.15).clamp(0.08 * min_dim, 0.3 * min_dim)) } else { 0.08 * min_dim };
         Calibrator::for_field(CalField { width: w, height: h, radius, px_per_sec_1x, edge_margin: margin })
     }
 
