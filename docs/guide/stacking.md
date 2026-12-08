@@ -28,6 +28,8 @@ rustflare-stack stack burst.ser                       # one recording, FITS in s
 rustflare-stack session /media/pi/DRIVE/rustflare/2026-11-22/prominence_...   # every recording under a folder, into stacks/
 ```
 
+**Which dark and flat a stack gets.** Nothing needs to be set in `stack.json`. For a recording on disk the stacker reads the recorder's `catalog.json` in the folder; for a burst stacked straight from memory (*Stack only*) the recorder sends, with the burst, the library dark and flat that fit the camera's settings exactly (camera, picture size, exposure, gain, offset, 16 bit, temperature, optical setup, binning). A *nearest* match (something differs) is never applied. Either way the stack's FITS header says `DARKCORR` and `FLATCORR`, and the manifest note says which file was used or why none was. Before 0.19.1 a burst stacked from memory used only the `flat` and `darks` set in `stack.json`, which are empty by default, so those stacks had no calibration.
+
 With a flat and darks (raw recordings made in the Camera tab; the stacker builds its own masters from the SER files and never reads the PNG copies):
 
 ```sh
