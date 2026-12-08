@@ -71,7 +71,11 @@ fn connection(state_dir: &Path, sock: UnixStream, tlog: &Log, cals: &mut Option<
                     match Ring::from_fd(std::os::fd::AsFd::as_fd(&fd)) {
                         Ok(r) => {
                             rings.insert(no, r);
-                            while rings.len() > 3 {
+                            // Only the newest ring is stacked from (the recorder hands over bursts of its current ring only, one at a time here).
+                            // Every ring this process still maps keeps its shared memory (up to 4 GB each) resident even after the recorder is done
+                            // with it: three of them were enough for the kernel to kill the stacker on an 8 GB Pi (2026-12-08, after several pauses
+                            // and restarts of one recording), which lost five stacks.
+                            while rings.len() > 1 {
                                 let old = *rings.keys().min().unwrap();
                                 rings.remove(&old);
                             }
