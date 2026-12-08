@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>C tablet</title><style>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Status bar messages</title><style>
 :root{color-scheme:light;--bg:#f6f3ef;--surface:#fff;--raised:#e9e3dd;--line:#7d726b;--line-soft:#cfc7c0;--fg:#14110f;--muted:#3a332f;--faint:#5d544f;
 --accent:#b03d0b;--accent-ink:#fff;--ok:#14683a;--bad:#b3261e;--warn:#8a5a00;--info:#0b6a80;--danger:#b3261e;--control-line:#6b625d;--track:#857a73;--radius:10px;--tap:48px}
 *{box-sizing:border-box}
@@ -74,6 +74,44 @@ h2{font-size:1.1rem;margin:.1rem 0 .5rem}
 .swt.on{background:var(--accent);border-color:var(--accent)}.swt.on:after{left:27px;background:#fff}
 .locked{opacity:.55}
 .lockline{border:1.5px dashed var(--line);border-radius:var(--radius);padding:.5rem .7rem;font-weight:600;font-size:.92rem;margin-bottom:.6rem;background:var(--surface)}
+.sbar{gap:.5rem}
+.sbar .m{flex:1;min-width:0;display:flex;align-items:center;gap:.5rem;font-weight:650;font-size:.92rem;color:var(--fg);white-space:nowrap;overflow:hidden}
+.sbar .m span{overflow:hidden;text-overflow:ellipsis}
+.sbar .m i{width:.6rem;height:.6rem;border-radius:50%;flex:none;background:var(--faint)}
+.sbar.warn{background:#fdf0c4;border-top-color:#b8860b}.sbar.warn .m i{background:var(--warn)}
+.sbar.bad{background:#fbe0dc;border-top-color:var(--bad)}.sbar.bad .m i{background:var(--bad);border-radius:1px;transform:rotate(45deg)}
+.sbar.info{background:#e3f1f4;border-top-color:var(--info)}.sbar.info .m i{background:var(--info)}
+.sbar .act{font-weight:800;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.sbar .cnt{background:var(--fg);color:#fff;border-radius:999px;font-size:.75rem;padding:0 .45rem;min-width:1.3rem;text-align:center;flex:none}
+.sbar .dis{font-weight:700;color:var(--muted);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.sbar .ver{font-size:.75rem;color:var(--muted)}
+.pop{position:absolute;left:0;right:0;bottom:40px;background:var(--surface);border-top:2px solid var(--line);box-shadow:0 -8px 24px #0003;padding:.3rem .8rem .5rem;z-index:5}
+.pop .li{display:flex;gap:.6rem;align-items:flex-start;padding:.5rem 0;border-top:1px solid var(--line-soft);font-size:.92rem}
+.pop .li:first-child{border-top:0}
+.pop .li i{width:.6rem;height:.6rem;border-radius:50%;margin-top:.4rem;flex:none;background:var(--warn)}
+.pop .li.bad i{background:var(--bad)}.pop .li.info i{background:var(--info)}
+.pop .li .t{flex:1}.pop .li .t b{display:block}.pop .li .t span{color:var(--muted)}
+.pop .li .a{font-weight:800;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.pop .li .d{font-weight:700;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.bar2{background:var(--surface);border:2px solid var(--bad);border-radius:var(--radius);padding:.4rem .55rem .45rem .5rem;display:grid;grid-template-columns:auto 1fr auto;gap:.2rem .6rem;align-items:center;flex:none}
+.bar2.paused{border-color:var(--warn)}.bar2.fin{border-color:var(--info)}.bar2.ask{border-color:var(--fg);border-width:3px;grid-template-columns:1fr}
+.bar2 .gl{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;position:relative}
+.bar2 .gl svg{position:absolute;inset:0}
+.bar2 .gl .sqi{width:18px;height:18px;border-radius:3px;background:var(--bad)}
+.bar2.fin .gl .sqi{background:var(--info)}.bar2.paused .gl .sqi{background:var(--warn)}
+.bar2 .st{font-size:.78rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--bad)}
+.bar2.paused .st{color:var(--warn)}.bar2.fin .st{color:var(--info)}.bar2.ask .st{color:var(--fg)}
+.bar2 .big{font-size:1.4rem;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.bar2 .big small{font-size:.9rem;font-weight:650;color:var(--muted)}
+.bar2 .sub{font-size:.9rem;color:var(--muted);font-variant-numeric:tabular-nums;grid-column:1/-1}.bar2 .sub b{color:var(--fg)}
+.bar2 .btn{min-height:52px;min-width:76px;padding:0 .8rem}
+.bar2 .prog{grid-column:1/-1;height:.55rem;background:#d8d0c9;border-radius:6px;overflow:hidden;position:relative}
+.bar2 .prog i{position:absolute;left:0;top:0;bottom:0;background:var(--accent)}
+.bar2.fin .prog i{background:var(--info)}.bar2.paused .prog i{background:var(--warn)}
+.bar2 .two{display:flex;gap:.5rem}
+.bar2.ask .two{grid-column:1/-1}
+.bar2 .say{grid-column:1/-1;border-left:5px solid var(--info);background:#e8f4f7;padding:.3rem .6rem;font-weight:650;font-size:.92rem;border-radius:4px}
+.press{outline:3px dashed var(--accent);outline-offset:3px}
 /* the live bar */
 .bar{background:var(--surface);border:2px solid var(--bad);border-radius:var(--radius);padding:.45rem .55rem .5rem .75rem;display:grid;grid-template-columns:1fr auto auto;gap:.2rem .5rem;align-items:center;flex:none}
 .bar.paused{border-color:var(--warn)}.bar.saving{border-color:var(--info)}.bar.flats{border-color:var(--info)}
@@ -116,4 +154,22 @@ h2{font-size:1.1rem;margin:.1rem 0 .5rem}
 .states{display:flex;flex-direction:column;gap:12px;width:560px}
 .states .cell{background:var(--bg);border:2px solid #14110f;border-radius:14px;padding:.6rem}
 .states .cell p{margin:0 0 .4rem;font-size:.8rem;font-weight:800;color:var(--faint);text-transform:uppercase;letter-spacing:.05em}
-</style></head><body><div class="board"><div class="col"><p class="cap">C3. Tablet landscape: the compact bar keeps the picture large.</p><div class="dev tablet" style="display:flex;flex-direction:column"><div class="top"><b>Rust<i>Flare</i></b><span class="conn">Online</span><span class="muted" style="font-size:.8rem">Cam-X 1944×1472</span><div class="r"><span>Files</span></div></div><div class="main"><div class="view"><div class="pic"><div class="sun" style="left:85px;top:120px;width:430px;height:430px"></div><svg viewBox="0 0 100 100" preserveAspectRatio="none"><g fill="none" stroke="#e5322d" stroke-width=".4" vector-effect="non-scaling-stroke"><line x1="0" y1="50" x2="100" y2="50"/><line x1="50" y1="0" x2="50" y2="100"/></g></svg><div class="chips"><span class="chip warn"><i></i>Drive on USB 3: use a black USB 2 port<span class=go>Fix</span></span></div><div class="hud">Buffer <b>44%</b></div><div class="hud2">Exposure 6.8 ms<br>Flat <span class=ok>applied</span> · Dark <span class=ok>applied</span></div></div><div class="bar mini" role="status"><div class="ttl"><span class="st">Rec</span><span class="big" style="font-size:1.25rem">26 <small>/ 600</small></span><span class="muted" style="font-size:.9rem">next 21 s</span></div><div class="btn">Pause</div><div class="btn danger"><span class="sq"></span>Stop</div><div class="prog"><i style="width:4.3%"></i></div></div></div><div class="side"><div class="tabs"><div class=""><i class="ok"></i>Camera</div><div class=""><i></i>Focus</div><div class=""><i class="ok"></i>Aim</div><div class="on"><i></i>Track</div><div class=""><i class="rec"></i>Record</div><div class=""><i></i>More</div></div><div class="panel"><h2>Tracking</h2><div class="row"><div class="t"><span class="k">Tracking</span><div class="v">following</div></div></div><div class="row"><div class="t"><span class="k">Calibrate</span><div class="v">done</div></div></div><div class="btn danger wide" style="margin-top:.6rem">Stop guiding</div></div></div></div><div class="sbar"><span>Ready</span><span>v0.19</span></div></div></div></div></body></html>
+</style></head><body><div class="board"><div class="col"><p class="cap">S1. Closed: one line, the most serious message, a count, Dismiss.</p><div class="dev phone"><div class="top"><b>Rust<i>Flare</i></b><span class="conn">Online</span><span class="muted" style="font-size:.8rem">Cam-X 1944×1472</span><div class="r"><span>Files</span></div></div><div class="main"><div class="view"><div class="pic"><div class="sun" style="left:20px;top:90px;width:300px;height:300px"></div><svg viewBox="0 0 100 100" preserveAspectRatio="none"><g fill="none" stroke="#e5322d" stroke-width=".4" vector-effect="non-scaling-stroke"><line x1="0" y1="50" x2="100" y2="50"/><line x1="50" y1="0" x2="50" y2="100"/></g></svg><div class="hud2">Exposure 6.8 ms<br>Flat <span class=ok>applied</span> · Dark <span class=ok>applied</span></div></div><div class="stripstart"><div class="start"><div class="rg"></div><div><b>Start</b><span>Sequence · 300 frames</span></div></div><div class="btn">Snap</div></div></div><div class="panel"><h2>Record</h2><div class="">
+<div class="plan"><span class="big">300 frames, every 60 s, 600 times</span><div class="hint" style="margin:.2rem 0 0">Ends about 16:10 · 1.9 GB per burst · 4 s of capture each</div></div>
+<span class="lbl">What to record</span>
+<div class="seg"><span class="on">Sequence</span><span>+ Prominence</span><span>HDR lanes</span></div>
+<div class="g2"><div class="fld"><span class="lbl">Frames</span><div class="in">300</div></div><div class="fld"><span class="lbl">or seconds</span><div class="in ph">stop after…</div></div></div>
+<div class="g2"><div class="fld"><span class="lbl">Repeat every (s)</span><div class="in">60</div></div><div class="fld"><span class="lbl">Number of repeats</span><div class="in">600</div></div></div>
+<div class="disc">After each burst <small>Keep video</small></div>
+<div class="disc"><span>Saving to Field drive</span><small>192 GB free · ≈ 10 min <span class='tag warn'>USB 3 port</span></small></div>
+<div class="disc">Advanced <small>SER · never lose frames</small></div>
+<div class="disc">Stills <small>single frame, prominence pair</small></div></div></div></div><div class="tabs"><div class=""><i class="ok"></i>Camera</div><div class=""><i></i>Focus</div><div class=""><i class="ok"></i>Aim</div><div class=""><i></i>Track</div><div class="on"><i></i>Record</div><div class=""><i></i>More</div></div><div class="sbar warn"><span class="m"><i></i><span>USB 3 drive: use a USB 2 port</span><b class=cnt>2</b></span><span class=act>How</span><span class="dis">Dismiss</span></div></div></div><div class="col"><p class="cap">S2. Opened (tap the line): every message with its detail and its own Dismiss.</p><div class="dev phone"><div class="top"><b>Rust<i>Flare</i></b><span class="conn">Online</span><span class="muted" style="font-size:.8rem">Cam-X 1944×1472</span><div class="r"><span>Files</span></div></div><div class="main"><div class="view"><div class="pic"><div class="sun" style="left:20px;top:90px;width:300px;height:300px"></div><svg viewBox="0 0 100 100" preserveAspectRatio="none"><g fill="none" stroke="#e5322d" stroke-width=".4" vector-effect="non-scaling-stroke"><line x1="0" y1="50" x2="100" y2="50"/><line x1="50" y1="0" x2="50" y2="100"/></g></svg><div class="hud2">Exposure 6.8 ms<br>Flat <span class=ok>applied</span> · Dark <span class=ok>applied</span></div></div><div class="stripstart"><div class="start"><div class="rg"></div><div><b>Start</b><span>Sequence · 300 frames</span></div></div><div class="btn">Snap</div></div></div><div class="panel"><h2>Record</h2><div class="">
+<div class="plan"><span class="big">300 frames, every 60 s, 600 times</span><div class="hint" style="margin:.2rem 0 0">Ends about 16:10 · 1.9 GB per burst · 4 s of capture each</div></div>
+<span class="lbl">What to record</span>
+<div class="seg"><span class="on">Sequence</span><span>+ Prominence</span><span>HDR lanes</span></div>
+<div class="g2"><div class="fld"><span class="lbl">Frames</span><div class="in">300</div></div><div class="fld"><span class="lbl">or seconds</span><div class="in ph">stop after…</div></div></div>
+<div class="g2"><div class="fld"><span class="lbl">Repeat every (s)</span><div class="in">60</div></div><div class="fld"><span class="lbl">Number of repeats</span><div class="in">600</div></div></div>
+<div class="disc">After each burst <small>Keep video</small></div>
+<div class="disc"><span>Saving to Field drive</span><small>192 GB free · ≈ 10 min <span class='tag warn'>USB 3 port</span></small></div>
+<div class="disc">Advanced <small>SER · never lose frames</small></div>
+<div class="disc">Stills <small>single frame, prominence pair</small></div></div></div></div><div class="tabs"><div class=""><i class="ok"></i>Camera</div><div class=""><i></i>Focus</div><div class=""><i class="ok"></i>Aim</div><div class=""><i></i>Track</div><div class="on"><i></i>Record</div><div class=""><i></i>More</div></div><div class="sbar warn"><span class="m"><i></i><span>USB 3 drive: use a USB 2 port</span><b class=cnt>2</b></span><span class=act>How</span><span class="dis">Dismiss</span></div><div class="pop"><div class="li warn"><i></i><div class="t"><b>USB 3 drive: use a USB 2 port</b><span>On a Pi 5 the camera and the drive can drop off the bus. Stop, move the drive, wait for it to mount.</span></div><span class=a>How</span><span class="d">Dismiss</span></div><div class="li warn"><i></i><div class="t"><b>Buffer 85%: disk too slow</b><span>The camera will slow down or drop frames, as set under Advanced.</span></div><span class=a>Open Advanced</span><span class="d">Dismiss</span></div><div class="li info"><i></i><div class="t"><b>Drive is FAT32: files split at 4 GB</b><span>Nothing to do; reformat to exFAT for one file per recording.</span></div><span class="d">Dismiss</span></div><div class="li info"><i></i><div class="t"><b>Saved burst_b026 · 1.9 GB</b><span>Stays for five minutes.</span></div><span class=a>Open in Files</span><span class="d">Dismiss</span></div></div></div></div><div class="states" style="width:420px"><div class="cell" style="padding:0;overflow:hidden"><p style="padding:.4rem .6rem 0">Severity: problem (data may be lost)</p><div class="sbar bad"><span class="m"><i></i><span>3 frames lost</span></span><span class=act>Open Advanced</span><span class="dis">Dismiss</span></div></div><div class="cell" style="padding:0;overflow:hidden"><p style="padding:.4rem .6rem 0">Severity: warning (nothing lost, do something)</p><div class="sbar warn"><span class="m"><i></i><span>Stacker off: saved as video</span></span><span class=act>More</span><span class="dis">Dismiss</span></div></div><div class="cell" style="padding:0;overflow:hidden"><p style="padding:.4rem .6rem 0">Warning with a second message waiting (count badge)</p><div class="sbar warn"><span class="m"><i></i><span>USB 3 drive: use a USB 2 port</span><b class=cnt>2</b></span><span class=act>How</span><span class="dis">Dismiss</span></div></div><div class="cell" style="padding:0;overflow:hidden"><p style="padding:.4rem .6rem 0">Severity: information</p><div class="sbar info"><span class="m"><i></i><span>Saved burst_b026 · 1.9 GB</span></span><span class=act>Open in Files</span><span class="dis">Dismiss</span></div></div><div class="cell" style="padding:0;overflow:hidden"><p style="padding:.4rem .6rem 0">Nothing to say</p><div class="sbar None"><span class="m"><i></i><span></span></span><span class="dis">Dismiss</span></div></div></div></div></body></html>

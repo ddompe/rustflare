@@ -74,6 +74,44 @@ h2{font-size:1.1rem;margin:.1rem 0 .5rem}
 .swt.on{background:var(--accent);border-color:var(--accent)}.swt.on:after{left:27px;background:#fff}
 .locked{opacity:.55}
 .lockline{border:1.5px dashed var(--line);border-radius:var(--radius);padding:.5rem .7rem;font-weight:600;font-size:.92rem;margin-bottom:.6rem;background:var(--surface)}
+.sbar{gap:.5rem}
+.sbar .m{flex:1;min-width:0;display:flex;align-items:center;gap:.5rem;font-weight:650;font-size:.92rem;color:var(--fg);white-space:nowrap;overflow:hidden}
+.sbar .m span{overflow:hidden;text-overflow:ellipsis}
+.sbar .m i{width:.6rem;height:.6rem;border-radius:50%;flex:none;background:var(--faint)}
+.sbar.warn{background:#fdf0c4;border-top-color:#b8860b}.sbar.warn .m i{background:var(--warn)}
+.sbar.bad{background:#fbe0dc;border-top-color:var(--bad)}.sbar.bad .m i{background:var(--bad);border-radius:1px;transform:rotate(45deg)}
+.sbar.info{background:#e3f1f4;border-top-color:var(--info)}.sbar.info .m i{background:var(--info)}
+.sbar .act{font-weight:800;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.sbar .cnt{background:var(--fg);color:#fff;border-radius:999px;font-size:.75rem;padding:0 .45rem;min-width:1.3rem;text-align:center;flex:none}
+.sbar .dis{font-weight:700;color:var(--muted);text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.sbar .ver{font-size:.75rem;color:var(--muted)}
+.pop{position:absolute;left:0;right:0;bottom:40px;background:var(--surface);border-top:2px solid var(--line);box-shadow:0 -8px 24px #0003;padding:.3rem .8rem .5rem;z-index:5}
+.pop .li{display:flex;gap:.6rem;align-items:flex-start;padding:.5rem 0;border-top:1px solid var(--line-soft);font-size:.92rem}
+.pop .li:first-child{border-top:0}
+.pop .li i{width:.6rem;height:.6rem;border-radius:50%;margin-top:.4rem;flex:none;background:var(--warn)}
+.pop .li.bad i{background:var(--bad)}.pop .li.info i{background:var(--info)}
+.pop .li .t{flex:1}.pop .li .t b{display:block}.pop .li .t span{color:var(--muted)}
+.pop .li .a{font-weight:800;text-decoration:underline;text-underline-offset:3px;white-space:nowrap}
+.pop .li .d{font-weight:700;color:var(--muted);text-decoration:underline;text-underline-offset:3px}
+.bar2{background:var(--surface);border:2px solid var(--bad);border-radius:var(--radius);padding:.4rem .55rem .45rem .5rem;display:grid;grid-template-columns:auto 1fr auto;gap:.2rem .6rem;align-items:center;flex:none}
+.bar2.paused{border-color:var(--warn)}.bar2.fin{border-color:var(--info)}.bar2.ask{border-color:var(--fg);border-width:3px;grid-template-columns:1fr}
+.bar2 .gl{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;position:relative}
+.bar2 .gl svg{position:absolute;inset:0}
+.bar2 .gl .sqi{width:18px;height:18px;border-radius:3px;background:var(--bad)}
+.bar2.fin .gl .sqi{background:var(--info)}.bar2.paused .gl .sqi{background:var(--warn)}
+.bar2 .st{font-size:.78rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--bad)}
+.bar2.paused .st{color:var(--warn)}.bar2.fin .st{color:var(--info)}.bar2.ask .st{color:var(--fg)}
+.bar2 .big{font-size:1.4rem;font-weight:800;line-height:1.1;font-variant-numeric:tabular-nums}
+.bar2 .big small{font-size:.9rem;font-weight:650;color:var(--muted)}
+.bar2 .sub{font-size:.9rem;color:var(--muted);font-variant-numeric:tabular-nums;grid-column:1/-1}.bar2 .sub b{color:var(--fg)}
+.bar2 .btn{min-height:52px;min-width:76px;padding:0 .8rem}
+.bar2 .prog{grid-column:1/-1;height:.55rem;background:#d8d0c9;border-radius:6px;overflow:hidden;position:relative}
+.bar2 .prog i{position:absolute;left:0;top:0;bottom:0;background:var(--accent)}
+.bar2.fin .prog i{background:var(--info)}.bar2.paused .prog i{background:var(--warn)}
+.bar2 .two{display:flex;gap:.5rem}
+.bar2.ask .two{grid-column:1/-1}
+.bar2 .say{grid-column:1/-1;border-left:5px solid var(--info);background:#e8f4f7;padding:.3rem .6rem;font-weight:650;font-size:.92rem;border-radius:4px}
+.press{outline:3px dashed var(--accent);outline-offset:3px}
 /* the live bar */
 .bar{background:var(--surface);border:2px solid var(--bad);border-radius:var(--radius);padding:.45rem .55rem .5rem .75rem;display:grid;grid-template-columns:1fr auto auto;gap:.2rem .5rem;align-items:center;flex:none}
 .bar.paused{border-color:var(--warn)}.bar.saving{border-color:var(--info)}.bar.flats{border-color:var(--info)}
@@ -116,11 +154,11 @@ h2{font-size:1.1rem;margin:.1rem 0 .5rem}
 .states{display:flex;flex-direction:column;gap:12px;width:560px}
 .states .cell{background:var(--bg);border:2px solid #14110f;border-radius:14px;padding:.6rem}
 .states .cell p{margin:0 0 .4rem;font-size:.8rem;font-weight:800;color:var(--faint);text-transform:uppercase;letter-spacing:.05em}
-</style></head><body><div class="board"><div class="col"><p class="cap">B4. Tablet landscape, idle: the summary and rows fit without scrolling; Start is under the picture.</p><div class="dev tablet" style="display:flex;flex-direction:column"><div class="top"><b>Rust<i>Flare</i></b><span class="conn">Online</span><span class="muted" style="font-size:.8rem">Cam-X 1944×1472</span><div class="r"><span>Files</span></div></div><div class="main"><div class="view"><div class="pic"><div class="sun" style="left:85px;top:120px;width:430px;height:430px"></div><svg viewBox="0 0 100 100" preserveAspectRatio="none"><g fill="none" stroke="#e5322d" stroke-width=".4" vector-effect="non-scaling-stroke"><line x1="0" y1="50" x2="100" y2="50"/><line x1="50" y1="0" x2="50" y2="100"/></g></svg><div class="chips"><span class="chip warn"><i></i>Drive on USB 3: use a black USB 2 port<span class=go>Fix</span></span></div><div class="hud2">Exposure 6.8 ms<br>Flat <span class=ok>applied</span> · Dark <span class=ok>applied</span></div></div><div class="stripstart"><div class="start"><div class="rg"></div><div><b>Start</b><span>Sequence · 300 frames</span></div></div><div class="btn">Snap</div></div></div><div class="side"><div class="tabs"><div class=""><i class="ok"></i>Camera</div><div class=""><i></i>Focus</div><div class=""><i class="ok"></i>Aim</div><div class=""><i></i>Track</div><div class="on"><i></i>Record</div><div class=""><i></i>More</div></div><div class="panel"><h2>Record</h2><div class="">
+</style></head><body><div class="board"><div class="col"><p class="cap">B4. Tablet landscape, idle: the summary and rows fit without scrolling; Start is under the picture.</p><div class="dev tablet" style="display:flex;flex-direction:column"><div class="top"><b>Rust<i>Flare</i></b><span class="conn">Online</span><span class="muted" style="font-size:.8rem">Cam-X 1944×1472</span><div class="r"><span>Files</span></div></div><div class="main"><div class="view"><div class="pic"><div class="sun" style="left:85px;top:120px;width:430px;height:430px"></div><svg viewBox="0 0 100 100" preserveAspectRatio="none"><g fill="none" stroke="#e5322d" stroke-width=".4" vector-effect="non-scaling-stroke"><line x1="0" y1="50" x2="100" y2="50"/><line x1="50" y1="0" x2="50" y2="100"/></g></svg><div class="hud2">Exposure 6.8 ms<br>Flat <span class=ok>applied</span> · Dark <span class=ok>applied</span></div></div><div class="stripstart"><div class="start"><div class="rg"></div><div><b>Start</b><span>Sequence · 300 frames</span></div></div><div class="btn">Snap</div></div></div><div class="side"><div class="tabs"><div class=""><i class="ok"></i>Camera</div><div class=""><i></i>Focus</div><div class=""><i class="ok"></i>Aim</div><div class=""><i></i>Track</div><div class="on"><i></i>Record</div><div class=""><i></i>More</div></div><div class="panel"><h2>Record</h2><div class="">
 <div class="plan"><span class="muted" style="font-size:.85rem;font-weight:700;text-transform:uppercase;letter-spacing:.05em">Start will record</span><div class="big" style="margin-top:.15rem">300 frames, every 60 s, 600 times</div><div class="hint" style="margin:.2rem 0 0">Ends about 16:10 · 1.9 GB per burst</div></div>
 <div class="row"><div class="t"><span class="k">What</span><div class="v">Sequence at 6.77 ms</div></div><span class="ch">›</span></div>
 <div class="row"><div class="t"><span class="k">How much, how often</span><div class="v">300 frames · every 60 s · 600 times</div></div><span class="ch">›</span></div>
 <div class="row"><div class="t"><span class="k">After each burst</span><div class="v">Keep video</div></div><span class="ch">›</span></div>
 <div class="row"><div class="t"><span class="k">Saving to</span><div class="v">Field drive · 192 GB free · ≈ 10 min</div></div><span class="tag warn">USB 3 port</span><span class="ch">›</span></div>
 <div class="row"><div class="t"><span class="k">More options</span><div class="v">SER · never lose frames</div></div><span class="ch">›</span></div>
-<div class="row"><div class="t"><span class="k">Single frame and prominence pair</span></div><span class="ch">›</span></div></div></div></div></div><div class="sbar"><span>Ready</span><span>v0.19</span></div></div></div></div></body></html>
+<div class="row"><div class="t"><span class="k">Single frame and prominence pair</span></div><span class="ch">›</span></div></div></div></div></div><div class="sbar warn"><span class="m"><i></i><span>USB 3 drive: use a USB 2 port</span></span><span class=act>How</span><span class="dis">Dismiss</span></div></div></div></div></body></html>
