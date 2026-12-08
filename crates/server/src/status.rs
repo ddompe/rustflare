@@ -47,6 +47,24 @@ pub struct CameraStatus {
     pub usb: Option<UsbLinkStatus>,
 }
 
+/// USB trouble that was seen (never predicted): counted per session, with the last hour apart.
+#[derive(Clone, Serialize, Default, schemars::JsonSchema)]
+pub struct UsbTroubleStatus {
+    /// Camera drops this session / in the last hour.
+    pub camera_drops: u32,
+    pub camera_drops_hour: u32,
+    /// Capture drive lost (gone, read-only, a failed write while recording) this session / in the last hour.
+    pub drive_losses: u32,
+    pub drive_losses_hour: u32,
+    /// Unix seconds of the last one.
+    pub last_at: u64,
+    /// What the last one was and why.
+    pub last_what: String,
+    /// Link speeds (Mbit/s) when the app knows them: the drive's, and the camera's as it was when it dropped.
+    pub drive_link_mbps: Option<u32>,
+    pub camera_link_mbps: Option<u32>,
+}
+
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct UsbLinkStatus {
     pub speed_mbps: u32,
@@ -730,6 +748,8 @@ pub struct Status {
     pub capture: CaptureStatus,
     pub after_burst: AfterBurstStatus,
     pub notices: Vec<Notice>,
+    /// USB trouble that was actually seen this session (a camera that stopped answering, a capture drive that vanished or failed a write): None until it happens.
+    pub usb_trouble: Option<UsbTroubleStatus>,
     /// Last asynchronous error, shown by the UI until a new action succeeds.
     pub error: Option<String>,
     pub seq: u64,
@@ -780,6 +800,7 @@ impl Default for Status {
             capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, home_when_done: false, direct_io: DirectIoStatus::default(), stopping: None },
             after_burst: AfterBurstStatus::default(),
             notices: Vec::new(),
+            usb_trouble: None,
             error: None,
             seq: 0,
         }

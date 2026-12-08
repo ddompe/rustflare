@@ -112,7 +112,7 @@
         {
           "id": "messages",
           "title": "Messages",
-          "text": "Warnings and advice (a USB 3 drive, a stacker that is off, frames lost) appear here, short. Tap the bar to read all of it; Dismiss hides one until it changes.",
+          "text": "Warnings and advice (USB trouble that was seen, a stacker that is off, frames lost) appear here, short. Tap the bar to read all of it; Dismiss hides one until it changes.",
           "target": ".sbar",
           "tab": "record"
         },

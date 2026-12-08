@@ -955,42 +955,59 @@ test('the automatic flip switched on after the meridian does nothing: a mount al
   await put(page, '/mount/autoflip', { enabled: false, record_min: 5, flip_min: 1 })
 })
 
-test('a drive on a USB 3 port next to a USB 3 camera is a short message in the status bar, dismissed for good until the drive changes, and the full text is in More, Storage', async ({ page }) => {
-  const drive = { label: '' }
-  const warning = 'This drive is on a USB 3 port, like Apollo-M MINI. Move the drive to a black USB 2.0 port.'
+/** Puts `patch` on every status the page receives over its WebSocket, to show a state the simulators do not reach by themselves. Call before page.goto. */
+async function patchStatusLive(page: import('@playwright/test').Page, patch: (s: any) => void) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    const server = ws.connectToServer()
+    server.onMessage((m) => { try { const s = JSON.parse(String(m)); patch(s); ws.send(JSON.stringify(s)) } catch { ws.send(m) } })
+    ws.onMessage((m) => server.send(m))
+  })
+}
+
+test('a drive on a USB 3 link says nothing in advance: only a tag with its speed, no message and no amber line on Start', async ({ page }) => {
   await page.route('**/api/storage', async (route) => {
     if (route.request().method() !== 'GET') return route.continue()
     const r = await route.fetch()
     const j = await r.json()
-    j.current.warning = warning
-    if (drive.label) j.current.label = drive.label
+    j.current.link_mbps = 5000
     await route.fulfill({ response: r, json: j })
   })
   await page.goto('/')
   await page.evaluate(() => localStorage.removeItem('rf.msgGone'))
   await page.reload()
-  await page.getByRole('tab', { name: /^Camera/ }).click() // the Record tab adds drive notes of its own
-  const bar = page.locator('.sbar')
-  await expect(bar).toContainText('USB 3 drive: use a USB 2 port')
-  // the long form is behind a tap; no paragraph on the Record tab, only a one-word tag and Start's amber line
-  await bar.locator('.sbar-btn').click()
-  await expect(page.locator('.sbar-pop')).toContainText('USB 2.0 port')
-  await bar.locator('.sbar-btn').click()
   await page.getByRole('tab', { name: /^Record/ }).click()
-  await expect(page.getByRole('tabpanel').getByRole('alert').filter({ hasText: 'USB 2.0 port' })).toHaveCount(0)
   await expect(page.getByRole('tabpanel').locator('.tag', { hasText: 'USB 3' })).toBeVisible()
-  await expect(page.locator('.quick-rec')).toContainText('USB 3 drive: move it first')
+  await expect(page.locator('.quick-rec')).not.toContainText('USB 3 drive')
   await page.getByRole('tab', { name: /^Camera/ }).click()
-  await bar.getByRole('button', { name: 'Dismiss' }).click()
-  await expect(bar).toContainText('Ready')
+  await expect(page.locator('.sbar')).not.toContainText('USB')
+})
+
+test('USB trouble that was seen is a short message in the status bar with what was seen, dismissable, and gone when the hour is over', async ({ page }) => {
+  const now = Math.floor(Date.now() / 1000)
+  const trouble = { camera_drops: 2, camera_drops_hour: 2, drive_losses: 0, drive_losses_hour: 0, last_at: now - 60, last_what: 'camera stopped answering: timeout waiting for frame', drive_link_mbps: 5000, camera_link_mbps: 5000 }
+  await patchStatusLive(page, (s) => { s.usb_trouble = trouble })
+  await page.goto('/')
+  await page.evaluate(() => localStorage.removeItem('rf.msgGone'))
   await page.reload()
   await page.getByRole('tab', { name: /^Camera/ }).click()
-  await expect(page.locator('.sbar-btn')).toContainText('Ready') // still dismissed after a reload
-  drive.label = 'Another drive' // another drive: shown again
-  await expect(bar).toContainText('USB 3 drive', { timeout: 10_000 })
-  await page.getByRole('tab', { name: /^More/ }).click()
-  await openMoreItem(page, 'Storage')
-  await expect(page.getByRole('alert').filter({ hasText: 'USB 2.0 port' }).first()).toBeVisible()
+  const bar = page.locator('.sbar')
+  await expect(bar).toContainText('USB trouble: the camera dropped 2 times in the last hour')
+  await bar.locator('.sbar-btn').click()
+  await expect(page.locator('.sbar-pop')).toContainText('timeout waiting for frame')
+  await expect(page.locator('.sbar-pop')).toContainText('lsusb -t')
+  await bar.locator('.sbar-btn').click()
+  await bar.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(bar).not.toContainText('USB trouble')
+})
+
+test('USB trouble older than an hour is not shown', async ({ page }) => {
+  const old = Math.floor(Date.now() / 1000) - 7200
+  await patchStatusLive(page, (s) => { s.usb_trouble = { camera_drops: 1, camera_drops_hour: 1, drive_losses: 0, drive_losses_hour: 0, last_at: old, last_what: 'x', drive_link_mbps: null, camera_link_mbps: null } })
+  await page.goto('/')
+  await page.evaluate(() => localStorage.removeItem('rf.msgGone'))
+  await page.reload()
+  await page.getByRole('tab', { name: /^Camera/ }).click()
+  await expect(page.locator('.sbar')).not.toContainText('USB trouble')
 })
 
 

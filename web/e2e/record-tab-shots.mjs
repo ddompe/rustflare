@@ -35,7 +35,7 @@ for (const [dev, viewport] of Object.entries(sizes)) {
         if (route.request().method() !== 'GET') return route.continue()
         const r = await route.fetch(); const j = await r.json()
         j.current.internal = false; j.current.max_file_bytes = null // so that the two messages are the ones of the plan and the drive
-        j.current.warning = 'This drive is on a USB 3 port, like the camera. Move the drive to a black USB 2.0 port.'
+        j.current.link_mbps = 5000
         await route.fulfill({ response: r, json: j })
       })
     }

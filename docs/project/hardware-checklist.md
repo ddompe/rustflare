@@ -59,6 +59,7 @@ Open: the Sun slid about 330 px along the secondary (Dec) axis three times, roug
 | #59 | Guider on a real sky | Calibrate, *Hold position* for 20+ minutes; no oscillation, few pulses per minute; try the Track > *Guiding settings* |
 | #3 | Tracking on real H-alpha | limb tracker finds the partial disc; radius matches Optics |
 
+| new | USB trouble message | Camera on one blue port, drive on the other: no USB message at all. Pull the capture drive during a recording (or replug the camera): the bar says *USB trouble: ...* with the link speeds, `lsusb -t` shows the buses, and `usb_trouble` is in `GET /api/debug/events`. Simulator only so far (camera drop hook) |
 | new | Darks | Cap on, Record > Darks > *Capture darks (cap on)*: hot pixels disappear from the live view, overlay *Dark: applied*; change the exposure and it says *mismatch* |
 | new | FITS and drop policy | Record 100 frames as FITS (Record > Advanced > File format; open one in a viewer: image upright, EXPTIME and GAIN present); on the USB stick at full rate try *Keep camera speed* and check the dropped count |
 | new | Buffer reuse | With the phone tab closed and then open, `top -H -p $(pgrep -x rustflare-serve)`: compare CPU with the ~55 % measured before ([performance audit](performance-audit.md)) |

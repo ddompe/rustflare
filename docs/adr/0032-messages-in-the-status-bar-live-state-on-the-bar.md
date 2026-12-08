@@ -16,3 +16,5 @@ The Record tab carried a progress card, the RAM buffer sentence, the file path, 
 ## Consequences
 
 Information messages about the drive (FAT32, SD card) show only while the Record tab is open, so a test or a user who never records does not see them on every tab. The API is unchanged; messages are derived in the client from the status and the storage state.
+
+Update 2026-12-08: the message *USB 3 drive: use a USB 2 port* (a prediction from how the ports were used) is gone, by the owner's decision: on his Pi 5 a camera and a drive on the two different USB 3 controllers ran 5 hours with no trouble. The bar now says *USB trouble: ...* (id `usb.trouble`, warn) only after trouble was seen: a camera that stopped answering or a capture drive that vanished or failed a write while recording, counted in `status.usb_trouble`.

@@ -28,8 +28,8 @@ export function ReadyCard({ status, storage: data, open, extra }: { status: Stat
     : { id: 'site', label: 'Site and clock', state: `site not set, ${clock}`, tone: 'warn' })
 
   if (cur) {
-    const bad = cur.problem || cur.warning || cur.max_file_bytes != null
-    const why = cur.problem ?? (cur.max_file_bytes != null ? 'FAT32: files stop at 4 GB' : cur.warning ? 'check the USB connection' : '')
+    const bad = cur.problem || cur.max_file_bytes != null
+    const why = cur.problem ?? (cur.max_file_bytes != null ? 'FAT32: files stop at 4 GB' : '')
     checks.push({ id: 'storage', label: 'Storage', state: `${cur.label || 'drive'}: ${gb(cur.free)} free${why ? `, ${why}` : ''}`, tone: bad || !cur.available ? 'warn' : 'ok' })
   } else checks.push({ id: 'storage', label: 'Storage', state: 'reading…', tone: 'idle' })
 

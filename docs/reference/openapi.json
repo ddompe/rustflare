@@ -3070,6 +3070,17 @@
               }
             ]
           },
+          "usb_trouble": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsbTroubleStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "USB trouble that was actually seen this session (a camera that stopped answering, a capture drive that vanished or failed a write): None until it happens."
+          },
           "version": {
             "description": "The software version, and for a local build the commit it was built from (`0.7.1 (local 48fb5bc)`): shown in a corner of every screen.",
             "type": "string"
@@ -3241,6 +3252,69 @@
         "required": [
           "slow",
           "speed_mbps"
+        ],
+        "type": "object"
+      },
+      "UsbTroubleStatus": {
+        "description": "USB trouble that was seen (never predicted): counted per session, with the last hour apart.",
+        "properties": {
+          "camera_drops": {
+            "description": "Camera drops this session / in the last hour.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "camera_drops_hour": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "camera_link_mbps": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "drive_link_mbps": {
+            "description": "Link speeds (Mbit/s) when the app knows them: the drive's, and the camera's as it was when it dropped.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "drive_losses": {
+            "description": "Capture drive lost (gone, read-only, a failed write while recording) this session / in the last hour.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "drive_losses_hour": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "last_at": {
+            "description": "Unix seconds of the last one.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "last_what": {
+            "description": "What the last one was and why.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "camera_drops",
+          "camera_drops_hour",
+          "drive_losses",
+          "drive_losses_hour",
+          "last_at",
+          "last_what"
         ],
         "type": "object"
       },

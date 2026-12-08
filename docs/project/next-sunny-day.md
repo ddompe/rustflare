@@ -19,7 +19,7 @@ If the Sun is out as well: the tracker analysis time on the Pi (`GET /api/debug/
 
 ## Before the Sun
 
-- **Drive on a black USB 2.0 port, camera on a blue USB 3 port.** More > Storage must show no USB warning. (Plug the drive into a blue port once to see the warning appear, then move it back.)
+- **Camera on one blue USB 3 port, drive on the other.** `lsusb -t` shows them on buses 2 and 4; no *USB trouble* message in the status bar.
 - **Power:** `vcgencmd get_throttled` says `0x0` and `journalctl -k | grep -i undervolt` is empty after ten minutes of live view. The supply used on 2026-11-26 negotiated only 900 mA (`max_current` in `/proc/device-tree/chosen/power`).
 - **Logs on:** More > Logs and folder names (a picture every 10 s) and the sampler (`scripts/pi-sampler.py 6` on the Pi) so a bad moment can be reconstructed. The sampler now survives a service restart.
 - **Free space:** at least 20 GB on the drive; delete test recordings from earlier days.

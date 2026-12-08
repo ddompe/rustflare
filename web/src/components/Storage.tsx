@@ -40,12 +40,6 @@ function InternalNote({ cur }: { cur: StorageInfo }) {
   )
 }
 
-/** How the drive is connected: a USB 3 drive next to a USB 3 camera drops both off the bus on the Pi 5. */
-function UsbWarning({ cur }: { cur: StorageInfo }) {
-  if (!cur.warning) return null
-  return <div className="warn" role="alert">{cur.warning}</div>
-}
-
 function Fat32Warning({ cur, limit }: { cur: StorageInfo; limit: number | null }) {
   if (cur.max_file_bytes == null) return null
   return (
@@ -67,7 +61,7 @@ export function StorageLine({ status, onChange }: { status: Status | null; onCha
       <div className="store-main">
         <span><b>Saving to {cur.label}</b>{' '}
           {cur.available
-            ? <span className="muted">{cur.warning ? <b className="tag warn-text">USB 3</b> : null} {gb(cur.free)} free{minutes != null ? ` · ≈ ${minutes >= 120 ? `${(minutes / 60).toFixed(1)} h` : `${minutes.toFixed(0)} min`} at ${cam!.fps.toFixed(0)} fps` : ''}</span>
+            ? <span className="muted">{cur.link_mbps != null ? <b className="tag">{cur.link_mbps >= 5000 ? 'USB 3' : cur.link_mbps > 0 ? 'USB 2' : ''}</b> : null} {gb(cur.free)} free{minutes != null ? ` · ≈ ${minutes >= 120 ? `${(minutes / 60).toFixed(1)} h` : `${minutes.toFixed(0)} min`} at ${cam!.fps.toFixed(0)} fps` : ''}</span>
             : <span className="bad-text">not available: {cur.problem}</span>}
         </span>
         <button type="button" className="quiet small" onClick={onChange}>Change</button>
@@ -100,7 +94,6 @@ export function StorageSettings({ status }: { status: Status | null }) {
       ) : (
         <div className="err">Not available: {cur.problem}</div>
       )}
-      <UsbWarning cur={cur} />
       <Fat32Warning cur={cur} limit={limit} />
       <InternalNote cur={cur} />
       {cur.internal && (
