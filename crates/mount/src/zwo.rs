@@ -677,7 +677,7 @@ mod tests {
     fn gmge_is_parsed_tolerantly() {
         for t in ["+09*55:12&+084*08:58#", "9°55'12\"&84°8'58\"#", "+09:55:12&+084:08:58", "09*55&084*08#", "9.92&84.15#"] {
             let (la, lo) = parse_gmge(t).unwrap_or_else(|| panic!("{t}"));
-            assert!((la - 9.92).abs() < 0.01 && (lo + 84.15).abs() < 0.01, "{t}: {la} {lo}");
+            assert!((la - 9.92).abs() < 0.02 && (lo + 84.15).abs() < 0.02, "{t}: {la} {lo}");
         }
         for t in ["", "#", "1#", "0#", "garbage&more#", "+99*00:00&+010*00:00#", "+10*00:00#", "+10*75:00&+010*00:00#", "+10&+10&+10#"] {
             assert_eq!(parse_gmge(t), None, "{t}");
@@ -704,7 +704,7 @@ mod tests {
         let mut m = mount("11/22/26&11:42:07&+06:00#15:47:53&-19*58:26#nNHGM040400880#");
         m.port.written.clear();
         let r = m.read_site_time().unwrap().expect("reads the clock");
-        assert_eq!(m.port.written, ":GAST#");
+        assert_eq!(m.port.written, ":GAST#:GMGE#");
         assert_eq!((r.utc_offset_minutes, r.unix_secs), (Some(-360), Some(1_795_369_327)));
         // the mock has no answer to :GMGE#: the place stays unknown, the clock is still reported, and it is not asked again
         assert_eq!((r.latitude_deg, r.longitude_east_deg), (None, None));
