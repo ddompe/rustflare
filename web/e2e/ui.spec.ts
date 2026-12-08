@@ -282,7 +282,7 @@ test('a dark names what differs from the camera, and each camera keeps its own d
 test('recordings go to a folder named for target, camera and setup with a catalog, and darks to the camera library', async ({ page }) => {
   const st = async () => (await page.request.get('/api/status')).json()
   await post(page, '/capture/sequence', { name: 'layout', frames: 5, format: 'ser' })
-  await expect.poll(async () => (await st()).capture.last_file, { timeout: 30_000 }).toMatch(/^\d{4}-\d\d-\d\d\/sun_ha_[A-Za-z0-9-]+\/seq_\d{6}Z_layout\.ser$/)
+  await expect.poll(async () => (await st()).capture.last_file, { timeout: 30_000 }).toMatch(/^\d{4}-\d\d-\d\d\/sun_ha_[A-Za-z0-9-]+\/seq_\d{6}_layout\.ser$/)
   const file: string = (await st()).capture.last_file
   const folder = file.slice(0, file.lastIndexOf('/'))
   // the catalog names the recording
@@ -292,7 +292,7 @@ test('recordings go to a folder named for target, camera and setup with a catalo
   expect(cat.recordings.map((r: { file: string }) => r.file)).toContain(file.slice(file.lastIndexOf('/') + 1))
   // a dark goes to the camera's library, and refreshing the catalog finds it
   await post(page, '/capture/darks', { frames: 3 })
-  await expect.poll(async () => (await st()).darks.name, { timeout: 60_000 }).toMatch(/^calibration\/[A-Za-z0-9-]+\/darks\/dark_g\d+_o\d+_.*_\d{8}_\d{6}Z_master\.png$/)
+  await expect.poll(async () => (await st()).darks.name, { timeout: 60_000 }).toMatch(/^calibration\/[A-Za-z0-9-]+\/darks\/dark_g\d+_o\d+_.*_\d{8}_\d{6}_master\.png$/)
   await expect.poll(async () => (await st()).capture.state, { timeout: 60_000 }).toBe('idle')
   const r = await (await post(page, '/catalog/refresh', { path: folder })).json()
   expect(r.folders).toBeGreaterThan(0)
@@ -344,7 +344,7 @@ test('the tags in folder names are listed, can be renamed, and a bad one is refu
   try {
     expect((await put(page, '/tags', { scope: 'camera', full: cam.full, tag: 'camx' })).ok()).toBe(true)
     await expect.poll(async () => (await post(page, '/capture/sequence', { name: 'tagtest', frames: 4, format: 'ser' })).text(), { timeout: 10_000 }).toContain('buffer_frames')
-    await expect.poll(async () => (await (await page.request.get('/api/status')).json()).capture.last_file as string | null ?? '', { timeout: 20_000 }).toMatch(/sun_ha_camx(_[^/]+)?\/seq_\d{6}Z_tagtest\.ser$/)
+    await expect.poll(async () => (await (await page.request.get('/api/status')).json()).capture.last_file as string | null ?? '', { timeout: 20_000 }).toMatch(/sun_ha_camx(_[^/]+)?\/seq_\d{6}_tagtest\.ser$/)
     // the editor in More shows it
     await page.goto('/')
     await page.getByRole('tab', { name: /^More/ }).click()
