@@ -115,6 +115,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/storage/reserve", put(storage_reserve))
         .route("/api/storage/eject", post(storage_eject))
         .route("/api/flats/applied", put(flats_applied))
+        .route("/api/calibration", get(|s| run(s, Command::CalibrationLibrary)))
         .route("/api/guiding/params", put(guide_params))
         .route("/api/coronagraph", put(coronagraph))
         .route("/api/mount/autoflip", put(mount_autoflip))

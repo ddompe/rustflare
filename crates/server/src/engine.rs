@@ -222,6 +222,7 @@ pub enum Command {
     StartFlip { record_only: bool, restore: bool },
     /// Debugging: engine internals as JSON.
     DebugState,
+    CalibrationLibrary,
     /// Debugging: save the latest frame and a note now; returns the path under the storage folder.
     DebugSnapshot,
     /// Save the frame and a note whenever tracking is lost (debugging).
@@ -2650,6 +2651,7 @@ impl Engine {
                 Ok(json!({}))
             }
             Command::DebugState => Ok(self.debug_state()),
+            Command::CalibrationLibrary => Ok(self.calibration_library()),
             Command::DebugSnapshot => {
                 let frame = self.last_frame.clone().ok_or("no frame received yet")?;
                 let path = self.save_frame_note(&frame, "debug", "snapshot requested").ok_or("could not write the snapshot (storage?)")?;
@@ -6369,6 +6371,36 @@ impl Engine {
         }
         cfg.insert(key, Value::Object(entry));
         let _ = crate::config::set(self.storage.config_file(), "calibration", Value::Object(cfg));
+    }
+
+    /// The calibration library of the open camera for the Camera tab's Flats and darks sheet: its masters with what differs from the camera
+    /// now, and the dark and flat the recorder would choose (the same `catalog::choose` it uses for every burst).
+    fn calibration_library(&self) -> Value {
+        let root = self.data_dir();
+        let Some(now) = self.cal_key() else { return json!({ "camera": null, "files": [], "dark": null, "flat": null }) };
+        let lib: Vec<_> = self.scan_library().into_iter().filter(|f| f.key.camera == now.camera).collect();
+        let pick = |kind| {
+            let c = crate::catalog::choose(&lib, &now, kind);
+            json!({ "file": c.file, "match": c.quality, "differs": c.differs })
+        };
+        let (dark, flat) = (pick(crate::calkey::Kind::Dark), pick(crate::calkey::Kind::Flat));
+        let live = { let s = self.flat.lock().unwrap(); (s.dark_name.clone(), s.name.clone()) };
+        let mut files: Vec<Value> = lib
+            .iter()
+            .map(|f| {
+                let differs = crate::calkey::differences(&f.key, &now, f.kind);
+                let master = f.rel.strip_suffix(".ser").map(|s| format!("{s}_master.png"));
+                let in_live_view = master.as_ref().is_some_and(|m| live.0.as_ref() == Some(m) || live.1.as_ref() == Some(m));
+                let frames = rustflare_stack::ser::Ser::open(&root.join(&f.rel)).map(|s| s.frames()).ok();
+                json!({
+                    "file": f.rel, "kind": if f.kind == crate::calkey::Kind::Dark { "dark" } else { "flat" }, "written_utc": f.written, "frames": frames,
+                    "settings": f.key, "differs": differs, "matches": differs.is_empty(), "in_live_view": in_live_view,
+                    "chosen": dark["file"] == json!(f.rel) || flat["file"] == json!(f.rel),
+                })
+            })
+            .collect();
+        files.sort_by(|a, b| b["written_utc"].as_str().cmp(&a["written_utc"].as_str()));
+        json!({ "camera": now.camera, "settings": now, "dark": dark, "flat": flat, "files": files })
     }
 
     /// The settings the camera has now, as a calibration key; `None` without a camera.

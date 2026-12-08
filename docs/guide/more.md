@@ -76,7 +76,7 @@ Stretch, brightness, contrast, gamma, tint, bullseye and the overlays. See [The 
 
 ## Stacking
 
-The settings of the separate stacker program (on or off, when it runs, how many frames it keeps, a flat and darks, the black disc on prominence stacks) and how many stacks there are. The stacks themselves are looked at and downloaded in **Files**. See [Stacking](stacking.md).
+The settings of the separate stacker program (on or off, when it runs, how many frames it keeps, the black disc on prominence stacks) and how many stacks there are. A **Calibration** card says which dark and flat the library gives for the camera now, and what the last stack used and why (its manifest notes). A collapsed **Fixed dark or flat** (summary *off · the library decides*, or *on* when something is set, with a Clear button) is only a fallback for recordings with no exact match; the recorder's own choice wins over it. The stacks themselves are looked at and downloaded in **Files**. See [Stacking](stacking.md).
 
 ## Plate solving
 

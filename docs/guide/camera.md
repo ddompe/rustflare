@@ -75,17 +75,17 @@ Region... is greyed, with the reason, while recording or calibrating and on a ca
 
 ## Flats
 
-*Flats and darks are on the [Record tab](record.md#flats-and-darks)* (they are everyday work, done with the recordings); the steps are here.
+The Camera tab has one row, **Flats and darks**, with one line of status (*Flat applied · Dark applied · both match*, or *Dark differs: exposure*) and a **Manage** button. Manage opens a sheet (full screen on a phone, a panel on a tablet) with two segments, *Flats* and *Darks*. Each lists the masters in this camera's library with the date, the frames and the settings they were taken with, and a tag against the camera as it is now: *Matches*, or *Differs: exposure, gain...*. The top line, **Automatic: best match**, names the master the recorder will use for recordings and stacks: the same choice it makes for every burst, so what you read here is what is applied. A near match is shown, tagged, and never applied to a stack. Below the list are the live-view switch and the steps to take new ones. The *Flat* and *Dark* lines in the picture's Status overlay open the same sheet.
 
-1. Press *Start flats...* (Record tab > Flats).
+1. Open *Manage*, segment *Flats*, press *Start flats...*.
 2. Put the flat cap or a diffuser on and check the level.
 3. Press *Capture*.
 
-The exposure is found automatically (about 50 % of full scale). The master flat is written and applied to the live view, and the Status overlay shows *Flat: applied*. Recordings stay raw. A switch turns the correction on or off, and the master flat is remembered across restarts. Details: [Capture formats](../reference/capture-formats.md#flats).
+The exposure is found automatically (about 50 % of full scale). The master flat is written and applied to the live view, and the Status overlay shows *Flat: applied*. Recordings stay raw. A switch (*Apply flat to the live view*) turns the correction of the live view on or off, and the master flat is remembered across restarts. While flats or darks are taken the sheet closes and the status bar shows the progress. Details: [Capture formats](../reference/capture-formats.md#flats).
 
 ## Darks
 
-Cap on, the same exposure and gain as on the Sun, then *Capture darks*. The master dark is subtracted from the live view (before the flat). The Status overlay shows *Dark: applied*, or *mismatch* if the camera's settings changed since; the Darks panel then says which setting differs (camera, region, bit depth, gain, offset, exposure or sensor temperature). Each camera keeps its own master dark and flat, remembered across restarts, and a master flat also names the optical setup it was taken with. Recordings stay raw.
+Cap on, the same exposure and gain as on the Sun, then *Capture darks*. The master dark is subtracted from the live view (before the flat). The Status overlay shows *Dark: applied*, or *mismatch* if the camera's settings changed since; the Darks segment then says which setting differs (camera, region, bit depth, gain, offset, exposure or sensor temperature). Each camera keeps its own master dark and flat, remembered across restarts, and a master flat also names the optical setup it was taken with. Recordings stay raw.
 
 ## Colour cameras
 

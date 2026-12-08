@@ -4,7 +4,7 @@ import { ErrorLine } from './ui'
 import { Modal } from './Modal'
 import { useStorage } from './Storage'
 
-interface StackInfo { frames: number | null; kept: number | null; seconds: number | null; dark: boolean | null; flat: boolean | null }
+interface StackInfo { frames: number | null; kept: number | null; seconds: number | null; dark: boolean | null; flat: boolean | null; dark_note?: string | null; flat_note?: string | null }
 interface Entry {
   name: string; path: string; dir: boolean; type: string; size: number; files: number; capped: boolean; modified: number | null
   stack?: { output: string; info: StackInfo }; from?: { source: string; info: StackInfo }
@@ -234,7 +234,7 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
           </div>
           <div className="muted fm-sub">
             {inSearch && <>in {parentOf(f.path) || 'the top'} · </>}{f.type === 'stacks' && <>Your finished stacks, by day · </>}{when(f.modified)}{f.modified ? ' · ' : ''}{f.dir ? `${plural(f.files, 'file')} · ` : ''}{f.capped ? 'at least ' : ''}{size(f.size)}{utcNote(f.name, f.type, f.path) ? ` · ${utcNote(f.name, f.type, f.path)}` : ''}
-            {f.type === 'stack' && info && <> · best {info.kept} of {info.frames} frames{info.seconds ? ` · stacked in ${info.seconds.toFixed(0)} s` : ''}{info.dark || info.flat ? ` · ${[info.dark && 'dark', info.flat && 'flat'].filter(Boolean).join(' + ')} applied` : ' · no dark or flat'}</>}
+            {f.type === 'stack' && info && <> · best {info.kept} of {info.frames} frames{info.seconds ? ` · stacked in ${info.seconds.toFixed(0)} s` : ''}{info.dark || info.flat ? ` · ${[info.dark && 'dark', info.flat && 'flat'].filter(Boolean).join(' + ')} applied` : ' · no dark or flat'}{(info.dark_note || info.flat_note) && <span className="fm-calnote"><br />{info.dark_note ? `Dark: ${info.dark_note}` : 'Dark: none'}<br />{info.flat_note ? `Flat: ${info.flat_note}` : 'Flat: none'}</span>}</>}
             {s && <> · {s.width}×{s.height} · {s.depth}-bit · {s.frames_present}/{s.frames} frames{s.fps ? ` · ${s.fps.toFixed(1)} fps` : ''}{s.duration_s ? ` · ${s.duration_s.toFixed(1)} s` : ''} · brightness {Math.round(s.mean_avg * 100)}% (min {Math.round(s.mean_min * 100)}, max {Math.round(s.mean_max * 100)})</>}
             {st && 'error' in st && <> · {st.error}</>}
           </div>

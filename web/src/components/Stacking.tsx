@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
-import { api, reportError } from '../api'
+import { api, reportError, Status } from '../api'
 import { Disclosure, ErrorLine, Field, Segmented, Switch, useAction } from './ui'
+import { useLibrary } from './CalibrationModal'
 
 export interface StackEntry {
   source: string
@@ -79,7 +80,7 @@ const POLICY_HINT: Record<string, string> = {
 
 const label = (c: Calibration) => `${c.path.split('/').slice(-1)[0].replace('.ser', '')} · ${c.frames} frames${c.exposure_us ? ` · ${(c.exposure_us / 1000).toFixed(c.exposure_us < 10000 ? 1 : 0)} ms` : ''}${c.gain != null ? ` · gain ${c.gain}` : ''}`
 
-export function Stacking({ info, reload, onOpenFiles }: { info: StackInfo | null; reload: () => void; onOpenFiles: () => void }) {
+export function Stacking({ info, status, reload, onOpenFiles }: { info: StackInfo | null; status: Status | null; reload: () => void; onOpenFiles: () => void }) {
   const { err, busy, run } = useAction()
   const [keep, setKeep] = useState('')
   useEffect(() => { if (info) setKeep(String(info.config.keep_percent)) }, [info?.config.keep_percent]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -87,8 +88,6 @@ export function Stacking({ info, reload, onOpenFiles }: { info: StackInfo | null
   const c = info.config
   const save = (patch: Partial<StackConfig>) => run(async () => { await api('PUT', '/stack/config', patch); reload() })
   const s = info.status
-  const flats = info.calibration.filter((x) => x.kind === 'flat')
-  const darks = info.calibration.filter((x) => x.kind === 'dark')
   return (
     <div className="stacking">
       {info.service === 'active' ? (
@@ -105,6 +104,7 @@ export function Stacking({ info, reload, onOpenFiles }: { info: StackInfo | null
         {info.total ? `${info.total} stacks so far.` : 'No stacks yet.'} They are saved as FITS in the <code>stacks</code> folder of the drive, by day. To look at them, preview them and download them, use the file manager.
       </div>
       <button type="button" className="wide" onClick={onOpenFiles}>Open the stacks in Files</button>
+      <CalibrationCard info={info} status={status} save={save} busy={busy} />
       <Disclosure title="Stacker settings" summary={`${c.keep_percent} % kept · ${c.policy === 'when_idle' ? 'when idle' : c.policy === 'always' ? 'always' : 'between bursts'}${c.enabled ? '' : ' · off'}`}>
       <Switch label="Stack finished recordings" checked={c.enabled} disabled={busy} onChange={(v) => save({ enabled: v })} />
       <Field label="When" hint={POLICY_HINT[c.policy]}>
@@ -121,29 +121,70 @@ export function Stacking({ info, reload, onOpenFiles }: { info: StackInfo | null
         </Field>
       )}
       <Switch label="Also stack older recordings" hint="Recordings on the drive that were made before the stacker was switched on (without the finished-marker). Off: only new recordings are stacked." checked={c.include_unmarked} disabled={busy} onChange={(v) => save({ include_unmarked: v })} />
-      <Field label="Flat" hint={flats.length ? 'The raw flat-field recording (Camera tab, Flats). The stacker builds its own master from it.' : 'No flat recordings on this drive yet.'}>
-        {(id) => (
-          <select id={id} value={c.flat ?? ''} disabled={busy} onChange={(e) => save({ flat: e.target.value || null })}>
-            <option value="">None</option>
-            {flats.map((f) => <option key={f.path} value={f.path}>{label(f)}</option>)}
-          </select>
-        )}
-      </Field>
-      {darks.length > 0 && (
-        <Field label="Darks" hint="Tick the ones to use. Each recording gets the dark with its exposure and gain; none is applied if none matches.">
-          {() => (
-            <div className="checks">
-              {darks.map((d) => (
-                <label key={d.path} className="check">
-                  <input type="checkbox" checked={c.darks.includes(d.path)} disabled={busy} onChange={(e) => save({ darks: e.target.checked ? [...c.darks, d.path] : c.darks.filter((x) => x !== d.path) })} />
-                  <span>{label(d)}</span>
-                </label>
-              ))}
-            </div>
+        <ErrorLine error={err} />
+      </Disclosure>
+    </div>
+  )
+}
+
+const baseName = (p: string) => p.split('/').slice(-1)[0].replace(/\.ser$/, '')
+
+/**
+ * What calibrates a stack, read-only: the library decides (the same matcher the recorder uses, a nearest match is never applied), what
+ * the last stack used and why, and a collapsed fixed dark or flat that is only a fallback.
+ */
+function CalibrationCard({ info, status, save, busy }: { info: StackInfo; status: Status | null; save: (p: Partial<StackConfig>) => void; busy: boolean }) {
+  const lib = useLibrary(status)
+  const c = info.config
+  const last = info.stacks[0]
+  const flats = info.calibration.filter((x) => x.kind === 'flat')
+  const darks = info.calibration.filter((x) => x.kind === 'dark')
+  const fixed = !!c.flat || c.darks.length > 0
+  const state = (p: { file: string | null; match: string; differs: string[] } | null | undefined) =>
+    !p ? '' : p.file ? (p.match === 'exact' ? `${baseName(p.file)}: matches` : `${baseName(p.file)}: only a near match (differs: ${p.differs.join(', ')}), not applied`) : "none in this camera's library"
+  return (
+    <div className="cal-card" data-tour="stack-calibration">
+      <h3 className="cal-h">Calibration</h3>
+      <div className="hint-text">The library decides: each burst gets the dark and flat whose settings match the camera, and a near match is never applied. Manage them in the Camera tab, Flats and darks.</div>
+      <dl className="cal-dl">
+        <dt>Dark now</dt><dd>{lib ? state(lib.dark) : status?.camera ? 'reading…' : 'open a camera to see'}</dd>
+        <dt>Flat now</dt><dd>{lib ? state(lib.flat) : status?.camera ? 'reading…' : 'open a camera to see'}</dd>
+        <dt>Last stack</dt>
+        <dd>
+          {last ? (
+            <>
+              {last.source.split('/').slice(-1)[0]}: {last.dark_applied ? 'dark applied' : 'no dark'} · {last.flat_applied ? 'flat applied' : 'no flat'}
+              {last.notes.length > 0 && <ul className="cal-notes">{last.notes.map((n, i) => <li key={i}>{n}</li>)}</ul>}
+            </>
+          ) : 'no stack yet'}
+        </dd>
+      </dl>
+      <Disclosure title="Fixed dark or flat" summary={fixed ? 'on · a fallback is set' : 'off · the library decides'}>
+        <p className="hint-text">Used only for recordings with no exact match in the library. The recorder's own choice wins over it. Leave it off unless a recording from before the library needs it.</p>
+        {fixed && <div className="warn" role="status">A fixed {[c.flat && 'flat', c.darks.length && 'dark'].filter(Boolean).join(' and ')} is set.</div>}
+        <Field label="Flat" hint={flats.length ? 'A raw flat-field recording. The stacker builds its own master from it.' : 'No flat recordings on this drive yet.'}>
+          {(id) => (
+            <select id={id} value={c.flat ?? ''} disabled={busy} onChange={(e) => save({ flat: e.target.value || null })}>
+              <option value="">None</option>
+              {flats.map((f) => <option key={f.path} value={f.path}>{label(f)}</option>)}
+            </select>
           )}
         </Field>
-      )}
-        <ErrorLine error={err} />
+        {darks.length > 0 && (
+          <Field label="Darks" hint="Tick the ones to use as a fallback.">
+            {() => (
+              <div className="checks">
+                {darks.map((d) => (
+                  <label key={d.path} className="check">
+                    <input type="checkbox" checked={c.darks.includes(d.path)} disabled={busy} onChange={(e) => save({ darks: e.target.checked ? [...c.darks, d.path] : c.darks.filter((x) => x !== d.path) })} />
+                    <span>{label(d)}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </Field>
+        )}
+        {fixed && <button type="button" className="quiet" disabled={busy} onClick={() => save({ flat: null, darks: [] })}>Clear the fixed dark and flat</button>}
       </Disclosure>
     </div>
   )

@@ -2,7 +2,7 @@
 
 The **live view** is on top with its overlays. The six **tabs** are at the bottom and the controls of the selected tab sit in between. The tabs follow a session:
 
-1. [Camera](camera.md): open the camera, set exposure and gain, flats and darks.
+1. [Camera](camera.md): open the camera, set exposure and gain, flats and darks (*Flats and darks > Manage*).
 2. Focus (see [Focus assist and the focuser](camera.md#focus-assist)): the focus score, the electronic focuser and autofocus.
 3. [Aim](aim.md): connect the mount, Go to Sun, meridian flip.
 4. [Track](track.md): follow the Sun and correct drift.
