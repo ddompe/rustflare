@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>More tab, proposed (tablet landscape)</title><style>
+:root{color-scheme:dark;--bg:#0E0C0B;--surface:#181513;--raised:#242020;--line:#473f3b;--line-soft:#2b2624;--fg:#fff;--muted:#cdc5c0;--faint:#a39a95;--accent:#F2652A;--accent-ink:#0E0C0B;--ok:#62e38f;--bad:#ff7466;--warn:#ffd04d;--info:#5fd8ee;--radius:10px;--tap:48px;--control-line:#8a807a}
+:root[data-theme=day]{color-scheme:light;--bg:#f6f3ef;--surface:#fff;--raised:#e9e3dd;--line:#7d726b;--line-soft:#cfc7c0;--fg:#14110f;--muted:#3a332f;--faint:#554c47;--accent:#b03d0b;--accent-ink:#fff;--ok:#0f6b2f;--bad:#b3261e;--warn:#7a5200;--info:#0a5a73;--control-line:#6b625d}
+*{box-sizing:border-box}html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+.dev{display:grid;height:100vh;overflow:hidden}
+.phone{grid-template-rows:auto minmax(0,1fr) auto auto}
+.top{display:flex;align-items:center;gap:.6rem;padding:.35rem 1rem;min-height:44px;border-bottom:1px solid var(--line-soft)}
+.top h1{margin:0;font-size:1.2rem;font-weight:800;letter-spacing:-.03em}.top h1 span{color:var(--accent)}
+.top .cam{margin-left:auto;color:var(--muted);font-size:.85rem}
+.panel{overflow:hidden;padding:.6rem 1rem 1rem;background:var(--bg)}
+.tabs{display:flex;background:var(--surface);border-top:1px solid var(--line)}
+.tabs b{flex:1;min-height:52px;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:.9rem;position:relative}
+.tabs b.on{color:var(--fg);background:var(--raised)}.tabs b.on::after{content:'';position:absolute;left:0;right:0;top:0;height:4px;background:var(--accent)}
+.sbar{padding:.5rem 1rem;color:var(--muted);font-size:.85rem;display:flex;justify-content:space-between;border-top:1px solid var(--line-soft)}
+h2.grp{font-size:.78rem;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:1rem 0 .15rem;font-weight:700}
+h2.grp small{text-transform:none;letter-spacing:0;font-weight:500;color:var(--faint);margin-left:.4rem}
+.row{display:flex;align-items:center;gap:.7rem;min-height:56px;border-top:1px solid var(--line);padding:.25rem 0}
+.row:last-child{border-bottom:1px solid var(--line)}
+.row .t{font-weight:700}.row .s{margin-left:auto;text-align:right;color:var(--muted);font-size:.88rem;min-width:0}
+.row .s.w{color:var(--warn)}.chev{color:var(--muted);flex:none}
+.tag{display:inline-flex;align-items:center;gap:.35rem;font-size:.8rem;font-weight:700;padding:.1rem .55rem;border-radius:999px;border:1.5px solid var(--line);background:var(--surface);white-space:nowrap}
+.tag i{width:.5rem;height:.5rem;border-radius:50%;background:var(--faint)}
+.tag.ok{color:var(--ok);border-color:var(--ok)}.tag.ok i{background:var(--ok)}
+.tag.warn{color:var(--warn);border-color:var(--warn)}.tag.warn i{background:var(--warn)}
+.tag.bad{color:var(--bad);border-color:var(--bad)}.tag.bad i{background:var(--bad)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);padding:.7rem .8rem;margin:.55rem 0}
+.card h3{margin:0 0 .3rem;font-size:.95rem}
+.hint{color:var(--muted);font-size:.88rem;line-height:1.4;margin:.3rem 0}
+.kv{display:flex;gap:.6rem;align-items:flex-start;padding:.45rem 0;border-top:1px solid var(--line-soft)}
+.kv:first-of-type{border-top:0}.kv .k{width:3.2rem;font-weight:700;flex:none}.kv .v{flex:1;min-width:0}.kv .v small{display:block;color:var(--muted);font-size:.85rem}
+.btn{display:flex;align-items:center;justify-content:center;min-height:var(--tap);padding:0 1rem;background:var(--raised);border:1.5px solid var(--control-line);border-radius:var(--radius);font-weight:650;margin:.5rem 0 0}
+.btn.p{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.btn.s{min-height:40px;font-size:.9rem}
+.back{display:flex;align-items:center;gap:.4rem;min-height:44px;font-weight:700;color:var(--muted)}
+.title{font-size:1.25rem;font-weight:800;margin:.1rem 0 .3rem}
+.chk{display:grid;grid-template-columns:1.3rem 1fr auto;gap:.15rem .5rem;align-items:center;padding:.38rem 0;border-top:1px solid var(--line-soft)}
+.chk:first-of-type{border-top:0}.chk .m{font-weight:800}.chk small{color:var(--muted);font-size:.84rem;grid-column:2/4}
+.ok-t{color:var(--ok)}.warn-t{color:var(--warn)}
+.disc{border-top:1px solid var(--line);margin-top:.7rem}.disc .row{border:0}
+.note{font-size:.78rem;color:var(--faint);margin:.5rem 0}
+.wide{grid-template-columns:minmax(0,1fr) 400px}
+.wide .view{background:#000;position:relative;display:grid;place-items:center}
+.wide .side{display:grid;grid-template-rows:auto minmax(0,1fr);border-left:1px solid var(--line-soft)}
+.wide .side .tabs{border-top:0;border-bottom:1px solid var(--line)}
+.wide .side .panel{overflow:hidden}
+.disk{width:360px;height:360px;border-radius:50%;border:2px dashed var(--info);position:relative}
+.disk::before,.disk::after{content:'';position:absolute;background:#d33}
+.disk::before{left:0;right:0;top:50%;height:1px}.disk::after{top:0;bottom:0;left:50%;width:1px}
+.chipv{position:absolute;left:12px;top:12px;display:inline-flex;gap:.45rem;align-items:center;min-height:36px;padding:0 .75rem;border-radius:999px;border:1.5px solid var(--line);background:var(--surface);font-weight:700;font-size:.85rem}
+.recbar{position:absolute;left:12px;right:12px;bottom:12px;min-height:48px;border-radius:10px;background:var(--accent);color:var(--accent-ink);font-weight:800;display:flex;align-items:center;padding:0 1rem}
+</style></head><body><div class="dev" style="grid-template-rows:auto minmax(0,1fr) auto"><div class="top"><h1>Rust<span>Flare</span></h1><span class="cam">Camera A · 1280×960 · 16-bit</span></div>
+<div class="dev wide" style="height:auto"><div class="view"><span class="chipv">Calibration: flat missing</span><div class="disk"></div><div class="recbar">Start recording · 100 frames</div></div>
+<div class="side"><div class="tabs"><b>Camera</b><b>Focus</b><b>Aim</b><b>Track</b><b>Record</b><b class="on">More</b></div><div class="panel">
+<div class="card" style="margin-top:0"><h3>Ready to record? 3 of 4 checks</h3><div class="chk"><span class="m ok-t">&#10003;</span><span>Optical setup, site, storage</span><span class="tag ok"><i></i>set</span></div><div class="chk"><span class="m warn-t">!</span><span>Calibration</span><span class="tag warn"><i></i>no flat</span></div></div>
+<h2 class="grp">Before you start</h2>
+<div class="row"><span class="t">Optical setup</span><span class="s">Telescope X + 2×</span><span class="chev">&#8250;</span></div><div class="row"><span class="t">Site and clock</span><span class="s">set</span><span class="chev">&#8250;</span></div><div class="row"><span class="t">Storage</span><span class="s">212 GB free</span><span class="chev">&#8250;</span></div>
+<div class="disc" style="border-top:1px solid var(--line);margin-top:0"><div class="row" style="border:0"><span class="t">Calibration and stacking</span><span class="s w">flat missing</span><span class="chev">&#8964;</span></div>
+<div class="kv"><span class="k">Dark</span><span class="v">dark_2.0ms_g100 <span class="tag ok"><i></i>exact</span></span></div>
+<div class="kv"><span class="k">Flat</span><span class="v"><span class="tag warn"><i></i>none</span><small>Last stack: no flat applied (near match only)</small></span></div>
+<div class="kv"><span class="k">Fixed</span><span class="v">off · the library decides</span></div></div>
+<h2 class="grp">Computer and help</h2><div class="row"><span class="t">Power and computer</span><span class="s">5.1 V</span><span class="chev">&#8250;</span></div><div class="row"><span class="t">Advanced</span><span class="s"></span><span class="chev">&#8250;</span></div><div class="row"><span class="t">Guides, logs, folder names</span><span class="s"></span><span class="chev">&#8250;</span></div>
+</div></div></div><div class="sbar"><span>Ready</span><span>v0.18.0</span></div></div></body></html>
