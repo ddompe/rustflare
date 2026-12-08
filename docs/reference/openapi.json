@@ -1348,6 +1348,10 @@
             "format": "double",
             "type": "number"
           },
+          "pause_while_recording": {
+            "description": "Pause the routine corrections while frames are being captured to a recording (they are sent between bursts).",
+            "type": "boolean"
+          },
           "speed": {
             "format": "double",
             "type": "number"
@@ -1362,6 +1366,7 @@
           "fast_above_px",
           "fast_speed",
           "gain",
+          "pause_while_recording",
           "speed",
           "window_s"
         ],
@@ -1386,6 +1391,10 @@
               "null"
             ]
           },
+          "correction_held": {
+            "description": "A correction is being held back right now because frames are being captured.",
+            "type": "boolean"
+          },
           "dead_reckoning": {
             "description": "The Sun cannot be seen, but guiding goes on from the drift measured while it could.",
             "type": "boolean"
@@ -1400,6 +1409,37 @@
           "held": {
             "description": "The target was lost while guiding: pulses are paused and guiding resumes by itself when the limb is found again.",
             "type": "boolean"
+          },
+          "last_forced": {
+            "description": "Why the last forced correction was sent, with the time (UTC, HH:MM:SS).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pulses_between": {
+            "description": "Guide pulses started at any other time (between bursts, no recording) since the last recording started.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "pulses_capturing": {
+            "description": "Guide pulses started while frames were being captured to the recording, since the last recording started.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "pulses_forced": {
+            "description": "Times the held correction was sent during a capture anyway (the error grew too large or it was held 10 minutes).",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "pulses_held": {
+            "description": "Times a correction was held back because frames were being captured (\"Pause corrections while recording\" on).",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
           },
           "state": {
             "description": "\"off\" | \"calibrating\" | \"guiding\"",
@@ -1425,8 +1465,13 @@
           }
         },
         "required": [
+          "correction_held",
           "dead_reckoning",
           "held",
+          "pulses_between",
+          "pulses_capturing",
+          "pulses_forced",
+          "pulses_held",
           "state"
         ],
         "type": "object"
@@ -5759,7 +5804,7 @@
     },
     "/api/guiding/params": {
       "put": {
-        "description": "Guiding: params. Body: `{\"window_s\",\"deadband_px\",\"gain\",\"speed\",\"fast_speed\",\"fast_above_px\"}` (all required; window 2 to 60, dead band 0 to 30, gain 0.05 to 1, speeds 0.1 to 0.9, fast above 2 to 200)",
+        "description": "Guiding: params. Body: `{\"window_s\",\"deadband_px\",\"gain\",\"speed\",\"fast_speed\",\"fast_above_px\"}` (all required; window 2 to 60, dead band 0 to 30, gain 0.05 to 1, speeds 0.1 to 0.9, fast above 2 to 200; optional `pause_while_recording`: bool, default false, kept when left out: hold the routine corrections while frames are being captured, send them between bursts)",
         "operationId": "put_api_guiding_params",
         "requestBody": {
           "content": {

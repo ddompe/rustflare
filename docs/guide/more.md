@@ -105,7 +105,7 @@ More, Eclipse holds how the app handles an eclipse of the Sun and the trace to k
 
 ## Session log
 
-An opt-in log of what the tracker and guider saw, plus small frames. Useful when reporting a problem. It writes into a `logs` folder on the capture drive and stops at 200 MB. Nothing identifying is logged.
+An opt-in log of what the tracker and guider saw, plus small frames. Useful when reporting a problem. It writes into a `logs` folder on the capture drive and stops at 200 MB. Every guide pulse in it says whether frames were being recorded at that moment (`capturing`) and in which burst. Nothing identifying is logged.
 
 ## Version
 

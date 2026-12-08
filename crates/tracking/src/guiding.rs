@@ -167,6 +167,11 @@ pub struct Guider {
     last_sent: bool,
     growing: u32,
     diverged: bool,
+    /// The caller does not want a pulse started now (frames are being recorded): the guider keeps collecting and averaging, so
+    /// `filtered_error` stays current, but `judge` sends nothing and changes nothing else. See `set_hold`.
+    hold: bool,
+    /// When not held: the longest time the pulses started by one judgement may add up to (the gap before the next burst starts).
+    budget: Option<Duration>,
 }
 
 /// Judgements in a row with a growing offset after pulses that mean the guider is making it worse.
@@ -174,7 +179,7 @@ const DIVERGE_AFTER: u32 = 3;
 
 impl Guider {
     pub fn new(target: Vec2, cal: Calibration, params: GuideParams) -> Guider {
-        Guider { target, cal, params, samples: VecDeque::new(), pending: VecDeque::new(), pulse_end: None, judge_after: None, filtered_error: None, quick: false, applied: Vec2::default(), sparse: false, drift: None, last_judge: None, pending_offset: None, last_offset_len: None, integral: Vec2::default(), last_sent: false, growing: 0, diverged: false }
+        Guider { target, cal, params, samples: VecDeque::new(), pending: VecDeque::new(), pulse_end: None, judge_after: None, filtered_error: None, quick: false, applied: Vec2::default(), sparse: false, drift: None, last_judge: None, pending_offset: None, last_offset_len: None, integral: Vec2::default(), last_sent: false, growing: 0, diverged: false, hold: false, budget: None }
     }
 
     /// The error kept growing after corrections, three judgements in a row: the guider should stop, the mount is not doing what the calibration says.
@@ -196,6 +201,14 @@ impl Guider {
     /// Offset of the *averaged* position from the target (what the guider acts on), once available.
     pub fn filtered_error(&self) -> Option<Vec2> {
         self.filtered_error
+    }
+
+    /// `hold`: no pulse is started (a running one finishes), the averaged error is still kept current. Released, the next judgement
+    /// sizes one correction from the error at that moment, not from anything that was held back. `budget`: when not held, the
+    /// total length the pulses of one judgement may have (a correction that would run into the next recorded burst is cut to fit).
+    pub fn set_hold(&mut self, hold: bool, budget: Option<Duration>) {
+        self.hold = hold;
+        self.budget = budget;
     }
 
     pub fn set_sparse(&mut self, sparse: bool) {
@@ -272,6 +285,9 @@ impl Guider {
         let mean = self.samples.iter().fold(Vec2::default(), |a, (_, p)| a + *p) * (1.0 / n);
         let offset = self.target - mean;
         self.filtered_error = Some(offset);
+        if self.hold {
+            return None; // measured and judged, but nothing is sent now and no state moves on (the watchdog, the confirmation, the integral)
+        }
         // watchdog: did the offset grow after the pulses sent for the last one? (by more than the seeing could explain)
         let len = offset.len();
         if let Some(prev) = self.last_offset_len.filter(|_| self.last_sent) {
@@ -326,12 +342,17 @@ impl Guider {
             max_pulse = max_pulse.max(interval.mul_f64(0.6));
         }
         let a = self.cal.img_to_axes.apply(err * self.params.gain);
+        let mut budget = self.budget;
         for (i, px) in [a.x, a.y].into_iter().enumerate() {
             let rate = self.cal.rate[i] * speed; // image px per second while pulsing
             if rate <= 0.0 || px.abs() < self.params.axis_deadband_px[i] * self.params.gain {
                 continue;
             }
-            let dur = Duration::from_secs_f64((px.abs() / rate).min(max_pulse.as_secs_f64()));
+            let mut dur = Duration::from_secs_f64((px.abs() / rate).min(max_pulse.as_secs_f64()));
+            if let Some(b) = budget.as_mut() {
+                dur = dur.min(*b);
+                *b -= dur;
+            }
             if dur < Duration::from_millis(100) {
                 continue; // below what the measurement loop can time
             }
@@ -1011,6 +1032,83 @@ mod tests {
         assert!(worst < 8.0, "drift not held: worst true error {worst:.1} px");
         assert!(pulses <= 40, "too busy for this drift: {pulses} pulses in 300 s");
         assert!(pulses >= 4, "not correcting at all ({pulses})");
+    }
+
+    /// Bursts of 5 s every 40 s (the first starts at 3 s); returns (time in the cycle, capturing, seconds until the next burst).
+    fn burst_phase(t: f64) -> (bool, f64) {
+        let c = (t - 3.0).rem_euclid(40.0);
+        if t < 3.0 { (false, 3.0 - t) } else if c < 5.0 { (true, 0.0) } else { (false, 40.0 - c) }
+    }
+
+    /// Runs `secs` with bursts; `pause`: hold while a burst is captured, and cut a correction to the gap. Returns the seconds at which
+    /// each pulse (not each stop) was started, and the worst true error over the last `tail` seconds.
+    fn run_bursts(w: &mut World, g: &mut Guider, secs: f64, pause: bool, tail: f64) -> (Vec<(f64, bool)>, f64) {
+        let (start, mut pulses, mut worst) = (w.elapsed(), Vec::new(), 0f64);
+        while w.elapsed() - start < secs {
+            let (capturing, to_next) = burst_phase(w.elapsed());
+            if pause { g.set_hold(capturing, if capturing { None } else { Some(Duration::from_secs_f64((to_next - 0.5).max(0.0))) }); }
+            let m = w.measured();
+            if let Some(c) = g.step(w.now, m) {
+                if c != GuideCommand::STOP { pulses.push((w.elapsed(), capturing)); }
+                w.issue(c);
+            }
+            w.tick();
+            if secs - (w.elapsed() - start) < tail { worst = worst.max((w.pos - g.target).len()); }
+        }
+        (pulses, worst)
+    }
+
+    #[test]
+    fn with_pausing_on_no_pulse_starts_while_a_burst_is_captured_and_the_drift_is_still_held() {
+        let mut w = World::new(Vec2::new(0.12, -0.08), 3.5);
+        let cal = calibrate(&mut w);
+        let mut g = Guider::new(w.pos, cal, GuideParams::default());
+        let (pulses, worst) = run_bursts(&mut w, &mut g, 600.0, true, 300.0);
+        assert!(pulses.len() >= 4, "not correcting at all ({})", pulses.len());
+        assert!(pulses.iter().all(|(_, capturing)| !capturing), "a pulse started during a burst: {pulses:?}");
+        // every pulse (and its continuation) ends before the next burst starts: nothing moves the mount while frames are recorded
+        for (t, _) in &pulses {
+            let (_, to_next) = burst_phase(*t);
+            assert!(to_next > 0.5, "a pulse at {t:.1} s starts {to_next:.1} s before a burst");
+        }
+        assert!(worst < 9.0, "drift not held with pausing: worst true error {worst:.1} px");
+    }
+
+    #[test]
+    fn with_pausing_off_pulses_start_in_bursts_as_before() {
+        let mut w = World::new(Vec2::new(0.12, -0.08), 3.5);
+        let cal = calibrate(&mut w);
+        let mut g = Guider::new(w.pos, cal, GuideParams::default());
+        let (pulses, _) = run_bursts(&mut w, &mut g, 600.0, false, 0.0);
+        assert!(pulses.iter().any(|(_, capturing)| *capturing), "without pausing some pulses fall in bursts: {pulses:?}");
+    }
+
+    #[test]
+    fn a_held_guider_sends_one_correction_sized_for_the_error_when_released() {
+        let mut w = World::new(Vec2::new(0.0, 0.0), 0.5);
+        let cal = calibrate(&mut w);
+        let mut g = Guider::new(w.pos, cal, GuideParams::default());
+        g.set_hold(true, None);
+        w.pos = w.pos + Vec2::new(12.0, 0.0); // pushed off by 12 px while held
+        let mut sent = 0;
+        for _ in 0..400 {
+            let m = w.measured();
+            if g.step(w.now, m).is_some() { sent += 1; }
+            w.tick();
+        }
+        assert_eq!(sent, 0, "a pulse was sent while held");
+        let held_err = g.filtered_error().expect("still judged while held").len();
+        assert!((held_err - 12.0).abs() < 1.5, "the held error is kept current: {held_err}");
+        g.set_hold(false, None);
+        let mut starts = Vec::new();
+        for _ in 0..200 {
+            let m = w.measured();
+            if let Some(c) = g.step(w.now, m) { if c != GuideCommand::STOP { starts.push(c); } w.issue(c); }
+            w.tick();
+        }
+        // the stale 40 s of held time is not replayed: a correction for the error now is one pulse per axis, then a small follow-up at most
+        assert!(!starts.is_empty() && starts.len() <= 4, "a correction sized for the error now, not a replay: {starts:?}");
+        assert!((w.pos - g.target).len() < 12.0 * 0.5, "the correction was sized for the whole error: {}", (w.pos - g.target).len());
     }
 
     #[test]

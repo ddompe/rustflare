@@ -585,7 +585,7 @@
   "path": "/api/guiding/params",
   "tag": "settings",
   "summary": "Guiding: params",
-  "description": "Guiding: params. Body: `{\"window_s\",\"deadband_px\",\"gain\",\"speed\",\"fast_speed\",\"fast_above_px\"}` (all required; window 2 to 60, dead band 0 to 30, gain 0.05 to 1, speeds 0.1 to 0.9, fast above 2 to 200)"
+  "description": "Guiding: params. Body: `{\"window_s\",\"deadband_px\",\"gain\",\"speed\",\"fast_speed\",\"fast_above_px\"}` (all required; window 2 to 60, dead band 0 to 30, gain 0.05 to 1, speeds 0.1 to 0.9, fast above 2 to 200; optional `pause_while_recording`: bool, default false, kept when left out: hold the routine corrections while frames are being captured, send them between bursts)"
  },
  {
   "method": "PUT",

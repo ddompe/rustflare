@@ -20,7 +20,7 @@ export function noun(p: ProfileId): string {
 }
 
 /** Things a profile can switch off. `why` gives the reason shown under the greyed control, or null when it is available. */
-export type Feature = 'corona' | 'prominence' | 'limb' | 'edgeCircle' | 'lanes' | 'flip' | 'planetTracker'
+export type Feature = 'corona' | 'prominence' | 'limb' | 'edgeCircle' | 'lanes' | 'flip' | 'planetTracker' | 'pauseGuide'
 
 const WHY: Record<Feature, { not: ProfileId[]; text: string }> = {
   corona: { not: ['moon', 'planet', 'other'], text: "it blacks out the Sun's disc, so it is for the Sun only." },
@@ -29,6 +29,7 @@ const WHY: Record<Feature, { not: ProfileId[]; text: string }> = {
   edgeCircle: { not: ['planet'], text: 'a planet is too small for an edge circle.' },
   lanes: { not: ['planet'], text: 'lanes bracket a bright and a dark scene (eclipse, Moon); a planet needs one exposure.' },
   planetTracker: { not: ['sun_white', 'sun_ha', 'moon', 'other'], text: 'it needs the Planet profile; use Feature or Disc edge for a larger target.' },
+  pauseGuide: { not: ['planet'], text: 'a planet is recorded as one continuous video, so guiding would stay paused for all of it.' },
   flip: { not: ['other'], text: 'pick Sun, Moon or Planet so the flip knows which body to follow.' },
 }
 

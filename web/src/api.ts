@@ -83,7 +83,7 @@ export interface Status {
   sun_held?: boolean
   auto_flip?: { enabled: boolean; record_min: number; flip_min: number; stage: 'off' | 'waiting' | 'recorded' | 'flipping' | 'done' | 'late'; message: string; resume_pending: boolean }
   last_flip?: unknown
-  guide_params?: { window_s: number; deadband_px: number; gain: number; speed: number; fast_speed: number; fast_above_px: number }
+  guide_params?: { window_s: number; deadband_px: number; gain: number; speed: number; fast_speed: number; fast_above_px: number; pause_while_recording?: boolean }
   coronagraph?: { enabled: boolean; scale: number }
   /** The focuser, when one is open. */
   focuser?: { driver: string; id: string; name: string; firmware: string | null; position: number; target: number | null; moving: boolean; hand_control: boolean; temperature_c: number | null; max_step: number; hardware_max_step: number; backlash: number; reverse: boolean; beep: boolean; setup: string | null; setup_position: number | null; autofocus: Autofocus | null } | null
@@ -102,7 +102,7 @@ export interface Status {
   /** What the mount itself reports (read back every ~2 s); everything but info and tracking may be null. */
   mount: { info: string; slew_speeds?: number[]; auto_sync_site_time?: boolean; can_search_home?: boolean; can_sync?: boolean; tracking: boolean; rate?: 'solar' | 'lunar' | 'sidereal'; slewing?: boolean | null; at_home?: boolean | null; park?: 'unparked' | 'parking' | 'parked' | null; alt_az?: boolean | null; link?: 'usb' | 'ble' | null; link_up?: boolean; site_time?: MountSiteTime | null; pointing?: { ra_hours: number; dec_deg: number; altitude_deg: number | null; azimuth_deg: number | null; hour_angle_h: number | null; minutes_to_meridian: number | null; age_s: number } | null } | null
   tracking: Tracking | null
-  guiding: { state: 'off' | 'calibrating' | 'guiding'; calibration: Calibration | null; calibration_from?: string | null; target: [number, number] | null; error_px: number | null; held?: boolean; dead_reckoning?: boolean }
+  guiding: { state: 'off' | 'calibrating' | 'guiding'; calibration: Calibration | null; calibration_from?: string | null; target: [number, number] | null; error_px: number | null; held?: boolean; dead_reckoning?: boolean; pulses_capturing?: number; pulses_between?: number; pulses_held?: number; pulses_forced?: number; correction_held?: boolean; last_forced?: string | null }
   capture: {
     state: 'idle' | 'single' | 'sequence' | 'bursts' | 'flats' | 'flushing'
     phase: string; done: number; total: number | null; file: string | null; last_file: string | null

@@ -60,10 +60,13 @@ impl SessionLog {
         self.pulses.clear();
     }
 
-    /// Remembers a guide pulse (in multiples of sidereal) for the next line.
-    pub fn note_pulse(&mut self, primary: f64, secondary: f64) {
+    /// Remembers a guide pulse (in multiples of sidereal) for the next line. `capturing`: frames were being captured to a recording at
+    /// that moment (a burst in progress, or a continuous sequence); `burst`: the number of that burst, when a recording runs.
+    pub fn note_pulse(&mut self, primary: f64, secondary: f64, capturing: bool, burst: Option<u32>) {
         if self.enabled() && self.pulses.len() < 50 {
-            self.pulses.push(json!({ "p": primary, "s": secondary }));
+            let mut p = json!({ "p": primary, "s": secondary, "capturing": capturing });
+            if let Some(b) = burst { p["burst"] = json!(b); }
+            self.pulses.push(p);
         }
     }
 
@@ -241,6 +244,34 @@ mod tests {
         assert!(r.max_err_px < 12.0, "{r:?}");
         let text = std::fs::read_to_string(&jsonl).unwrap();
         assert!(!text.contains("lat") && !text.contains("serial"), "nothing identifying in the log");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Each pulse in a line says whether frames were being captured to a recording when it was sent (and in which burst); `p` and `s`
+    /// stay as they were, so a reader of older logs still works.
+    #[test]
+    fn each_pulse_says_whether_frames_were_being_captured() {
+        let dir = std::env::temp_dir().join(format!("rf-slog-pulses-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let sky = SimSky::new();
+        let mut cam = rustflare_camera::simulator::SimulatorDriver::new(sky);
+        let mut c = rustflare_core::CameraDriver::open(&mut cam, "sim0").unwrap();
+        let frame = rustflare_core::Camera::capture(&mut *c, Duration::from_secs(2)).unwrap();
+        let mut log = SessionLog::default();
+        log.start(&dir, None).unwrap();
+        log.note_pulse(0.2, 0.0, true, Some(3));
+        log.note_pulse(0.0, 0.0, true, Some(3));
+        log.note_pulse(0.0, -0.2, false, Some(3));
+        log.note_pulse(0.2, 0.0, false, None);
+        log.write(Instant::now(), json!({}), &frame);
+        log.stop();
+        let text = std::fs::read_to_string(walk(&dir).pop().expect("a log file")).unwrap();
+        let line: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+        let p = line["pulses"].as_array().unwrap();
+        assert_eq!(p.len(), 4);
+        assert_eq!((p[0]["p"].as_f64(), p[0]["s"].as_f64(), p[0]["capturing"].as_bool(), p[0]["burst"].as_u64()), (Some(0.2), Some(0.0), Some(true), Some(3)));
+        assert_eq!((p[2]["s"].as_f64(), p[2]["capturing"].as_bool(), p[2]["burst"].as_u64()), (Some(-0.2), Some(false), Some(3)));
+        assert_eq!((p[3]["capturing"].as_bool(), p[3]["burst"].is_null()), (Some(false), true), "no recording: no burst number");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

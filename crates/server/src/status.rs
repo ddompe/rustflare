@@ -162,6 +162,18 @@ pub struct GuidingStatus {
     pub held: bool,
     /// The Sun cannot be seen, but guiding goes on from the drift measured while it could.
     pub dead_reckoning: bool,
+    /// Guide pulses started while frames were being captured to the recording, since the last recording started.
+    pub pulses_capturing: u32,
+    /// Guide pulses started at any other time (between bursts, no recording) since the last recording started.
+    pub pulses_between: u32,
+    /// Times a correction was held back because frames were being captured ("Pause corrections while recording" on).
+    pub pulses_held: u32,
+    /// Times the held correction was sent during a capture anyway (the error grew too large or it was held 10 minutes).
+    pub pulses_forced: u32,
+    /// A correction is being held back right now because frames are being captured.
+    pub correction_held: bool,
+    /// Why the last forced correction was sent, with the time (UTC, HH:MM:SS).
+    pub last_forced: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, schemars::JsonSchema)]
@@ -525,6 +537,8 @@ pub struct GuideParamsStatus {
     pub speed: f64,
     pub fast_speed: f64,
     pub fast_above_px: f64,
+    /// Pause the routine corrections while frames are being captured to a recording (they are sent between bursts).
+    pub pause_while_recording: bool,
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -722,7 +736,7 @@ impl Default for Status {
             focus: FocusStatus::default(),
             colour: ColourStatus { mode: "auto", r: 1.0, b: 1.0, applied: [1.0; 3] },
             profile: "sun_ha",
-            guide_params: GuideParamsStatus { window_s: 10.0, deadband_px: 3.0, gain: 0.7, speed: 0.2, fast_speed: 0.8, fast_above_px: 20.0 },
+            guide_params: GuideParamsStatus { window_s: 10.0, deadband_px: 3.0, gain: 0.7, speed: 0.2, fast_speed: 0.8, fast_above_px: 20.0, pause_while_recording: false },
             flats: FlatsStatus { available: false, applied: false, name: None, differs: vec![] },
             site: None,
             sky_sun: None,
@@ -745,7 +759,7 @@ impl Default for Status {
             occluder: None,
             eclipse: None,
             tracking: None,
-            guiding: GuidingStatus { state: "off", calibration: None, calibration_from: None, target: None, error_px: None, held: false, dead_reckoning: false },
+            guiding: GuidingStatus { state: "off", calibration: None, calibration_from: None, target: None, error_px: None, held: false, dead_reckoning: false, pulses_capturing: 0, pulses_between: 0, pulses_held: 0, pulses_forced: 0, correction_held: false, last_forced: None },
             capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, home_when_done: false, direct_io: DirectIoStatus::default() },
             after_burst: AfterBurstStatus::default(),
             notices: Vec::new(),
