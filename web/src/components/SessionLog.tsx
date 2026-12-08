@@ -19,7 +19,7 @@ export function SessionLog({ status }: { status: Status | null }) {
         <select value={every} disabled={!!l?.enabled} onChange={(e) => setEvery(e.target.value)}>
           <option value="0">never</option><option value="5">5 s</option><option value="10">10 s</option><option value="30">30 s</option><option value="60">60 s</option>
         </select></label>
-      <p className="hint-text">Nothing identifying is logged (no site, device names or file paths). It stops by itself at 200 MB. Copy the <code>logs</code> folder from the drive and run <code>RUSTFLARE_FIXTURES=&lt;folder&gt; cargo test -p rustflare-server replay_real -- --nocapture</code> to replay the detector on it.</p>
+      <p className="hint-text">Nothing identifying is logged (no site, device names or file paths). It stops by itself at 200 MB. Copy the <code>logs</code> folder from the drive to keep it; the debugging guide says how it is replayed.</p>
       <ErrorLine error={err} />
     </div>
   )
