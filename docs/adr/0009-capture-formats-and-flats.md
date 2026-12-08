@@ -1,6 +1,6 @@
 # 0009. SER for sequences, PNG for stills, automatic flats
 
-- Status: Accepted
+- Status: Accepted (the file naming is superseded by [0031](0031-name-files-in-local-time.md): local date and time, no `Z`)
 - Date: 2026-11-21
 
 ## Context

@@ -1,6 +1,6 @@
 //! Telemetry of the stacker's behaviour, for reviewing later how it coexists with a real recording: what CPU, priority, affinity and
 //! memory limits it was given, what it actually used, whether it was throttled, and what the machine and the recorder were doing at
-//! the time. Written as JSON lines to `<state-dir>/logs/<UTC date>/stack.jsonl`, next to the recorder's own logs (the server's debug
+//! the time. Written as JSON lines to `<state-dir>/logs/<local date>/stack.jsonl`, next to the recorder's own logs (the server's debug
 //! API serves them and its pruning keeps them inside the size and age limits). Everything is read from `/proc` and `/sys` and is
 //! best effort: on a machine without them (a Mac) the fields are simply missing.
 
@@ -226,14 +226,18 @@ pub fn sample(state_dir: &Path) -> Value {
     })
 }
 
-/// Appends JSON lines to `<state-dir>/logs/<UTC date>/stack.jsonl`.
+/// Appends JSON lines to `<state-dir>/logs/<local date>/stack.jsonl`.
 #[derive(Clone)]
 pub struct Log {
     dir: PathBuf,
     pub enabled: bool,
 }
 
-fn utc_date(t: f64) -> String { crate::output::iso_utc(t)[..10].to_string() }
+/// The log day folder: the local calendar date, like the recorder's own (ADR 0031); lines inside keep UTC.
+fn log_day(t: f64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_opt(t as i64, 0).single().map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_else(|| crate::output::iso_utc(t)[..10].to_string())
+}
 
 impl Log {
     pub fn new(state_dir: &Path, enabled: bool) -> Log { Log { dir: state_dir.join("logs"), enabled } }
@@ -250,7 +254,7 @@ impl Log {
         if let Value::Object(f) = fields {
             obj.extend(f);
         }
-        let day = self.dir.join(utc_date(t));
+        let day = self.dir.join(log_day(t));
         let _ = std::fs::create_dir_all(&day);
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(day.join("stack.jsonl")) {
             use std::io::Write;

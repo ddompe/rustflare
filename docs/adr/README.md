@@ -36,3 +36,4 @@ an accepted record: supersede it with a new one and link both ways.
 | [0028](0028-controls-on-the-picture.md) | Mode switch, record control, slew pad and Go to card sit on the picture; every card closes the same way and only one is open | Accepted for trial (not yet tried on a phone at the telescope or on a real mount) |
 | [0029](0029-rail-and-floating-cards.md) | A rail beside the picture holds the panel and tool icons; panels are cards that float on a stage and never cover the tab panel or the status line | Accepted for trial |
 | [0030](0030-confirm-our-own-stops-never-interfere.md) | Confirm the stops we send (resend a dropped one), never interfere with a move that is not ours | Accepted (mock ports and simulators only) |
+| [0031](0031-name-files-in-local-time.md) | Name files and day folders in the Pi's local time, no `Z`; metadata stays UTC; old `Z` names are never renamed | Accepted |

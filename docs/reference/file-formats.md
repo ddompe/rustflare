@@ -6,24 +6,24 @@ Every file RustFlare writes or reads, what is in it and what reads it. Written f
 
 ```
 <storage>/                           the drive's rustflare/ folder (More > Storage)
-  <UTC date>/                        2026-11-22
-    seq_<UTC time>[_name].ser          a sequence (or burst_<time>_<name>_b001.ser, one per burst)
-    seq_<UTC time>[_name].json         its notes (sidecar)
-    seq_<UTC time>[_name].ser.ready    "complete" marker
+  <local date>/                      2026-11-22
+    seq_<local time>[_name].ser        a sequence (or burst_<time>_<name>_b001.ser, one per burst)
+    seq_<local time>[_name].json       its notes (sidecar)
+    seq_<local time>[_name].ser.ready  "complete" marker
     hdr_<time>_<name>/  prominence_<time>_<name>/       a lane session
       session.json                       what the lanes were
       lane-<lane>/<lane>_c001.ser (+ .json, .ready)      one recording per lane and cycle
     flat_<time>.ser / .json / _master.png      flats;  dark_<time>.ser / .json / _master.png   darks
     frame_<time>.png (+ .json)                 single frames
   stacks/                            the stacker's output, mirroring the day folders
-    <UTC date>/stack_<recording>.fits
-    <UTC date>/<session>/lane-<lane>/stack_<lane>_c001.fits
+    <local date>/stack_<recording>.fits
+    <local date>/<session>/lane-<lane>/stack_<lane>_c001.fits
     manifest.json                      one entry per finished stack
     .thumbs/                           preview pictures made by the app (cache, safe to delete)
-  logs/<UTC date>/                   events.jsonl, mount.jsonl, stack.jsonl, session_*.png, lost/, debug/
+  logs/<local date>/                 events.jsonl, mount.jsonl, stack.jsonl, session_*.png, lost/, debug/
 ```
 
-Times in names are UTC (`150204Z`). The app's **Files** screen shows this tree and downloads a folder as one `.tar` ([API](api.md)).
+Dates and times in names are the Pi's local time (`090204`, no `Z`, [ADR 0031](../adr/0031-name-files-in-local-time.md)); files from before that end in `Z` (`150204Z`) and are UTC. Times inside files are UTC. The app's **Files** screen shows this tree and downloads a folder as one `.tar` ([API](api.md)).
 
 Settings and state live apart from the data, in the service's settings folder (`/var/lib/rustflare` on a Pi): `rustflare.json` (the app's settings), `stack.json` (the stacker's), `capture.state`, `stack-status.json`, `stack.sock` and `tls/`. They are not on the drive and not part of a download.
 

@@ -33,7 +33,7 @@ rustflare-stack session /media/pi/DRIVE/rustflare/2026-11-22/prominence_...   # 
 With a flat and darks (raw recordings made in the Camera tab; the stacker builds its own masters from the SER files and never reads the PNG copies):
 
 ```sh
-rustflare-stack session <folder> --flat flat_143838Z.ser --dark dark_142435Z.ser --dark dark_142433Z.ser
+rustflare-stack session <folder> --flat flat_083838.ser --dark dark_082435.ser --dark dark_082433.ser
 ```
 
 A dark is applied only if its exposure (within 3 %) and gain match the recording's; otherwise it is left out and the manifest says so. Other options: `--keep 10` (percent of frames), `--global` (one shift per frame, faster), `--clip 2.5` (sigma clipping; uses global alignment), `--u16` (16-bit FITS instead of float), `--threads N`. `rustflare-stack` without arguments lists them all.

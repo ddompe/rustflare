@@ -1,6 +1,6 @@
 # Debugging and logs
 
-The logs can be read over the HTTP API, so a problem can be investigated remotely while the Sun is still up. The small always-on logs (events and mount commands) live on the **Pi's own disk** (`/var/lib/rustflare/logs/<date>/`), so they survive an ejected drive; they are kept to 200 MB and 14 days, oldest days deleted first. The bigger ones (lost frames, session logs, snapshots) go on the capture drive under `logs/<date>/`.
+The logs can be read over the HTTP API, so a problem can be investigated remotely while the Sun is still up. The small always-on logs (events and mount commands) live on the **Pi's own disk** (`/var/lib/rustflare/logs/<date>/`, the date is the Pi's local date; the lines inside carry UTC times), so they survive an ejected drive; they are kept to 200 MB and 14 days, oldest days deleted first. The bigger ones (lost frames, session logs, snapshots) go on the capture drive under `logs/<date>/`.
 
 | What | Where | Always on? |
 |---|---|---|

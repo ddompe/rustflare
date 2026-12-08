@@ -511,6 +511,9 @@ test.describe('P3b: Saved, UTC and the progress card', () => {
     expect(await progress.locator('text=/burst 1\\/1: capturing/i').count()).toBe(0)
     if (await progress.locator('progress.buf').count()) await expect(progress.locator('progress.buf')).toHaveAttribute('aria-label', 'RAM buffer')
     await expect.poll(async () => (await status(page)).capture.state, { timeout: 25_000 }).toBe('idle')
+    const lastFile = String((await status(page)).capture.last_file)
+    expect(lastFile).toMatch(/_\d{6}(-\d+)?[_.]/) // named in local time: six digits, no Z (ADR 0031)
+    expect(lastFile).not.toMatch(/\d{6}Z/)
     const line = page.locator('.saved-line')
     await expect(line).toContainText('Saved')
     await expect(line).toContainText(/\.ser/)
@@ -522,8 +525,8 @@ test.describe('P3b: Saved, UTC and the progress card', () => {
     await chip.click()
     await page.getByRole('region', { name: 'Notes' }).getByRole('button', { name: 'Open in Files' }).click()
     await expect(page.getByRole('heading', { name: 'Files' })).toBeVisible()
-    // the UTC names are explained, and times are in the device's zone, named
-    await expect(page.locator('.fm-sub', { hasText: 'named in UTC' }).first()).toContainText(/\d\d:\d\d:\d\d UTC/)
+    // a new name is in local time with no marker, so nothing says "named in UTC" (older Z names are explained, see the Files test)
+    await expect(page.locator('.fm-sub', { hasText: 'named in UTC' })).toHaveCount(0)
   })
 })
 
