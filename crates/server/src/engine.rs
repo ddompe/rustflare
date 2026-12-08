@@ -262,7 +262,7 @@ pub enum Command {
     GetTags,
     SetTag { scope: String, full: String, tag: String },
     /// Guiding tuning; takes effect the next time guiding starts.
-    SetGuideParams { window_s: f64, deadband_px: f64, gain: f64, speed: f64, fast_speed: f64, fast_above_px: f64 },
+    SetGuideParams { window_s: f64, deadband_px: f64, gain: f64, speed: f64, fast_speed: f64, fast_above_px: f64, pause_while_recording: Option<bool> },
     /// Switch flat-field correction of the live view on or off (a master flat must exist).
     SetFlatApplied { enabled: bool },
     StartTracking { mode: String, x: Option<f64>, y: Option<f64>, radius: Option<f64> },
@@ -691,6 +691,14 @@ pub struct Engine {
     mount_poll_failures: u32,
     site: Option<Site>,
     guide_params: GuideParams,
+    /// "Pause corrections while recording": the routine guiding corrections wait for the gap between bursts (rustflare.json `guide.pause_while_recording`).
+    pause_guide_while_recording: bool,
+    /// Since when a correction has been wanted but held back while frames were captured (for the 10 minute limit).
+    guide_held_since: Option<Instant>,
+    /// The held correction was forced during this hold (so the event is written once, not on every frame).
+    guide_forced: bool,
+    /// "Centre and hold" is still bringing the target to the middle: those pulses are not recording corrections and are never held.
+    guide_centring: bool,
     goto: Option<GotoState>,
     focus: Option<FocusState>,
     flip: Option<FlipState>,
@@ -896,7 +904,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
     let (tx, rx) = mpsc::channel();
     let guide_params = load_guide_params(&storage);
     let mut first_status = Status::default();
-    first_status.guide_params = GuideParamsStatus { window_s: guide_params.window.as_secs_f64(), deadband_px: guide_params.deadband_px, gain: guide_params.gain, speed: guide_params.speed, fast_speed: guide_params.fast_speed, fast_above_px: guide_params.fast_above_px };
+    first_status.guide_params = GuideParamsStatus { window_s: guide_params.window.as_secs_f64(), deadband_px: guide_params.deadband_px, gain: guide_params.gain, speed: guide_params.speed, fast_speed: guide_params.fast_speed, fast_above_px: guide_params.fast_above_px, pause_while_recording: load_pause_guide(&storage) };
     first_status.profile = crate::config::read(storage.config_file()).get("profile").and_then(|v| v.as_str()).and_then(|v| crate::status::PROFILES.iter().find(|p| **p == v).copied()).unwrap_or("sun_ha");
     let peak_stretch = Arc::new(std::sync::atomic::AtomicBool::new(first_status.profile == "planet"));
     let (status_tx, status_rx) = watch::channel(first_status.clone());
@@ -1037,6 +1045,10 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_auto_warn: None,
         last_flip: crate::config::read(storage.config_file()).get("last_flip").cloned(),
         guide_params,
+        pause_guide_while_recording: load_pause_guide(&storage),
+        guide_held_since: None,
+        guide_forced: false,
+        guide_centring: false,
         ntp_sync: None,
         last_ntp_check: Instant::now() - Duration::from_secs(120),
         pending_mount: None,
@@ -1132,6 +1144,10 @@ fn load_guide_params(storage: &Storage) -> GuideParams {
         if let Some(v) = f("fast_above_px").filter(|v| (2.0..=200.0).contains(v)) { p.fast_above_px = v; }
     }
     p
+}
+
+fn load_pause_guide(storage: &Storage) -> bool {
+    crate::config::read(storage.config_file()).get("guide").and_then(|g| g.get("pause_while_recording")).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
 /// Loads a master flat from the storage folder (`rel` relative to it) and installs it.
@@ -1843,7 +1859,7 @@ impl Engine {
             self.status.flats = FlatsStatus { available: s.field.is_some(), applied: s.enabled && s.field.is_some(), name: s.name.clone(), differs: flat_differs };
         }
         let gp = self.guide_params;
-        self.status.guide_params = GuideParamsStatus { window_s: gp.window.as_secs_f64(), deadband_px: gp.deadband_px, gain: gp.gain, speed: gp.speed, fast_speed: gp.fast_speed, fast_above_px: gp.fast_above_px };
+        self.status.guide_params = GuideParamsStatus { window_s: gp.window.as_secs_f64(), deadband_px: gp.deadband_px, gain: gp.gain, speed: gp.speed, fast_speed: gp.fast_speed, fast_above_px: gp.fast_above_px, pause_while_recording: self.pause_guide_while_recording };
         {
             let c = self.corona.lock().unwrap();
             self.status.coronagraph = CoronagraphStatus { enabled: c.enabled, scale: c.scale };
@@ -2425,13 +2441,15 @@ impl Engine {
                 self.save_flat_choice();
                 Ok(json!({}))
             }
-            Command::SetGuideParams { window_s, deadband_px, gain, speed, fast_speed, fast_above_px } => {
+            Command::SetGuideParams { window_s, deadband_px, gain, speed, fast_speed, fast_above_px, pause_while_recording } => {
                 let ok = (2.0..=60.0).contains(&window_s) && (0.0..=30.0).contains(&deadband_px) && (0.05..=1.0).contains(&gain) && (0.1..=0.9).contains(&speed) && (0.1..=0.9).contains(&fast_speed) && (2.0..=200.0).contains(&fast_above_px);
                 if !ok {
                     return Err("out of range: window 2-60 s, dead band 0-30 px, gain 0.05-1, speeds 0.1-0.9, fast above 2-200 px".into());
                 }
                 self.guide_params = GuideParams { window: Duration::from_secs_f64(window_s), deadband_px, gain, speed, fast_speed, fast_above_px, ..self.guide_params };
-                crate::config::set(self.storage.config_file(), "guide", json!({ "window_s": window_s, "deadband_px": deadband_px, "gain": gain, "speed": speed, "fast_speed": fast_speed, "fast_above_px": fast_above_px }))?;
+                if let Some(p) = pause_while_recording { self.pause_guide_while_recording = p; }
+                self.event("guide_params_set", json!({ "pause_while_recording": self.pause_guide_while_recording }));
+                crate::config::set(self.storage.config_file(), "guide", json!({ "window_s": window_s, "deadband_px": deadband_px, "gain": gain, "speed": speed, "fast_speed": fast_speed, "fast_above_px": fast_above_px, "pause_while_recording": self.pause_guide_while_recording }))?;
                 Ok(json!({}))
             }
             Command::RefreshCatalog { path } => {
@@ -3014,6 +3032,9 @@ impl Engine {
                 self.status.guiding.target = Some((pos.x, pos.y));
                 self.event("guiding_start", json!({ "target": [pos.x, pos.y], "centred": center }));
                 self.guide = GuideState::Guiding(Guider::new(pos, self.calibration.unwrap(), self.effective_guide_params()));
+                self.guide_centring = center;
+                self.guide_held_since = None;
+                self.guide_forced = false;
                 self.drift_model.clear();
                 self.dead = None;
                 Ok(json!({}))
@@ -3143,6 +3164,7 @@ impl Engine {
                     burst_time_sum: 0.0,
                 }));
                 self.status.capture.dropped = 0;
+                self.reset_pulse_counts();
                 self.set_capture(if interval.is_some() { "bursts" } else { "sequence" }, "starting", frames);
                 self.status.capture.bursts_total = total_bursts;
                 Ok(json!({ "buffer_frames": cap, "fits_in_buffer": frames.map_or(true, |f| f as usize <= cap) }))
@@ -3228,6 +3250,7 @@ impl Engine {
                     burst_time_sum: 0.0,
                 }));
                 self.status.capture.dropped = 0;
+                self.reset_pulse_counts();
                 self.set_capture("bursts", "starting", None);
                 self.status.capture.bursts_total = total;
                 Ok(json!({ "lanes": n_lanes, "buffer_frames": cap }))
@@ -5345,10 +5368,90 @@ impl Engine {
         }
     }
 
+    /// Frames are being captured to a recording right now: a burst is in progress, or a continuous sequence runs. Between bursts, while
+    /// the buffered frames are written out, and with no recording it is false.
+    fn capturing_now(&self) -> bool {
+        matches!(&self.job, Job::Capture(j) if matches!(j.phase, CapPhase::Capturing { .. }))
+    }
+
+    fn reset_pulse_counts(&mut self) {
+        let g = &mut self.status.guiding;
+        g.pulses_capturing = 0;
+        g.pulses_between = 0;
+        g.pulses_held = 0;
+        g.pulses_forced = 0;
+        g.correction_held = false;
+        g.last_forced = None;
+        self.guide_held_since = None;
+        self.guide_forced = false;
+    }
+
+    /// "Pause corrections while recording": whether the routine guiding corrections wait now, and how long a correction started now
+    /// may run (the time left before the next burst). Calibration, the meridian flip and the first centring are not recording corrections
+    /// and never wait. The safety valve lets a correction through when the error is more than a fifth of the frame's short side or has
+    /// been wanted for 10 minutes: `guiding_pulse_forced_during_capture`.
+    fn guide_hold_plan(&mut self, now: Instant) -> (bool, Option<Duration>) {
+        let capturing = self.capturing_now();
+        let on = self.pause_guide_while_recording && self.status.profile != "planet" && self.flip.is_none();
+        let centring_done = self.status.guiding.error_px.is_some_and(|e| e < (self.guide_params.deadband_px * 2.0).max(4.0));
+        if self.guide_centring && centring_done { self.guide_centring = false; }
+        if !on || self.guide_centring || !matches!(self.job, Job::Capture(_)) {
+            self.guide_held_since = None;
+            self.guide_forced = false;
+            self.status.guiding.correction_held = false;
+            return (false, None);
+        }
+        if !capturing {
+            self.guide_held_since = None;
+            self.guide_forced = false;
+            self.status.guiding.correction_held = false;
+            let gap = match &self.job {
+                Job::Capture(j) => match j.phase { CapPhase::Waiting { next_at } => Some(next_at.saturating_duration_since(now).saturating_sub(Duration::from_millis(500))), _ => None },
+                _ => None,
+            };
+            return (false, gap);
+        }
+        let err = self.status.guiding.error_px.unwrap_or(0.0);
+        if err < self.effective_guide_params().deadband_px {
+            self.guide_held_since = None;
+            self.guide_forced = false;
+            self.status.guiding.correction_held = false;
+            return (true, None);
+        }
+        let newly = self.guide_held_since.is_none();
+        let since = *self.guide_held_since.get_or_insert(now);
+        let held_for = now.duration_since(since);
+        let short = self.status.camera.as_ref().map_or(0.0, |c| c.width.min(c.height) as f64);
+        let reason = if short > 0.0 && err > short / 5.0 {
+            Some(format!("the error ({err:.0} px) is more than a fifth of the frame ({:.0} px)", short / 5.0))
+        } else if held_for >= Duration::from_secs(600) {
+            Some("a correction has been held back for 10 minutes".to_string())
+        } else {
+            None
+        };
+        if let Some(why) = reason {
+            if !self.guide_forced {
+                self.guide_forced = true;
+                self.status.guiding.pulses_forced += 1;
+                self.status.guiding.last_forced = Some(format!("{} UTC: {why}", chrono::Utc::now().format("%H:%M:%S")));
+                let burst = match &self.job { Job::Capture(j) => Some(j.burst_no), _ => None };
+                self.event("guiding_pulse_forced_during_capture", json!({ "reason": why, "error_px": err, "held_s": held_for.as_secs_f64(), "burst": burst }));
+            }
+            if held_for >= Duration::from_secs(600) { self.guide_held_since = None; }
+            self.status.guiding.correction_held = false;
+            return (false, None);
+        }
+        if newly { self.status.guiding.pulses_held += 1; }
+        self.status.guiding.correction_held = true;
+        (true, None)
+    }
+
     fn step_guide(&mut self, now: Instant, input: GuideInput) {
         let mut cmd = None;
         let mut failure = None;
         let mut diverged = false;
+        let (hold, budget) = self.guide_hold_plan(now);
+        if let GuideState::Guiding(g) = &mut self.guide { g.set_hold(hold, budget); }
         match &mut self.guide {
             GuideState::Off => {}
             GuideState::Guiding(g) if g.diverged() => {
@@ -5421,7 +5524,12 @@ impl Engine {
         if let Some(c) = cmd {
             self.pulsing = c != GuideCommand::STOP;
             if !self.pulsing { self.pulse_settle_until = now + Duration::from_millis(1500); }
-            self.slog.note_pulse(c.primary, c.secondary);
+            let capturing = self.capturing_now();
+            let burst = match &self.job { Job::Capture(j) => Some(j.burst_no), _ => None };
+            self.slog.note_pulse(c.primary, c.secondary, capturing, burst);
+            if c != GuideCommand::STOP && matches!(self.guide, GuideState::Guiding(_)) {
+                if capturing { self.status.guiding.pulses_capturing += 1 } else { self.status.guiding.pulses_between += 1 }
+            }
             // a pulse the guider just started has a length: a mount that takes it in the command (the HAE69C) ends the pulse itself
             let pulse_for = if c != GuideCommand::STOP { match &self.guide { GuideState::Guiding(g) => g.pulse_remaining(now), GuideState::Calibrating(cal) => cal.pulse_for(), _ => None } } else { None };
             let r = match self.mount.as_mut() {
@@ -7601,6 +7709,53 @@ mod calibration_return_tests {
         let during: Vec<&Value> = lines.iter().skip(n0).filter(|l| l["capture"] != json!("idle")).collect();
         assert!(during.len() >= 3, "{} session lines during the recording", during.len());
         assert!(during.iter().all(|l| l["tracker"]["x"].as_f64().is_some()), "the tracker's position is missing in a line");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// "Pause corrections while recording" through the real engine on the simulators: with it on, no guide pulse starts while a burst is
+    /// being captured, the corrections come in the gaps, and the session log says which is which (`capturing`, `burst`). The status
+    /// counts both. Setting it persists, and the API field is optional (an older client keeps the setting).
+    #[tokio::test]
+    async fn pausing_corrections_while_recording_sends_them_between_bursts_and_the_session_log_says_so() {
+        let dir = std::env::temp_dir().join(format!("rustflare-pause-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
+        let (h, _jh) = spawn_with_sky(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()), SimSky::new());
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        h.call(Command::SetProfile { id: "sun_ha".into() }).await.unwrap();
+        h.call(Command::SetOptics { focal_length_mm: Some(242.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+        h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+        h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+        until(&h, 15.0, "the Sun is found", |s| s.sun.is_some()).await;
+        h.call(Command::StartTracking { mode: "limb".into(), x: None, y: None, radius: None }).await.unwrap();
+        until(&h, 15.0, "the tracker runs", |s| s.tracking.as_ref().is_some_and(|t| !t.lost)).await;
+        h.call(Command::Calibrate).await.unwrap();
+        until(&h, 120.0, "calibration finishes", |s| s.guiding.state == "off" && s.guiding.calibration.is_some()).await;
+        let gp = h.status.borrow().guide_params.clone();
+        assert!(!gp.pause_while_recording, "off by default");
+        let set = |pause: Option<bool>| Command::SetGuideParams { window_s: gp.window_s, deadband_px: gp.deadband_px, gain: gp.gain, speed: gp.speed, fast_speed: gp.fast_speed, fast_above_px: gp.fast_above_px, pause_while_recording: pause };
+        h.call(set(Some(true))).await.unwrap();
+        assert!(h.status.borrow().guide_params.pause_while_recording);
+        h.call(set(None)).await.unwrap(); // a client that does not know the field leaves it alone
+        assert!(h.status.borrow().guide_params.pause_while_recording);
+        assert!(std::fs::read_to_string(dir.join("cfg.json")).unwrap().contains("\"pause_while_recording\": true"));
+        h.call(Command::SetSessionLog { enabled: true, frame_every_s: None }).await.unwrap();
+        h.call(Command::StartGuiding { center: false }).await.unwrap();
+        // a push off the target now and then makes the guider work; bursts of 3 s every 12 s
+        h.call(Command::CaptureBursts { name: Some("pause".into()), frames: None, seconds: Some(3.0), interval_s: Some(12.0), bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false }).await.unwrap();
+        tokio::time::sleep(Duration::from_secs(75)).await;
+        let st = h.status.borrow().guiding.clone();
+        h.call(Command::SetSessionLog { enabled: false, frame_every_s: None }).await.unwrap(); // flushes
+        h.call(Command::CaptureStop).await.unwrap();
+        let pulses: Vec<Value> = session_lines(&dir).iter().flat_map(|l| l["pulses"].as_array().cloned().unwrap_or_default()).collect();
+        assert!(pulses.iter().all(|p| p["capturing"].is_boolean()), "every pulse says whether frames were captured: {pulses:?}");
+        let started: Vec<&Value> = pulses.iter().filter(|p| p["p"].as_f64() != Some(0.0) || p["s"].as_f64() != Some(0.0)).collect();
+        assert!(!started.is_empty(), "the guider sent no pulse in 75 s: {pulses:?}");
+        assert!(started.iter().all(|p| p["capturing"] == json!(false)), "a pulse started while a burst was captured: {started:?}");
+        assert!(started.iter().all(|p| p["burst"].as_u64().is_some()), "the burst number is logged");
+        assert_eq!(st.pulses_capturing, 0, "counts {} {} {} {}", st.pulses_capturing, st.pulses_between, st.pulses_held, st.pulses_forced);
+        assert!(st.pulses_between >= 1 && st.pulses_forced == 0, "counts {} {} {} {}", st.pulses_capturing, st.pulses_between, st.pulses_held, st.pulses_forced);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

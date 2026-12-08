@@ -653,9 +653,9 @@ async fn datasheet(State(st): State<AppState>, axum::extract::Path(kind): axum::
 }
 
 #[derive(Deserialize)]
-struct GuideParamsBody { window_s: f64, deadband_px: f64, gain: f64, speed: f64, fast_speed: f64, fast_above_px: f64 }
+struct GuideParamsBody { window_s: f64, deadband_px: f64, gain: f64, speed: f64, fast_speed: f64, fast_above_px: f64, pause_while_recording: Option<bool> }
 async fn guide_params(s: State<AppState>, Json(b): Json<GuideParamsBody>) -> Res {
-    run(s, Command::SetGuideParams { window_s: b.window_s, deadband_px: b.deadband_px, gain: b.gain, speed: b.speed, fast_speed: b.fast_speed, fast_above_px: b.fast_above_px }).await
+    run(s, Command::SetGuideParams { window_s: b.window_s, deadband_px: b.deadband_px, gain: b.gain, speed: b.speed, fast_speed: b.fast_speed, fast_above_px: b.fast_above_px, pause_while_recording: b.pause_while_recording }).await
 }
 
 #[derive(Deserialize)]

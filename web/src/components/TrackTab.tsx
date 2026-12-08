@@ -142,6 +142,13 @@ export function TrackTab({ status, anchorPick, setAnchorPick, next, toCamera }: 
                 <div className="btnrow tight"><button type="button" className="small" onClick={() => run(async () => { await api('POST', '/guiding/stop'); await api('POST', '/guiding/calibrate') })}>Stop guiding and recalibrate</button></div>
               </div>
             )}
+            {guiding && g?.pulses_capturing != null && ((g.pulses_capturing + (g.pulses_between ?? 0) + (g.pulses_held ?? 0) + (g.pulses_forced ?? 0)) > 0 || g.correction_held) && (
+              <div className="hint-text" role="status" data-testid="pulse-counts">
+                Since the recording started: {g.pulses_capturing} {g.pulses_capturing === 1 ? 'pulse' : 'pulses'} while frames were captured, {g.pulses_between ?? 0} between bursts{g.pulses_held ? `, ${g.pulses_held} held until a burst ended` : ''}.
+                {g.correction_held && ' A correction is waiting for the burst to end.'}
+              </div>
+            )}
+            {guiding && !!g?.pulses_forced && <div className="err" role="status" data-testid="pulse-forced">A correction was sent during a recording anyway ({g.pulses_forced}×; last {g.last_forced}). The error had grown too large to wait.</div>}
             {guiding ? (
               <button type="button" className="danger wide big" onClick={() => run(() => api('POST', '/guiding/stop'))}>Stop guiding</button>
             ) : (
