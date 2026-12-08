@@ -34,6 +34,18 @@ Real pictures from real sessions, none of them simulated: the app on a tablet an
   <sub>Following Saturn: the Track tab holds the planet within about 3 px while it is guided (RustFlare v0.17.0, 2026-12-07; ZWO ASI533MC Pro).</sub>
 </p>
 
+### Recording the Sun
+
+<p align="center">
+  <img src="docs/img/readme/recording-sun-ha.jpg" alt="The RustFlare Record tab on a tablet while recording the Sun in H-alpha: a partial disc with its limb followed by the tracking circle, the guiding state, the recording progress, the RAM buffer and the Pause and Stop buttons" width="900"><br>
+  <sub>Recording bursts of an H-alpha Sun that is larger than the frame, while the limb is followed and the mount is guided (RustFlare v0.19.0, local build, 2026-12-08; Player One Apollo-M MINI, Lunt with a 3x Barlow). The Record tab has been redesigned since: expect it to look different.</sub>
+</p>
+
+<p align="center">
+  <img src="docs/img/readme/prominences-sun-ha.jpg" alt="The RustFlare Track tab on a tablet with the Prominence view on: the solar disc is blacked out so the prominences on the limb show, the tracking circle follows the limb, and the recording bar under the picture shows the burst progress with a Pause button" width="900"><br>
+  <sub>Prominences on the limb with the disc blacked out (the software coronagraph) while the limb is tracked and bursts are recorded; the bar under the picture follows the recording (RustFlare v0.19.0, local build, 2026-12-08; same equipment). The guiding card shows it still settling (about 30 px) when the picture was taken.</sub>
+</p>
+
 ### Pictures
 
 <p align="center">
