@@ -245,7 +245,7 @@ impl<P: Read + Write + Send> Mount for Zwo<P> {
 
     fn query(&mut self, what: &str) -> Result<String> {
         // read-only getters only (the protocol's `G` commands that take no argument)
-        const ALLOWED: [&str; 14] = ["GAT", "GTa", "GT", "GU", "Gps", "GVP", "GLC", "GLH", "GLL", "GR", "GD", "GAST", "GMGE", "GMTI"];
+        const ALLOWED: [&str; 15] = ["GAT", "GTa", "GT", "GU", "Gps", "GVP", "GV", "GLC", "GLH", "GLL", "GR", "GD", "GAST", "GMGE", "GMTI"];
         if !ALLOWED.contains(&what) {
             return Err(Error::Unsupported(format!("query {what}: allowed are {}", ALLOWED.join(", "))));
         }
@@ -652,6 +652,10 @@ mod tests {
         let mut m = mount("+09*55:12&+084*08:58#");
         assert_eq!(m.query("GMGE").unwrap(), "+09*55:12&+084*08:58");
         assert!(m.port.written.ends_with(":GMGE#"));
+        // the firmware version (the protocol notes: `:GV#` answers `1.8.8#`)
+        let mut m = mount("1.8.8#");
+        assert_eq!(m.query("GV").unwrap(), "1.8.8");
+        assert!(m.port.written.ends_with(":GV#"));
     }
 
     const GAST: &str = "11/22/26&11:42:07&+06:00#15:47:53&-19*58:26#nNHGM040400880#";
