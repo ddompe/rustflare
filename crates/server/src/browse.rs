@@ -27,6 +27,9 @@ pub struct ListQuery {
     /// Archive only: a JSON array of names inside the folder `path`, to archive just those (the selection of the file manager).
     #[serde(default)]
     names: String,
+    /// Archive only: a token from `POST /api/files/archive`.
+    #[serde(default)]
+    token: String,
 }
 
 fn rel_ok(p: &str) -> bool {
@@ -250,6 +253,7 @@ fn header_block(name: &str, size: u64, mtime: u64, dir: bool) -> Result<[u8; 512
     Ok(h)
 }
 
+#[derive(Clone, Debug)]
 struct Item {
     arc: String,
     path: PathBuf,
@@ -280,53 +284,149 @@ fn padded(n: u64) -> u64 {
     n.div_ceil(512) * 512
 }
 
-/// `GET /api/files/archive?path=<folder or file>`: the folder as one .tar download, streamed (nothing is copied on the drive).
-pub async fn files_archive(State(st): State<AppState>, Query(q): Query<ListQuery>) -> Response {
-    let bad = |c: StatusCode, e: String| (c, Json(json!({ "error": e }))).into_response();
-    let folder = q.path.trim_matches('/').to_string();
-    let rels: Vec<String> = if q.names.is_empty() {
-        vec![folder]
-    } else {
-        match serde_json::from_str::<Vec<String>>(&q.names) {
-            Ok(v) if v.iter().all(|n| !n.is_empty() && !n.contains('/')) => v.into_iter().map(|n| if folder.is_empty() { n } else { format!("{folder}/{n}") }).collect(),
-            Ok(_) => return bad(StatusCode::BAD_REQUEST, "names are file or folder names inside the folder, without a path".into()),
-            Err(e) => return bad(StatusCode::BAD_REQUEST, format!("names must be a JSON array of names: {e}")),
+#[derive(Clone)]
+struct Plan {
+    items: Vec<Item>,
+    top: String,
+}
+
+impl Plan {
+    fn length(&self) -> u64 {
+        self.items.iter().map(|i| 512 + padded(i.size)).sum::<u64>() + 1024
+    }
+}
+
+type Failure = (StatusCode, String);
+
+fn build_items(tops: &[(PathBuf, String)]) -> Result<Vec<Item>, String> {
+    let mut v = vec![];
+    let mut seen = std::collections::HashSet::new();
+    for (src, name) in tops {
+        if !seen.insert(name.clone()) {
+            return Err(format!("two of the selected items are both called {name}"));
         }
+        collect(src, name, &mut v)?;
+    }
+    for i in &v {
+        header_block(&i.arc, i.size, i.mtime, i.dir)?; // every name must fit, before the first byte is sent
+    }
+    Ok(v)
+}
+
+/// Everything that can be refused before the first byte of a tar is sent.
+async fn plan_archive(st: &AppState, path: &str, names: Option<Vec<String>>) -> Result<Plan, Failure> {
+    let bad = |c: StatusCode, e: &str| -> Failure { (c, e.to_string()) };
+    let folder = path.trim_matches('/').to_string();
+    let rels: Vec<String> = match names {
+        None => vec![folder],
+        Some(v) if v.iter().all(|n| !n.is_empty() && !n.contains('/')) => v.into_iter().map(|n| if folder.is_empty() { n } else { format!("{folder}/{n}") }).collect(),
+        Some(_) => return Err(bad(StatusCode::BAD_REQUEST, "names are file or folder names inside the folder, without a path")),
     };
     if rels.is_empty() || rels.iter().any(|r| r.is_empty() || !rel_ok(r)) {
-        return bad(StatusCode::BAD_REQUEST, "choose a folder to download".into());
+        return Err(bad(StatusCode::BAD_REQUEST, "choose a folder to download"));
     }
     // files being written change size under a running tar: refuse, except in stacks/ where the stacker renames finished files into place
     if rels.iter().any(|r| !r.starts_with("stacks")) && st.engine.status.borrow().capture.state != "idle" {
-        return bad(StatusCode::CONFLICT, "a capture is running or still writing: wait until it finishes".into());
+        return Err(bad(StatusCode::CONFLICT, "a capture is running or still writing: wait until it finishes"));
     }
     let root = st.storage.dir();
     let tops: Vec<(PathBuf, String)> = rels.iter().map(|r| (root.join(r), r.rsplit('/').next().unwrap_or(r).to_string())).collect();
     let top = if tops.len() == 1 { tops[0].1.clone() } else { "selection".to_string() };
-    let items = match tokio::task::spawn_blocking({
-        let tops = tops.clone();
-        move || {
-            let mut v = vec![];
-            let mut seen = std::collections::HashSet::new();
-            for (src, name) in &tops {
-                if !seen.insert(name.clone()) {
-                    return Err(format!("two of the selected items are both called {name}"));
-                }
-                collect(src, name, &mut v)?;
-            }
-            for i in &v {
-                header_block(&i.arc, i.size, i.mtime, i.dir)?; // every name must fit, before the first byte is sent
-            }
-            Ok::<_, String>(v)
-        }
-    })
+    match tokio::task::spawn_blocking(move || build_items(&tops))
     .await
     {
-        Ok(Ok(v)) => v,
-        Ok(Err(e)) => return bad(StatusCode::BAD_REQUEST, e),
-        Err(e) => return bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Ok(Ok(items)) => Ok(Plan { items, top }),
+        Ok(Err(e)) => Err((StatusCode::BAD_REQUEST, e)),
+        Err(e) => Err((StatusCode::INTERNAL_SERVER_ERROR, e.to_string())),
+    }
+}
+
+/// Plans waiting for their download: the URL of a selection of hundreds of names is too long for HTTP/2 (431), so the page posts the
+/// names, gets a short token and downloads that. Memory only, short lived, bounded.
+const PLAN_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+const PLAN_MAX: usize = 32;
+const NAMES_MAX: usize = 100_000;
+
+static PLANS: std::sync::Mutex<Vec<(String, std::time::Instant, Plan)>> = std::sync::Mutex::new(Vec::new());
+
+fn new_token() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut t = String::new();
+    for i in 0..2u8 {
+        let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+        h.write_u8(i);
+        h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        t.push_str(&format!("{:016x}", h.finish()));
+    }
+    t
+}
+
+fn store_plan(plan: Plan, ttl: std::time::Duration) -> String {
+    let token = new_token();
+    let mut g = PLANS.lock().unwrap();
+    let now = std::time::Instant::now();
+    g.retain(|(_, t, _)| now.duration_since(*t) < ttl);
+    while g.len() >= PLAN_MAX {
+        g.remove(0);
+    }
+    g.push((token.clone(), now, plan));
+    token
+}
+
+fn take_plan(token: &str, ttl: std::time::Duration) -> Option<Plan> {
+    let g = PLANS.lock().unwrap();
+    g.iter().find(|(k, t, _)| k == token && t.elapsed() < ttl).map(|(_, _, p)| p.clone())
+}
+
+#[derive(Deserialize)]
+pub struct ArchiveBody {
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    names: Vec<String>,
+}
+
+/// `POST /api/files/archive {path, names}`: checks everything the download checks, keeps the plan for ten minutes and answers
+/// `{token, size, files}`; then `GET /api/files/archive?token=...` streams it. Errors are JSON here, in the page, not in a saved file.
+pub async fn files_archive_prepare(State(st): State<AppState>, Json(b): Json<ArchiveBody>) -> Response {
+    if b.names.len() > NAMES_MAX {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": format!("too many items selected (at most {NAMES_MAX}): download the folder instead") }))).into_response();
+    }
+    let names = if b.names.is_empty() { None } else { Some(b.names) };
+    match plan_archive(&st, &b.path, names).await {
+        Ok(plan) => {
+            let (size, files) = (plan.length(), plan.items.iter().filter(|i| !i.dir).count());
+            let token = store_plan(plan, PLAN_TTL);
+            Json(json!({ "token": token, "size": size, "files": files })).into_response()
+        }
+        Err((c, e)) => (c, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+/// `GET /api/files/archive?token=<token>` or `?path=<folder or file>[&names=<JSON array>]`: the tar, streamed (nothing is copied on the drive).
+pub async fn files_archive(State(st): State<AppState>, Query(q): Query<ListQuery>) -> Response {
+    let bad = |c: StatusCode, e: String| (c, Json(json!({ "error": e }))).into_response();
+    let plan = if !q.token.is_empty() {
+        match take_plan(&q.token, PLAN_TTL) {
+            Some(p) => p,
+            None => return bad(StatusCode::NOT_FOUND, "this download has expired: choose the items again".into()),
+        }
+    } else {
+        let names = if q.names.is_empty() {
+            None
+        } else {
+            match serde_json::from_str::<Vec<String>>(&q.names) {
+                Ok(v) => Some(v),
+                Err(e) => return bad(StatusCode::BAD_REQUEST, format!("names must be a JSON array of names: {e}")),
+            }
+        };
+        match plan_archive(&st, &q.path, names).await {
+            Ok(p) => p,
+            Err((c, e)) => return bad(c, e),
+        }
     };
-    let length: u64 = items.iter().map(|i| 512 + padded(i.size)).sum::<u64>() + 1024;
+    let length = plan.length();
+    let (items, top) = (plan.items, plan.top);
     // state: next item, open file with bytes left, pending zero padding, finished
     struct S {
         items: std::vec::IntoIter<Item>,
@@ -408,6 +508,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_thousand_names_make_one_plan_and_a_token_finds_it_until_it_expires() {
+        let d = tmp("token");
+        let tops: Vec<(PathBuf, String)> = (0..1200)
+            .map(|i| {
+                let n = format!("stack_{i:05}.fits");
+                std::fs::write(d.join(&n), vec![1u8; 10]).unwrap();
+                (d.join(&n), n)
+            })
+            .collect();
+        let items = build_items(&tops).unwrap();
+        assert_eq!(items.len(), 1200);
+        let plan = Plan { items, top: "selection".into() };
+        assert_eq!(plan.length(), 1200 * (512 + 512) + 1024);
+        let ttl = std::time::Duration::from_secs(600);
+        let t = store_plan(plan.clone(), ttl);
+        assert_eq!(t.len(), 32);
+        assert_eq!(take_plan(&t, ttl).unwrap().items.len(), 1200);
+        assert!(take_plan("nope", ttl).is_none());
+        assert!(take_plan(&t, std::time::Duration::ZERO).is_none(), "expired");
+        // bounded: the oldest go first
+        for _ in 0..PLAN_MAX + 5 {
+            store_plan(Plan { items: vec![], top: "x".into() }, ttl);
+        }
+        assert!(PLANS.lock().unwrap().len() <= PLAN_MAX);
+        assert!(take_plan(&t, ttl).is_none());
+    }
+
+    #[test]
+    fn duplicate_names_and_missing_items_are_refused_with_a_message() {
+        let d = tmp("dup");
+        std::fs::write(d.join("a.fits"), b"x").unwrap();
+        let t = (d.join("a.fits"), "a.fits".to_string());
+        assert!(build_items(&[t.clone(), t]).unwrap_err().contains("both called a.fits"));
+        assert!(build_items(&[(d.join("gone"), "gone".into())]).is_err());
     }
 
     #[test]

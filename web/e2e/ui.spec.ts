@@ -784,8 +784,13 @@ test('stacks show as thumbnails with a preview, and a selection downloads as one
     await expect(fm).toBeVisible() // Escape closed only the preview
     await cells.nth(0).getByRole('checkbox').check()
     await cells.nth(2).getByRole('checkbox').check()
-    const href = await fm.getByRole('link', { name: /Download 2 selected items/ }).getAttribute('href')
-    const r = await page.request.get(href!)
+    const posted = page.waitForRequest((q) => q.method() === 'POST' && q.url().endsWith('/api/files/archive'))
+    const dl = page.waitForEvent('download')
+    await fm.getByRole('button', { name: /Download 2 selected items/ }).click()
+    expect(JSON.parse((await posted).postData()!).names).toHaveLength(2)
+    const href = (await dl).url()
+    expect(href).toContain('/api/files/archive?token=')
+    const r = await page.request.get(href)
     expect(r.status()).toBe(200)
     const body = await r.body()
     expect(body.length).toBe(Number(r.headers()['content-length']))
@@ -794,6 +799,45 @@ test('stacks show as thumbnails with a preview, and a selection downloads as one
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('Files: a selection of 499 items downloads through a token (the URL would be too long), a refused one shows its reason, and everything selected downloads the folder', async ({ page }) => {
+  const folder = 'stacks/2099-02-02'
+  const entries = Array.from({ length: 500 }, (_, i) => ({ name: `stack_long_name_for_a_url_${String(i).padStart(4, '0')}.fits`, path: `${folder}/stack_long_name_for_a_url_${String(i).padStart(4, '0')}.fits`, dir: false, type: 'fits', size: 1000, files: 1, capped: false, modified: 1700000000 + i }))
+  await page.addInitScript(`sessionStorage.setItem('rf-fm-cwd', '${folder}')`)
+  await page.route('**/api/files/list**', (r) => r.fulfill({ json: { path: folder, entries } }))
+  let refuse = false
+  let posted: { path: string; names: string[] } | null = null
+  await page.route('**/api/files/archive**', (r) => {
+    const q = r.request()
+    if (q.method() === 'POST') {
+      posted = q.postDataJSON()
+      return refuse ? r.fulfill({ status: 409, json: { error: 'a capture is running or still writing: wait until it finishes' } }) : r.fulfill({ json: { token: 'tok123', size: 999, files: 499 } })
+    }
+    return r.fulfill({ status: 200, headers: { 'content-type': 'application/x-tar', 'content-disposition': 'attachment; filename="selection.tar"' }, body: Buffer.alloc(1024) })
+  })
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^Record/ }).click()
+  await page.getByRole('button', { name: /^Files ·/ }).click()
+  const fm = page.getByRole('dialog', { name: 'Files' })
+  await fm.getByRole('button', { name: 'Select all' }).click()
+  await fm.locator('.fm-row').first().getByRole('checkbox').uncheck()
+  const btn = fm.getByRole('button', { name: /Download 499 selected items/ })
+  const dl = page.waitForEvent('download')
+  await btn.click()
+  expect((await dl).url()).toContain('/api/files/archive?token=tok123')
+  expect(posted!.names).toHaveLength(499)
+  expect(posted!.path).toBe(folder)
+  refuse = true
+  await btn.click()
+  await expect(fm).toContainText('a capture is running or still writing')
+  // everything selected: the plain folder URL, nothing posted
+  await fm.locator('.fm-row').first().getByRole('checkbox').check()
+  posted = null
+  const dl2 = page.waitForEvent('download')
+  await fm.getByRole('button', { name: /Download 500 selected items/ }).click()
+  expect((await dl2).url()).toContain(`/api/files/archive?path=${encodeURIComponent(folder)}`)
+  expect(posted).toBeNull()
 })
 
 test('Files: a day with many items has hour chips, an old UTC name shows the local time, old and new names sort by file time, and a search looks in every folder', async ({ page }) => {
@@ -863,6 +907,7 @@ test('Files: the parts of the screen never overlap, with the hour chips and a lo
   }
   try {
     await page.request.post('/api/camera/open', { data: { driver: 'simulator', id: 'sim0' } }) // the Files button is under the picture of an open camera
+    await page.addInitScript("sessionStorage.removeItem('rf-fm-cwd')") // every round opens at the top
     for (const size of [{ width: 1000, height: 695 }, { width: 1280, height: 800 }, { width: 390, height: 844 }]) {
       await page.setViewportSize(size)
       await page.goto('/')

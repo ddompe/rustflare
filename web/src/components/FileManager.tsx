@@ -137,6 +137,17 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
   const [rsMsg, setRsMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  const [dl, setDl] = useState(false)
+  const saveAs = (href: string) => { const a = document.createElement('a'); a.href = href; a.download = ''; document.body.appendChild(a); a.click(); a.remove() }
+  // The names of a big selection do not fit in a URL (HTTP/2 refuses about 16 KB), so the server checks them first and answers a short token, or the reason.
+  const downloadSelection = async () => {
+    setErr(null); setDl(true)
+    try {
+      if (cwd !== '' && selEntries.length === entries.length) { saveAs(`/api/files/archive?path=${encodeURIComponent(cwd)}`); return }
+      const r = await api<{ token: string }>('POST', '/files/archive', { path: cwd, names: selEntries.map((e) => e.name) })
+      saveAs(`/api/files/archive?token=${encodeURIComponent(r.token)}`)
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) } finally { setDl(false) }
+  }
   const exportCal = async () => {
     setErr(null); setNote(null)
     try {
@@ -365,7 +376,7 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
           </div>
         )}
         {busy && <div className="hint-text">Deleting is disabled while recording or writing.</div>}
-        {sel.size > 0 && !ask && <a className="btn wide" href={`/api/files/archive?path=${encodeURIComponent(cwd)}&names=${encodeURIComponent(JSON.stringify(selEntries.map((e) => e.name)))}`} download>Download {plural(sel.size, 'selected item')} · {size(selSize)} (.tar)</a>}
+        {sel.size > 0 && !ask && <button type="button" className="wide" disabled={dl} aria-busy={dl} onClick={downloadSelection}>{dl ? 'Preparing the download…' : `Download ${plural(sel.size, 'selected item')} · ${size(selSize)} (.tar)`}</button>}
         {!ask ? (selectable.length === 0 ? null : <button type="button" className="danger wide" disabled={sel.size === 0 || busy} onClick={() => setAsk(true)}>
             {sel.size === 0 ? 'Select items to delete' : `Delete ${plural(sel.size, 'item')} (${size(selSize)})…`}
           </button>
