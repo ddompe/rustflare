@@ -914,6 +914,8 @@ pub struct Engine {
     catalog_pending: std::collections::HashSet<PathBuf>,
     /// The recording drive's USB link speed, read at most every 30 s.
     drive_link: Option<(Instant, Option<u32>)>,
+    /// USB trouble seen (unix seconds, `camera` or `drive`): the status carries the counts, the last hour apart.
+    usb_events: Vec<(u64, &'static str)>,
     corona: preview::SharedCorona,
     /// Auto-stretch to the brightest part of the frame instead of the 99.8th percentile (the planet profile: a planet covers well under 0.2 % of the frame).
     peak_stretch: Arc<std::sync::atomic::AtomicBool>,
@@ -1151,6 +1153,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         catalog_written: Default::default(),
         catalog_pending: Default::default(),
         drive_link: None,
+        usb_events: Vec::new(),
         corona,
         colour,
         demand,
@@ -4709,6 +4712,25 @@ impl Engine {
         if let Some(c) = self.status.camera.as_mut().and_then(|c| c.controls.iter_mut().find(|c| c.id == id)) { c.value = value; }
     }
 
+    /// Counts a USB problem that was SEEN (a camera that stopped answering, a capture drive that vanished or failed a write) and says so once
+    /// with what is known: never a prediction from how the ports are used. `kind` is `camera` or `drive`.
+    fn note_usb_trouble(&mut self, kind: &'static str, why: &str) {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        self.usb_events.push((now, kind));
+        let count = |k: &str, since: u64| self.usb_events.iter().filter(|(t, kk)| *kk == k && *t >= since).count() as u32;
+        let hour = now.saturating_sub(3600);
+        let drive_link = self.storage.info().link_mbps;
+        let camera_link = self.status.camera.as_ref().and_then(|c| c.usb.as_ref()).map(|u| u.speed_mbps);
+        let t = crate::status::UsbTroubleStatus {
+            camera_drops: count("camera", 0), camera_drops_hour: count("camera", hour),
+            drive_losses: count("drive", 0), drive_losses_hour: count("drive", hour),
+            last_at: now, last_what: format!("{}: {why}", if kind == "camera" { "camera stopped answering" } else { "capture drive" }),
+            drive_link_mbps: drive_link, camera_link_mbps: camera_link.or(self.status.usb_trouble.as_ref().and_then(|u| u.camera_link_mbps)),
+        };
+        self.event("usb_trouble", json!({ "kind": kind, "why": why, "camera_drops": t.camera_drops, "drive_losses": t.drive_losses, "drive_link_mbps": t.drive_link_mbps, "camera_link_mbps": t.camera_link_mbps }));
+        self.status.usb_trouble = Some(t);
+    }
+
     fn camera_failed(&mut self, e: Error) {
         log::error!("camera failed: {e}");
         // say what the drop took with it before it is gone: the recording, the tracker and the guiding all stop, and the Sun is no longer held
@@ -4728,6 +4750,7 @@ impl Engine {
             if stopped.is_empty() { String::new() } else { format!(" Stopped with it: {}.", stopped.join(", ")) },
             if reconnect && resume.is_some() { "It is being reconnected; tracking and guiding start again by themselves once the picture is back and the target is found." } else if reconnect { "It is being reconnected; start what you need again once the picture is back." } else { "Connect it again (Camera tab); automatic reconnecting is off." },
         );
+        self.note_usb_trouble("camera", &format!("{e}"));
         self.abort_job("camera error");
         self.close_camera();
         self.resume_after_drop = resume;
@@ -6165,6 +6188,7 @@ impl Engine {
         if let Some(why) = stop {
             let note = format!("The recording stopped on its own: {why}. {taken} frames were captured, and about {in_ram} that were still in memory may not have reached the drive.");
             self.event("capture_stopped_early", json!({ "why": why, "frames": taken, "frames_in_ram": in_ram }));
+            if why.starts_with("storage not available") || why.starts_with("writing failed") { self.note_usb_trouble("drive", &why); }
             self.notice("error", note.clone());
             self.status.capture.stopped_early = Some(note);
             self.status.error = Some(format!("recording stopped: {why} ({taken} frames in this burst)"));
@@ -7705,6 +7729,27 @@ mod camera_drop_tests {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         panic!("{what}: not within {secs} s");
+    }
+
+    /// A camera that drops is USB trouble that was SEEN: counted per session and for the last hour, with an event. Nothing is reported before it happens.
+    #[tokio::test]
+    async fn a_camera_drop_is_counted_as_seen_usb_trouble() {
+        let dir = std::env::temp_dir().join(format!("rustflare-usbtrouble-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
+        let (h, _jh) = spawn(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()));
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim_cooled".into() }).await.unwrap();
+        assert!(h.status.borrow().usb_trouble.is_none(), "nothing seen, nothing said");
+        h.call(Command::SimCameraDrop).await.unwrap();
+        let t = h.status.borrow().usb_trouble.clone().expect("the drop is counted");
+        assert_eq!((t.camera_drops, t.camera_drops_hour, t.drive_losses), (1, 1, 0));
+        assert!(t.last_at > 1_600_000_000 && t.last_what.contains("camera"), "{}", t.last_what);
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim_cooled".into() }).await.unwrap();
+        h.call(Command::SimCameraDrop).await.unwrap();
+        let t = h.status.borrow().usb_trouble.clone().unwrap();
+        assert_eq!((t.camera_drops, t.camera_drops_hour), (2, 2));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Issue #95: a camera that drops takes tracking with it, says so, and the tracker starts again by itself once the camera is back.

@@ -101,7 +101,7 @@ To set a password, see [Phone setup, Password](phone-setup.md#password).
 
 ## 5. The drive, the memory and a check (path A)
 
-Follow [Setting up the Pi](pi-setup.md): the capture drive (on a black USB 2.0 port, the camera on a blue USB 3 port), the RAM buffer for your Pi's memory, and one reboot for the stacker's memory limit. Then:
+Follow [Setting up the Pi](pi-setup.md): the capture drive (the camera on a blue USB 3 port, a fast drive on the other blue port), the RAM buffer for your Pi's memory, and one reboot for the stacker's memory limit. Then:
 
 ```sh
 rustflare-check

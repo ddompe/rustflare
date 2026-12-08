@@ -56,10 +56,19 @@ export function messagesFor(status: Status | null, storage: StorageInfo | null, 
   if (saved) out.push({ id: 'recording.saved', sig: saved.file, severity: saved.early ? 'warn' : 'info', text: `Saved ${saved.name}${saved.size != null ? ` · ${sizeText(saved.size)}` : ''}${saved.early ? ' · stopped early' : ''}`, action: { label: 'Open in Files', go: 'files', path: saved.dir } })
   if (storage) {
     if (!storage.available) out.push({ id: 'drive.missing', sig: `${storage.label}|${storage.problem ?? ''}`, severity: 'bad', text: `Drive not available${storage.problem ? `: ${storage.problem}` : ''}`, action: { label: 'Change', go: 'storage' } })
-    if (storage.warning) out.push({ id: 'drive.usb3', sig: `${storage.label}|${storage.warning}`, severity: 'warn', text: 'USB 3 drive: use a USB 2 port', detail: `${storage.warning} On a Pi 5 a USB 3 camera and a USB 3 drive together can drop both off the bus under load. Stop recording, move the drive to a black USB 2.0 port and wait for it to mount.`, action: { label: 'How', go: 'storage' } })
     // good-to-know notes about the drive belong to planning a recording: they show while the Record tab is open
     if (storage.max_file_bytes != null) out.push({ id: 'drive.fat32', recordOnly: true, sig: storage.label, severity: 'info', text: 'Drive is FAT32: files split at 4 GB', detail: 'A single file cannot exceed 4 GB on this drive, so a long recording is split into several files. Reformat it to exFAT or ext4 for long captures.', action: { label: 'Change', go: 'storage' } })
     if (storage.internal) out.push({ id: 'drive.sdcard', recordOnly: true, sig: storage.label, severity: 'info', text: 'Saving to the SD card: short bursts only', detail: 'The SD card writes at roughly 30 to 90 MB/s, so a full-rate recording fills the RAM buffer in seconds and then drops frames (or slows the camera, if you chose to wait for the disk). It suits a short, fast event up to the buffer size, and the stack-only and best-frames modes. The system keeps a reserve free: a recording stops before it would use it.', action: { label: 'Change', go: 'storage' } })
+  }
+  const ut = status.usb_trouble
+  if (ut && Date.now() / 1000 - ut.last_at < 3600 && (ut.camera_drops_hour > 0 || ut.drive_losses_hour > 0)) {
+    const parts = [
+      ut.camera_drops_hour > 0 ? `the camera dropped ${ut.camera_drops_hour} time${ut.camera_drops_hour === 1 ? '' : 's'}` : '',
+      ut.drive_losses_hour > 0 ? `the capture drive was lost ${ut.drive_losses_hour} time${ut.drive_losses_hour === 1 ? '' : 's'}` : '',
+    ].filter(Boolean)
+    const speed = (m?: number | null) => (m == null ? 'unknown' : m >= 5000 ? 'USB 3 (5000 Mbit/s)' : `${m} Mbit/s`)
+    out.push({ id: 'usb.trouble', sig: `${ut.camera_drops}|${ut.drive_losses}`, severity: 'warn', text: `USB trouble: ${parts.join(', ')} in the last hour`,
+      detail: `Seen at ${new Date(ut.last_at * 1000).toLocaleTimeString()}: ${ut.last_what}. Drive link: ${speed(ut.drive_link_mbps)}; camera link: ${speed(ut.camera_link_mbps)}. If it repeats, try the other blue USB 3 port (the two blue ports are on different controllers: \`lsusb -t\` shows buses 2 and 4), a different cable, or a drive on a different controller than the camera. Also check the power supply.`, action: { label: 'Storage', go: 'storage' } })
   }
   const busy = c.state !== 'idle'
   if (busy && c.buffer_capacity > 0 && c.buffer_queued / c.buffer_capacity >= 0.85) {

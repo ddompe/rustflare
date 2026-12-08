@@ -80,7 +80,6 @@ const quickSize = (r: ReturnType<typeof savedRecipe>) => (r.kind === 'hdr' ? '' 
 function keepText(status: Status, storage?: StorageInfo | null): { text: string; warn: boolean } {
   // a drive that needs attention first: the one short reason (the status bar has the rest)
   if (storage && !storage.available) return { text: 'Drive not available: see the status bar', warn: true }
-  if (storage?.warning) return { text: 'USB 3 drive: move it first', warn: true }
   const a = status.after_burst
   if (!a || a.mode === 'video') return { text: AFTER_MODE_NAME.video, warn: false }
   if (!a.stacker_connected) return { text: 'Stacker off, saves video', warn: true }

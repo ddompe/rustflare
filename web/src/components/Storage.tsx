@@ -34,23 +34,17 @@ function InternalNote({ cur }: { cur: StorageInfo }) {
   if (!cur.internal) return null
   return (
     <details className="hint-text" role="note">
-      <summary>Recording to the SD card: slower than a USB drive. Why?</summary>
+      <summary>SD card: short bursts only. More</summary>
       It writes at roughly 30 to 90 MB/s, so a full-rate recording fills the RAM buffer in seconds and then drops frames (or slows the camera, if you chose to wait for the disk). It suits a short, fast event up to the buffer size, and the stack-only and best-frames modes. {gb(cur.reserve_bytes ?? 0)} always stay free for the system: a recording stops before it would use them.
     </details>
   )
-}
-
-/** How the drive is connected: a USB 3 drive next to a USB 3 camera drops both off the bus on the Pi 5. */
-function UsbWarning({ cur }: { cur: StorageInfo }) {
-  if (!cur.warning) return null
-  return <div className="warn" role="alert">{cur.warning}</div>
 }
 
 function Fat32Warning({ cur, limit }: { cur: StorageInfo; limit: number | null }) {
   if (cur.max_file_bytes == null) return null
   return (
     <div className="warn" role="alert">
-      This drive is FAT32: a single file can't exceed 4 GB{limit != null ? `, i.e. ≈ ${limit.toFixed(1)} min of recording at this frame rate` : ''}. Longer sequences stop at the limit. Reformat to exFAT or ext4 for long captures.
+      FAT32: files split at 4 GB{limit != null ? ` (≈ ${limit.toFixed(1)} min at this rate)` : ''}. exFAT or ext4 avoids it.
     </div>
   )
 }
@@ -67,7 +61,7 @@ export function StorageLine({ status, onChange }: { status: Status | null; onCha
       <div className="store-main">
         <span><b>Saving to {cur.label}</b>{' '}
           {cur.available
-            ? <span className="muted">{cur.warning ? <b className="tag warn-text">USB 3</b> : null} {gb(cur.free)} free{minutes != null ? ` · ≈ ${minutes >= 120 ? `${(minutes / 60).toFixed(1)} h` : `${minutes.toFixed(0)} min`} at ${cam!.fps.toFixed(0)} fps` : ''}</span>
+            ? <span className="muted">{cur.link_mbps != null ? <b className="tag">{cur.link_mbps >= 5000 ? 'USB 3' : cur.link_mbps > 0 ? 'USB 2' : ''}</b> : null} {gb(cur.free)} free{minutes != null ? ` · ≈ ${minutes >= 120 ? `${(minutes / 60).toFixed(1)} h` : `${minutes.toFixed(0)} min`} at ${cam!.fps.toFixed(0)} fps` : ''}</span>
             : <span className="bad-text">not available: {cur.problem}</span>}
         </span>
         <button type="button" className="quiet small" onClick={onChange}>Change</button>
@@ -88,19 +82,24 @@ export function StorageSettings({ status }: { status: Status | null }) {
   const cam = status?.camera
   const { minutes, limit } = recordingMinutes(cur, status)
   const used = cur.total && cur.free != null ? 1 - cur.free / cur.total : 0
+  const canEject = !!cur.mount_point && cur.available && data.candidates.some((c) => c.mount_point === cur.mount_point)
   const others = data.candidates.filter((c) => c.path !== cur.path)
   return (
     <div>
-      <div><b>{cur.label}</b> <span className="muted">{cur.path}</span></div>
+      <div className="store-main">
+        <span><b>{cur.label}</b>{cur.available ? <span className="muted"> · {gb(cur.free)} free</span> : null}{cur.link_mbps != null ? <b className="tag">{cur.link_mbps >= 5000 ? 'USB 3' : 'USB 2'}</b> : null}</span>
+        {canEject && <button type="button" className="small" disabled={busy} aria-describedby="eject-what" onClick={() => run(async () => { const r = await api<{ message: string }>('POST', '/storage/eject', { mount_point: cur.mount_point }); setEjected(r.message); await load() })}>Eject drive</button>}
+      </div>
+      {canEject && <div className="hint-text" id="eject-what">{busy ? 'Eject is off while a recording or stacking runs.' : 'Eject flushes and unmounts the drive so you can unplug it.'}</div>}
+      {ejected && !cur.available && <div className="hint-text" role="status"><b>Safe to unplug.</b> {ejected.replace(/^Safe to remove the drive\.|^Unmounted: safe to remove the drive\./, '').trim()} Storage stays on this drive: plug it in again, or choose another below.</div>}
       {cur.available ? (
         <>
           <progress max={1} value={used} aria-label="Used" />
           <div className="hint-text">{gb(cur.free)} free of {gb(cur.total)}{cur.fstype ? ` · ${cur.fstype}` : ''}{minutes != null ? ` · ≈ ${minutes >= 120 ? `${(minutes / 60).toFixed(1)} h` : `${minutes.toFixed(0)} min`} of recording at ${cam!.fps.toFixed(0)} fps` : ''}</div>
         </>
       ) : (
-        <div className="err">Not available: {cur.problem}</div>
+        !ejected && <div className="err">Not available: {cur.problem}</div>
       )}
-      <UsbWarning cur={cur} />
       <Fat32Warning cur={cur} limit={limit} />
       <InternalNote cur={cur} />
       {cur.internal && (
@@ -121,14 +120,10 @@ export function StorageSettings({ status }: { status: Status | null }) {
       </div>
       <button type="button" className="wide" disabled={!sel || busy} aria-describedby={!sel || busy ? 'why-use-drive' : undefined} onClick={() => run(async () => { await api('PUT', '/storage', { path: sel }); setSel(''); await load() })}>Use this drive</button>
       {(!sel || busy) && <div className="hint-text gate-why" id="why-use-drive" role="note">{busy ? "Can't change storage while capturing or writing." : 'Choose a drive in the list first.'}</div>}
-      {cur.mount_point && data.candidates.some((c) => c.mount_point === cur.mount_point) && (
-        <button type="button" className="wide" disabled={busy} aria-describedby={busy ? 'why-use-drive' : undefined} onClick={() => run(async () => { const r = await api<{ message: string }>('POST', '/storage/eject', { mount_point: cur.mount_point }); setEjected(r.message); await load() })}>Eject drive safely</button>
-      )}
-      {ejected && <div className="hint-text" role="status">{ejected}</div>}
       <Switch label="Write recordings directly to the drive" checked={!!status?.capture.direct_io?.wanted} disabled={busy} onChange={(v) => run(async () => { await api('PUT', '/capture/direct-io', { enabled: v }) })}
-        hint="Bypasses the computer's disk cache, which can stall the camera at full frame rate on a slow USB stick. Try it if recordings drop frames; some sticks write slower this way. Takes effect with the next recording. The guide has the details." />
+        hint="Try it if recordings drop frames on a slow stick. Next recording on." />
       {status?.capture.direct_io?.problem && <div className="warn-text" role="status">Not used for the last recording: {status.capture.direct_io.problem}</div>}
-      <div className="hint-text">Captures go in a <code>rustflare</code> folder on the chosen drive. The choice is remembered.</div>
+      <div className="hint-text">Captures go in a <code>rustflare</code> folder on the drive.</div>
       <ErrorLine error={err} />
     </div>
   )

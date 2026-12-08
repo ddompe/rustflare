@@ -115,7 +115,7 @@ export function RecordTab({ status, goto, openFiles, toCamera }: { status: Statu
           <Row title="What to record" value={`${kindName}${nm ? ` · ${nm}` : ''}`} tour="row-what" onClick={open('what')} />
           <Row title="How much and how often" value={`${perBurst} · ${howOften}`} tour="row-amount" onClick={open('amount')} />
           <Row title="After each burst" value={afterName} tour="after-burst" onClick={open('after')} />
-          <Row title="Saving to" value={drive ? (drive.available ? `${drive.label} · ${drive.free != null ? `${(drive.free / 1e9).toFixed(drive.free >= 1e10 ? 0 : 1)} GB free` : ''}` : `${drive.label} · not available`) : '…'} tag={drive?.warning ? 'USB 3' : undefined} onClick={open('saving')} />
+          <Row title="Saving to" value={drive ? (drive.available ? `${drive.label} · ${drive.free != null ? `${(drive.free / 1e9).toFixed(drive.free >= 1e10 ? 0 : 1)} GB free` : ''}` : `${drive.label} · not available`) : '…'} tag={drive?.link_mbps != null && drive.link_mbps >= 5000 ? 'USB 3' : drive?.link_mbps != null ? 'USB 2' : undefined} onClick={open('saving')} />
           <Row title="Advanced" value={`${format === 'ser' ? 'SER' : format.toUpperCase()} · ${onFull === 'wait' ? 'never lose frames' : 'keep camera speed'}${home ? ' · mount goes home' : ''}${status.power_off ? ' · Pi powers off' : ''}`} onClick={open('advanced')} />
           <Row title="Single frame, prominence pair" value="Stills" onClick={open('stills')} />
         </ul>
