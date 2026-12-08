@@ -6,9 +6,9 @@ How recordings are stored and what is in them. For the controls, see the [Record
 
 Every file format in detail (SER layout, notes file, stack FITS headers, manifest, logs): [File formats](file-formats.md).
 
-Recordings: `<data-dir>/<UTC date>/<target>_<camera tag>_<setup tag>/<kind>_<UTC time>[_name].<ext>` with a `.json` sidecar (camera controls, mount and tracker state, the calibration key, details). The folder is named from what is active when the recording starts: the target is the profile (`sun_ha`, `sun_white`, `moon`, `other`) or the planet last gone to (`saturn`); the camera tag is the camera's name without the maker (`ASI533MC-Pro`); the setup tag is the named optical setup (left out when none is in use). Tags are short ASCII without spaces; two names that give the same tag get `-2`, `-3`. They are kept in the settings file (key `tags`), where one can be edited. Every folder with recordings holds a `catalog.json` (below). Folders from before this layout (ADR 0024: `<date>/<kind>_...` without the inner folder) are still read.
+Recordings: `<data-dir>/<local date>/<target>_<camera tag>_<setup tag>/<kind>_<local time>[_name].<ext>` (the Pi's local date and time when the recording starts, no `Z`, [ADR 0031](../adr/0031-name-files-in-local-time.md); older files end in `Z` and are UTC; the metadata inside the files is always UTC) with a `.json` sidecar (camera controls, mount and tracker state, the calibration key, details). The folder is named from what is active when the recording starts: the target is the profile (`sun_ha`, `sun_white`, `moon`, `other`) or the planet last gone to (`saturn`); the camera tag is the camera's name without the maker (`ASI533MC-Pro`); the setup tag is the named optical setup (left out when none is in use). Tags are short ASCII without spaces; two names that give the same tag get `-2`, `-3`. They are kept in the settings file (key `tags`), where one can be edited. Every folder with recordings holds a `catalog.json` (below). Folders from before this layout (ADR 0024: `<date>/<kind>_...` without the inner folder) are still read.
 
-Calibration frames go to a library that is reused across nights: `<data-dir>/calibration/<camera tag>/darks/` and `.../flats/`. The file name carries what decides whether it fits: a dark is `dark_g100_o30_10p3ms_16bit_roi512_m10C_20261128_155306Z.ser` (gain, offset, exposure with `p` for the decimal point, bit depth, `full` or the region's size, sensor temperature with `m` for minus, date and time), a flat is `flat_c11-barlow2x_g100_o30_16bit_full_20261128_155306Z.ser` (the optical setup instead of the exposure). The note beside it has the full key (see [calibration](../guide/camera.md#darks)).
+Calibration frames go to a library that is reused across nights: `<data-dir>/calibration/<camera tag>/darks/` and `.../flats/`. The file name carries what decides whether it fits: a dark is `dark_g100_o30_10p3ms_16bit_roi512_m10C_20261128_155306.ser` (gain, offset, exposure with `p` for the decimal point, bit depth, `full` or the region's size, sensor temperature with `m` for minus, date and time), a flat is `flat_c11-barlow2x_g100_o30_16bit_full_20261128_155306.ser` (the optical setup instead of the exposure). The note beside it has the full key (see [calibration](../guide/camera.md#darks)).
 
 ## catalog.json
 
@@ -16,7 +16,7 @@ One per recording folder; it says which library dark and flat calibrate each rec
 
 ```json
 {"version": 1, "camera": {"tag": "ASI533MC-Pro", "name": "ZWO ASI533MC Pro"}, "setup": "C11 + Barlow 2x",
- "recordings": [{"file": "seq_041233Z.ser", "order": 1, "start_utc": "...", "frames": 9000, "profile": null,
+ "recordings": [{"file": "seq_041233.ser", "order": 1, "start_utc": "...", "frames": 9000, "profile": null,
    "settings": {"camera": "...", "roi": [1248, 1248, 512, 512], "exposure_us": 8000, "gain": 100, "offset": 30, "bit16": true, "temp_c": 18.4, "setup": "C11 + Barlow 2x"},
    "dark": {"file": "../../calibration/ASI533MC-Pro/darks/dark_....ser", "match": "exact", "differs": [], "size": 123456789},
    "flat": {"file": null, "match": "none", "differs": [], "size": null}}]}

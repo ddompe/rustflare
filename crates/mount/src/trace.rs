@@ -61,7 +61,8 @@ fn esc(s: &str) -> String {
 pub fn record(cmd: &str, reply: Result<&str, &str>, started: Instant) {
     let Ok(mut s) = sink().lock() else { return };
     let Some(dir) = s.dir.clone() else { return };
-    let (day, time) = civil_utc(SystemTime::now());
+    let (utc_day, time) = civil_utc(SystemTime::now());
+    let day = chrono::Local::now().format("%Y-%m-%d").to_string(); // the folder is the local day (ADR 0031); `t` below stays UTC
     if s.capped_day.as_deref() == Some(day.as_str()) {
         return;
     }
@@ -77,8 +78,8 @@ pub fn record(cmd: &str, reply: Result<&str, &str>, started: Instant) {
     }
     let ms = started.elapsed().as_millis();
     let line = match reply {
-        Ok(r) => format!("{{\"t\":\"{day}T{time}Z\",\"cmd\":\"{}\",\"reply\":\"{}\",\"ms\":{ms}}}", esc(cmd), esc(r)),
-        Err(e) => format!("{{\"t\":\"{day}T{time}Z\",\"cmd\":\"{}\",\"error\":\"{}\",\"ms\":{ms}}}", esc(cmd), esc(e)),
+        Ok(r) => format!("{{\"t\":\"{utc_day}T{time}Z\",\"cmd\":\"{}\",\"reply\":\"{}\",\"ms\":{ms}}}", esc(cmd), esc(r)),
+        Err(e) => format!("{{\"t\":\"{utc_day}T{time}Z\",\"cmd\":\"{}\",\"error\":\"{}\",\"ms\":{ms}}}", esc(cmd), esc(e)),
     };
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let _ = writeln!(f, "{line}");

@@ -43,10 +43,10 @@ impl SessionLog {
 
     /// Starts a new log file in `dir` (the logs folder). `frame_every_s`: seconds between thumbnails (None: no frames).
     pub fn start(&mut self, dir: &Path, frame_every_s: Option<f64>) -> Result<(), String> {
-        let now = chrono::Utc::now();
-        let day = dir.join(now.format("%Y-%m-%d").to_string());
+        let (date, time) = crate::layout::local_stamp_now(); // local day and time, no Z (ADR 0031)
+        let day = dir.join(date);
         std::fs::create_dir_all(&day).map_err(|e| format!("{}: {e}", day.display()))?;
-        let stem = day.join(format!("session_{}", now.format("%H%M%SZ")));
+        let stem = day.join(format!("session_{time}"));
         let f = std::fs::File::create(stem.with_extension("jsonl")).map_err(|e| e.to_string())?;
         *self = SessionLog { out: Some(std::io::BufWriter::new(f)), stem: Some(stem), frame_every: frame_every_s.filter(|s| *s >= 1.0).map(Duration::from_secs_f64), ..Default::default() };
         Ok(())

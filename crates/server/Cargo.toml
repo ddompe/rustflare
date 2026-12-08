@@ -42,6 +42,9 @@ jpeg-encoder = "0.6"
 libc = "0.2"
 tower = { version = "0.4", features = ["util"] }
 
+[dev-dependencies]
+chrono-tz = "0.10"
+
 # ---- Debian package (cargo deb), see docs/adr/0010 ----
 [package.metadata.deb]
 name = "rustflare"

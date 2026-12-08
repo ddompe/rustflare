@@ -44,19 +44,20 @@ const TYPE_LABEL: Record<string, string> = {
   recording: 'SER', stack: 'Stack', fits: 'FITS', image: 'Picture', notes: 'Notes', file: 'File',
 }
 const size = (b: number) => (b > 1e12 ? `${(b / 1e12).toFixed(2)} TB` : b > 1e9 ? `${(b / 1e9).toFixed(2)} GB` : b > 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b > 0 ? `${Math.max(1, Math.round(b / 1e3))} kB` : '0 kB')
-/** The modified time in this device's own zone, with the zone named: the file names and the day folders are in UTC. */
+/** The modified time in this device's own zone, with the zone named. */
 const when = (s: number | null) => (s ? new Date(s * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }) : '')
-/** "seq_051747Z.ser" is named in UTC (05:17:47 UTC); a day folder is a UTC date. The names are not changed, they are explained, and the
- * time is also given in this device's own zone when the day is known (from the file's path, `2026-11-29/...` or `stacks/2026-11-29/...`). */
-const utcNote = (name: string, type: string, path = ''): string => {
+/** Names since ADR 0031 are in the Pi's local time and carry no marker. Older ones, "seq_051747Z.ser", are in UTC (05:17:47 UTC) in a folder of
+ * the UTC date; they are never renamed, so they are explained, and the time is also given in this device's own zone when the day is known (from the
+ * file's path, `2026-11-29/...` or `stacks/2026-11-29/...`). */
+const utcNote = (name: string, path = ''): string => {
   const m = /_(\d\d)(\d\d)(\d\d)Z/.exec(name)
-  if (m) {
-    const day = /(?:^|\/)(\d{4})-(\d\d)-(\d\d)(?:\/|$)/.exec(path)
-    const local = day ? new Date(Date.UTC(+day[1], +day[2] - 1, +day[3], +m[1], +m[2], +m[3])).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short' }) : ''
-    return `${local ? `${local} your time · ` : ''}named in UTC: ${m[1]}:${m[2]}:${m[3]} UTC`
-  }
-  return type === 'day' || /^\d{4}-\d\d-\d\d$/.test(name) ? 'UTC date' : ''
+  if (!m) return ''
+  const day = /(?:^|\/)(\d{4})-(\d\d)-(\d\d)(?:\/|$)/.exec(path)
+  const local = day ? new Date(Date.UTC(+day[1], +day[2] - 1, +day[3], +m[1], +m[2], +m[3])).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', timeZoneName: 'short' }) : ''
+  return `${local ? `${local} your time · ` : ''}named in UTC: ${m[1]}:${m[2]}:${m[3]} UTC`
 }
+/** A folder that holds both old UTC names (`_160901Z`) and new local ones (`_100901`) cannot be ordered by its names: the time of day is not on one clock. */
+const mixedClocks = (names: string[]) => names.some((n) => /_\d{6}Z/.test(n)) && names.some((n) => /_\d{6}(?![\dZ])/.test(n))
 const parentOf = (p: string) => p.split('/').slice(0, -1).join('/')
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`
 
@@ -161,7 +162,8 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
   const shown = useMemo(() => {
     const f = entries.filter((e) => (!q || e.name.toLowerCase().includes(q.toLowerCase())) && (hour == null || (e.modified != null && new Date(e.modified * 1000).getHours() === hour)))
     const dates = entries.filter((e) => e.dir).length > 0 && entries.filter((e) => e.dir).every((e) => /^\d{4}-\d\d-\d\d$/.test(e.name))
-    const by = (a: Entry, b: Entry) => (sort === 'big' ? b.size - a.size : sort === 'new' ? (b.modified ?? 0) - (a.modified ?? 0) : cwd === '' || (dates && a.dir && b.dir) ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name, undefined, { numeric: true }))
+    const mixed = mixedClocks(entries.map((e) => e.name)) // old UTC names and new local ones side by side: by the file time, the same clock for both
+    const by = (a: Entry, b: Entry) => (sort === 'big' ? b.size - a.size : sort === 'new' ? (b.modified ?? 0) - (a.modified ?? 0) : mixed && !a.dir && !b.dir ? (a.modified ?? 0) - (b.modified ?? 0) || a.name.localeCompare(b.name) : cwd === '' || (dates && a.dir && b.dir) ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name, undefined, { numeric: true }))
     return f.sort((a, b) => (cwd === '' ? rank(a) - rank(b) : Number(b.dir) - Number(a.dir)) || by(a, b))
   }, [entries, q, sort, cwd, hour])
 
@@ -233,7 +235,7 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
             {s && !s.complete && <span className="tag warn" title="The file ends early: the recording was cut off">Incomplete</span>}
           </div>
           <div className="muted fm-sub">
-            {inSearch && <>in {parentOf(f.path) || 'the top'} · </>}{f.type === 'stacks' && <>Your finished stacks, by day · </>}{when(f.modified)}{f.modified ? ' · ' : ''}{f.dir ? `${plural(f.files, 'file')} · ` : ''}{f.capped ? 'at least ' : ''}{size(f.size)}{utcNote(f.name, f.type, f.path) ? ` · ${utcNote(f.name, f.type, f.path)}` : ''}
+            {inSearch && <>in {parentOf(f.path) || 'the top'} · </>}{f.type === 'stacks' && <>Your finished stacks, by day · </>}{when(f.modified)}{f.modified ? ' · ' : ''}{f.dir ? `${plural(f.files, 'file')} · ` : ''}{f.capped ? 'at least ' : ''}{size(f.size)}{utcNote(f.name, f.path) ? ` · ${utcNote(f.name, f.path)}` : ''}
             {f.type === 'stack' && info && <> · best {info.kept} of {info.frames} frames{info.seconds ? ` · stacked in ${info.seconds.toFixed(0)} s` : ''}{info.dark || info.flat ? ` · ${[info.dark && 'dark', info.flat && 'flat'].filter(Boolean).join(' + ')} applied` : ' · no dark or flat'}{(info.dark_note || info.flat_note) && <span className="fm-calnote"><br />{info.dark_note ? `Dark: ${info.dark_note}` : 'Dark: none'}<br />{info.flat_note ? `Flat: ${info.flat_note}` : 'Flat: none'}</span>}</>}
             {s && <> · {s.width}×{s.height} · {s.depth}-bit · {s.frames_present}/{s.frames} frames{s.fps ? ` · ${s.fps.toFixed(1)} fps` : ''}{s.duration_s ? ` · ${s.duration_s.toFixed(1)} s` : ''} · brightness {Math.round(s.mean_avg * 100)}% (min {Math.round(s.mean_min * 100)}, max {Math.round(s.mean_max * 100)})</>}
             {st && 'error' in st && <> · {st.error}</>}

@@ -722,7 +722,7 @@ test('stacks show as thumbnails with a preview, and a selection downloads as one
   }
 })
 
-test('Files: a day with many items has hour chips, a UTC name shows the local time, and a search looks in every folder', async ({ page }) => {
+test('Files: a day with many items has hour chips, an old UTC name shows the local time, old and new names sort by file time, and a search looks in every folder', async ({ page }) => {
   const fs = await import('node:fs')
   const base = path.join(process.cwd(), '.e2e-data/data/2099-02-02')
   const jup = path.join(base, 'jupiter_camx_setupx')
@@ -736,6 +736,9 @@ test('Files: a day with many items has hour chips, a UTC name shows the local ti
     fs.utimesSync(f, t0 + (i % 3) * 3600, t0 + (i % 3) * 3600) // three different hours, twelve files each
   }
   fs.writeFileSync(path.join(sat, 'burst_101010Z_saturn_b001.ser'), 'x')
+  fs.writeFileSync(path.join(sat, 'burst_110000_saturn_b000.ser'), 'x') // a new name (local time, no Z) that sorts after the old one by name but is older
+  fs.utimesSync(path.join(sat, 'burst_110000_saturn_b000.ser'), t0, t0)
+  fs.utimesSync(path.join(sat, 'burst_101010Z_saturn_b001.ser'), t0 + 600, t0 + 600)
   try {
     await page.goto('/')
     await page.getByRole('tab', { name: /^Record/ }).click()
@@ -757,14 +760,17 @@ test('Files: a day with many items has hour chips, a UTC name shows the local ti
     await fm.getByRole('searchbox', { name: 'Filter this folder by name' }).fill('saturn')
     await fm.getByRole('button', { name: 'Search all folders' }).click()
     const results = fm.getByRole('list', { name: 'Search results' })
-    await expect(results.locator('.fm-row')).toHaveCount(2) // the folder and the recording in it
+    await expect(results.locator('.fm-row')).toHaveCount(3) // the folder and the two recordings in it
     await expect(results).toContainText('burst_101010Z_saturn_b001.ser')
     await expect(results).toContainText('in 2099-02-02/saturn_camx_setupx')
     await expect(results).not.toContainText('jup_b')
     await expect(results.getByRole('checkbox')).toHaveCount(0) // read-only: open it, then select there
     await results.getByRole('button', { name: 'saturn_camx_setupx' }).click()
     await expect(fm.getByRole('list', { name: 'Search results' })).toHaveCount(0)
-    await expect(fm.locator('.fm-row')).toContainText(['burst_101010Z_saturn_b001.ser'])
+    // old (UTC, Z) and new (local) names in one folder are ordered by the file time, not by the digits in the names
+    await expect(fm.locator('.fm-row')).toContainText(['burst_110000_saturn_b000.ser', 'burst_101010Z_saturn_b001.ser'])
+    await expect(fm.locator('.fm-sub', { hasText: 'burst_110000' })).toHaveCount(0)
+    await expect(fm.locator('.fm-sub', { hasText: 'named in UTC' })).toHaveCount(1) // only the old name is explained
   } finally {
     fs.rmSync(base, { recursive: true, force: true })
   }

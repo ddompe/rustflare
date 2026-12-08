@@ -1,6 +1,6 @@
 # 24. A self-describing file layout, a calibration library per camera and a catalog per folder
 
-Date: 2026-11-28. Status: accepted and built: the match key and per-camera masters, the folders, tags and library names, `catalog.json` (written, refreshable, read by the stacker, exportable with its calibration), editing the tags in the app and the Files screen filters. The full text is the [proposal](../project/proposal-file-layout.md).
+Date: 2026-11-28. Note: dates and times in names are now local, not UTC ([ADR 0031](0031-name-files-in-local-time.md)). Status: accepted and built: the match key and per-camera masters, the folders, tags and library names, `catalog.json` (written, refreshable, read by the stacker, exportable with its calibration), editing the tags in the app and the Files screen filters. The full text is the [proposal](../project/proposal-file-layout.md).
 
 ## Context
 

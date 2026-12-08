@@ -1578,7 +1578,7 @@ impl Engine {
         // keep the always-on logs inside their limit: at start and then once an hour
         if self.last_prune.map_or(true, |t| t.elapsed() > Duration::from_secs(3600)) {
             self.last_prune = Some(Instant::now());
-            let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+            let today = crate::layout::local_stamp_now().0;
             let n = crate::logs::prune(&self.trace_dir.clone().unwrap_or_default(), crate::logs::MAX_TOTAL_BYTES, crate::logs::MAX_DAYS, &today);
             if n > 0 { log::info!("logs: removed {n} old day folder(s)"); }
         }
@@ -5314,7 +5314,7 @@ impl Engine {
     /// (small: events, not frames). Explains afterwards what the software did and when. Capped at 20 MB a day.
     fn event(&self, kind: &str, detail: Value) {
         let now = chrono::Utc::now();
-        let path = self.storage.internal_log_dir().join(now.format("%Y-%m-%d").to_string()).join("events.jsonl");
+        let path = self.storage.internal_log_dir().join(crate::layout::local_stamp_now().0).join("events.jsonl"); // the folder is the local day, `t` stays UTC
         let ctl = |id: &str| self.status.camera.as_ref().and_then(|c| c.controls.iter().find(|c| c.id == id)).map(|c| c.value);
         let line = json!({ "t": now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true), "event": kind, "detail": detail,
             "exposure_us": ctl(CTRL_EXPOSURE_US), "gain": ctl("gain"), "capture": self.status.capture.state,
@@ -5338,10 +5338,10 @@ impl Engine {
     /// Writes the frame as PNG plus a JSON note of what the software knew into `logs/<date>/<kind>/`; returns the path (relative to storage).
     fn save_frame_note(&mut self, frame: &Frame, kind: &str, why: &str) -> Option<String> {
         let now = chrono::Utc::now();
-        let day = now.format("%Y-%m-%d").to_string();
+        let (day, time) = crate::layout::local_stamp_ms_now();
         let dir = self.storage.dir().join("logs").join(&day).join(kind);
         std::fs::create_dir_all(&dir).ok()?;
-        let name = format!("{kind}_{}", now.format("%H%M%S%3fZ")); // no dot: with_extension would cut it
+        let name = format!("{kind}_{time}"); // no dot: with_extension would cut it
         let stem = dir.join(&name);
         let ctl = |id: &str| self.status.camera.as_ref().and_then(|c| c.controls.iter().find(|c| c.id == id)).map(|c| c.value);
         let lane = match &self.job {
@@ -5655,7 +5655,7 @@ impl Engine {
             n.ends_with(".ser") && !n.starts_with("dark_") && !n.starts_with("flat_") && !n.contains("_part") && !n.starts_with("._")
         }).collect();
         files.sort();
-        let recordings: Vec<crate::catalog::Recording> = files.iter().map(|p| {
+        let mut recordings: Vec<crate::catalog::Recording> = files.iter().map(|p| {
             let note = std::fs::read(p.with_extension("json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok());
             crate::catalog::Recording {
                 file: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
@@ -5668,6 +5668,8 @@ impl Engine {
         if recordings.is_empty() {
             return false;
         }
+        // in order of when they were made (the UTC time in the notes), not of their names: old names are UTC and new ones local (ADR 0031)
+        recordings.sort_by(|a, b| a.start_utc.cmp(&b.start_utc).then_with(|| a.file.cmp(&b.file)));
         let first = recordings.iter().find_map(|r| r.key.as_ref());
         let camera_tag = first.map(|k| self.tag("camera", &k.camera, &crate::layout::camera_tag_base(&k.camera)));
         let catalog = crate::catalog::build(&folder, first.map(|k| k.camera.as_str()), camera_tag.as_deref(), first.and_then(|k| k.setup.as_deref()), &recordings, &self.scan_library());
@@ -5709,22 +5711,27 @@ impl Engine {
     /// Where a new recording or calibration frame goes (ADR 0024): a recording in `<date>/<target>_<camera>_<setup>/`, a dark or flat in the
     /// camera's library `calibration/<camera>/darks|flats/` with the settings in its name. The path is without extension.
     fn new_stem(&self, kind: &str, name: Option<&str>) -> PathBuf {
-        let now = chrono::Utc::now();
-        let (date, time) = (now.format("%Y-%m-%d").to_string(), now.format("%H%M%SZ").to_string());
+        let (date, time) = crate::layout::local_stamp_now(); // local time, no Z (ADR 0031)
         let suffix = name.map(sanitize).filter(|n| !n.is_empty()).map(|n| format!("_{n}")).unwrap_or_default();
         let cam_tag = self.status.camera.as_ref().map(|c| self.tag("camera", &c.name, &crate::layout::camera_tag_base(&c.name)));
         let setup_tag = self.status.optics.setup.active.as_ref().map(|s| self.tag("setup", s, &crate::layout::slug(s, 24)));
         if let (Some(ct), Some(key)) = (&cam_tag, self.cal_key()) {
             let sensor = self.status.roi.as_ref().map(|r| (r.sensor_width, r.sensor_height));
-            let lib = |sub: &str, file: String| self.data_dir().join("calibration").join(ct).join(sub).join(format!("{file}{suffix}"));
+            let lib = |sub: &str, file: &dyn Fn(&str) -> String| {
+                let dir = self.data_dir().join("calibration").join(ct).join(sub);
+                let t = crate::layout::free_time(&dir, &time, |t| format!("{}{suffix}", file(t)));
+                dir.join(format!("{}{suffix}", file(&t)))
+            };
             match kind {
-                "dark" => return lib("darks", crate::layout::dark_name(&key, sensor, &date, &time)),
-                "flat" => return lib("flats", crate::layout::flat_name(&key, setup_tag.as_deref(), sensor, &date, &time)),
+                "dark" => return lib("darks", &|t| crate::layout::dark_name(&key, sensor, &date, t)),
+                "flat" => return lib("flats", &|t| crate::layout::flat_name(&key, setup_tag.as_deref(), sensor, &date, t)),
                 _ => {}
             }
         }
         let folder = crate::layout::session_folder(&self.target_slug(), cam_tag.as_deref().unwrap_or("camera"), setup_tag.as_deref());
-        self.data_dir().join(date).join(folder).join(format!("{kind}_{time}{suffix}"))
+        let dir = self.data_dir().join(date).join(folder);
+        let time = crate::layout::free_time(&dir, &time, |t| format!("{kind}_{t}{suffix}"));
+        dir.join(format!("{kind}_{time}{suffix}"))
     }
 
     fn set_capture(&mut self, state: &'static str, phase: &str, total: Option<u32>) {

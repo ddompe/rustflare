@@ -5,7 +5,50 @@
 //! ASCII, without spaces. Everything here is pure so that it can be tested without a camera.
 
 use crate::calkey::CalKey;
+use chrono::{DateTime, TimeZone};
 use serde_json::{Map, Value};
+
+/// The date (`2026-12-08`) and the time (`100901`) a new file or folder is named with, in the given zone: LOCAL time, no offset marker,
+/// no `Z` (ADR 0031). Names from before that end in `Z` (UTC) and are never renamed. Metadata inside files stays UTC.
+pub fn local_stamp<Tz: TimeZone>(now: &DateTime<Tz>) -> (String, String)
+where
+    Tz::Offset: std::fmt::Display,
+{
+    (now.format("%Y-%m-%d").to_string(), now.format("%H%M%S").to_string())
+}
+
+/// `local_stamp` for the system's timezone now.
+pub fn local_stamp_now() -> (String, String) {
+    local_stamp(&chrono::Local::now())
+}
+
+/// Like `local_stamp_now` with milliseconds in the time (`100901123`), for frame notes where several are saved in a second.
+pub fn local_stamp_ms_now() -> (String, String) {
+    let n = chrono::Local::now();
+    (n.format("%Y-%m-%d").to_string(), n.format("%H%M%S%3f").to_string())
+}
+
+/// True when `dir` already holds `file`, or something that starts with it followed by `_` or `.` (its notes, bursts, extensions).
+fn taken(dir: &std::path::Path, file: &str) -> bool {
+    std::fs::read_dir(dir).map_or(false, |rd| {
+        rd.flatten().any(|e| {
+            let n = e.file_name();
+            let n = n.to_string_lossy();
+            n == file || (n.starts_with(file) && matches!(n.as_bytes().get(file.len()), Some(b'_') | Some(b'.')))
+        })
+    })
+}
+
+/// The time to name a file with so that nothing is overwritten: `time` itself, or, when the clock went back an hour (daylight saving
+/// ends) and the same second comes round again, `time-2`, `time-3`, ... `file(t)` gives the file name for a candidate time.
+pub fn free_time(dir: &std::path::Path, time: &str, file: impl Fn(&str) -> String) -> String {
+    let mut t = time.to_string();
+    for n in 2..100 {
+        if !taken(dir, &file(&t)) { break; }
+        t = format!("{time}-{n}");
+    }
+    t
+}
 
 /// ASCII letters and digits, other runs of characters become one `-`, no leading or trailing `-`, at most `max` characters.
 pub fn slug(s: &str, max: usize) -> String {
@@ -89,7 +132,7 @@ fn temp_label(t: f64) -> String {
     format!("{}{}C", if t < 0.0 { "m" } else { "p" }, t.abs().round() as i64)
 }
 
-/// The name of a master dark: `dark_g100_o30_10ms_16bit_full_m10C_20261128_155306Z`, the settings that decide whether it fits.
+/// The name of a master dark: `dark_g100_o30_10ms_16bit_full_m10C_20261128_155306`, the settings that decide whether it fits.
 pub fn dark_name(key: &CalKey, sensor: Option<(u32, u32)>, date: &str, time: &str) -> String {
     let mut p = vec!["dark".to_string()];
     if let Some(g) = key.gain { p.push(format!("g{}", g.round() as i64)); }
@@ -103,7 +146,7 @@ pub fn dark_name(key: &CalKey, sensor: Option<(u32, u32)>, date: &str, time: &st
     p.join("_")
 }
 
-/// The name of a master flat: the optical setup instead of the exposure (a flat sets its own), `flat_c11-barlow2x_g100_o30_16bit_full_20261128_155306Z`.
+/// The name of a master flat: the optical setup instead of the exposure (a flat sets its own), `flat_c11-barlow2x_g100_o30_16bit_full_20261128_155306`.
 pub fn flat_name(key: &CalKey, setup_tag: Option<&str>, sensor: Option<(u32, u32)>, date: &str, time: &str) -> String {
     let mut p = vec!["flat".to_string()];
     if let Some(s) = setup_tag.filter(|s| !s.is_empty()) { p.push(s.into()); }
@@ -175,13 +218,57 @@ mod tests {
 
     #[test]
     fn a_dark_and_a_flat_carry_what_decides_whether_they_fit() {
-        assert_eq!(dark_name(&key(), Some((3008, 3008)), "2026-11-28", "155306Z"), "dark_g100_o30_10p3ms_16bit_roi512_m10C_20261128_155306Z");
+        assert_eq!(dark_name(&key(), Some((3008, 3008)), "2026-11-28", "155306"), "dark_g100_o30_10p3ms_16bit_roi512_m10C_20261128_155306");
         let mut full = key();
         full.roi = Some([0, 0, 3008, 3008]);
         full.temp_c = Some(18.4);
         full.bit16 = Some(false);
-        assert_eq!(dark_name(&full, Some((3008, 3008)), "2026-11-28", "155306Z"), "dark_g100_o30_10p3ms_8bit_full_p18C_20261128_155306Z");
-        assert_eq!(flat_name(&key(), Some("c11-barlow2x"), Some((3008, 3008)), "2026-11-28", "155306Z"), "flat_c11-barlow2x_g100_o30_16bit_roi512_20261128_155306Z");
-        assert_eq!(flat_name(&full, None, None, "2026-11-28", "155306Z"), "flat_g100_o30_8bit_roi3008_20261128_155306Z");
+        assert_eq!(dark_name(&full, Some((3008, 3008)), "2026-11-28", "155306"), "dark_g100_o30_10p3ms_8bit_full_p18C_20261128_155306");
+        assert_eq!(flat_name(&key(), Some("c11-barlow2x"), Some((3008, 3008)), "2026-11-28", "155306"), "flat_c11-barlow2x_g100_o30_16bit_roi512_20261128_155306");
+        assert_eq!(flat_name(&full, None, None, "2026-11-28", "155306"), "flat_g100_o30_8bit_roi3008_20261128_155306");
+    }
+
+    #[test]
+    fn the_stamp_is_local_time_without_a_marker() {
+        use chrono::{TimeZone, Utc};
+        let t = Utc.with_ymd_and_hms(2026, 12, 8, 16, 9, 1).unwrap();
+        // the owner's Pi: UTC-6, 10:09:01 local, the same calendar day
+        assert_eq!(local_stamp(&t.with_timezone(&chrono_tz::America::Costa_Rica)), ("2026-12-08".into(), "100901".into()));
+        // an evening session: 02:30 UTC is still the day before in Costa Rica, in one folder with the earlier part of the evening
+        let late = Utc.with_ymd_and_hms(2026, 12, 9, 2, 30, 0).unwrap().with_timezone(&chrono_tz::America::Costa_Rica);
+        assert_eq!(local_stamp(&late), ("2026-12-08".into(), "203000".into()));
+        // UTC itself (a Pi with no timezone set): same digits, still no Z
+        assert_eq!(local_stamp(&t), ("2026-12-08".into(), "160901".into()));
+    }
+
+    #[test]
+    fn the_stamp_across_daylight_saving_changes() {
+        use chrono::{TimeZone, Utc};
+        let tz = chrono_tz::America::New_York;
+        // clock goes forward 2026-03-08 02:00 -> 03:00: 06:59:59 UTC is 01:59:59, 07:00:00 UTC is 03:00:00
+        assert_eq!(local_stamp(&Utc.with_ymd_and_hms(2026, 3, 8, 6, 59, 59).unwrap().with_timezone(&tz)).1, "015959");
+        assert_eq!(local_stamp(&Utc.with_ymd_and_hms(2026, 3, 8, 7, 0, 0).unwrap().with_timezone(&tz)).1, "030000");
+        // clock goes back 2026-11-01 02:00 -> 01:00: the hour 01:xx comes twice, an hour apart (05:30 UTC and 06:30 UTC)
+        let a = local_stamp(&Utc.with_ymd_and_hms(2026, 11, 1, 5, 30, 0).unwrap().with_timezone(&tz));
+        let b = local_stamp(&Utc.with_ymd_and_hms(2026, 11, 1, 6, 30, 0).unwrap().with_timezone(&tz));
+        assert_eq!(a, b);
+        assert_eq!(a, ("2026-11-01".into(), "013000".into()));
+    }
+
+    #[test]
+    fn a_repeated_second_gets_a_suffix_instead_of_overwriting() {
+        let dir = std::env::temp_dir().join(format!("rf-free-time-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |t: &str| format!("burst_{t}_Sun");
+        assert_eq!(free_time(&dir, "013000", file), "013000");
+        std::fs::write(dir.join("burst_013000_Sun_b001.ser"), b"x").unwrap();
+        assert_eq!(free_time(&dir, "013000", file), "013000-2");
+        std::fs::write(dir.join("burst_013000-2_Sun.json"), b"x").unwrap();
+        assert_eq!(free_time(&dir, "013000", file), "013000-3");
+        // another second is free, and an old UTC name does not count as a collision
+        std::fs::write(dir.join("burst_013001Z_Sun.ser"), b"x").unwrap();
+        assert_eq!(free_time(&dir, "013001", file), "013001");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

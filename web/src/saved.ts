@@ -6,7 +6,7 @@ export interface Saved { file: string; name: string; dir: string; size: number |
 
 const SHOW_MS = 5 * 60_000
 
-/** "2026-11-27/seq_051747Z.ser" -> the name and its folder. */
+/** "2026-11-27/seq_051747.ser" -> the name and its folder. */
 const parts = (file: string) => { const i = file.lastIndexOf('/'); return { name: file.slice(i + 1), dir: i < 0 ? '' : file.slice(0, i) } }
 
 /**
