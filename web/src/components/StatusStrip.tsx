@@ -1,11 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { api, Status, reportError } from '../api'
+import { api, Status, StorageInfo, reportError } from '../api'
 import { endsText, ToneIcon, afterText } from './ui'
 import { recipeLabel, recordRequest, savedRecipe } from '../recipe'
 import { clipping, isSun, noun, profileOf } from '../profile'
 import { AFTER_MODE_NAME } from '../vocab'
 import { clockNote, clockShort, sendReason } from '../mountclock'
-import { Saved, sizeText } from '../saved'
 import { RecordGlyph } from './RecordButton'
 import { ModeSwitch, useExposureProgress } from './LongExposure'
 import { useExposureMode } from '../exposureMode'
@@ -69,10 +68,6 @@ export function notesFor(status: Status | null): NoteSpec[] {
   const notes: NoteSpec[] = []
   const p = profileOf(status)
   if (!status.sun && !status.tracking?.lost && !(isSun(p) || !!status.tracking)) notes.push({ key: 'sun', text: `No ${noun(p)} found yet. Too dark? Try more exposure.`, short: `No ${noun(p)} found yet`, word: noun(p), level: 'info', tab: 'camera', tabLabel: 'Camera' })
-  if (cam.usb?.slow) {
-    const kind = cam.usb.speed_mbps <= 480 ? 'USB 2' : `${cam.usb.speed_mbps} Mbit/s`
-    notes.push({ key: 'usb', text: `This camera is on a ${kind} link, which limits its frame rate (a cooled 3008 x 3008 camera gives about 4 fps instead of 20). Use a blue USB 3 port and the camera's own USB 3 cable.`, short: `Camera on ${kind}`, word: 'usb', level: 'warn', tab: 'camera', tabLabel: 'Camera' })
-  }
   const clock = clockNote(status)
   if (clock) notes.push({ key: 'mountclock', text: clock, short: clockShort(status) ?? 'Mount clock differs', word: 'clock', level: 'warn', tab: 'aim', focus: 'clock', tabLabel: 'Aim', send: true })
   return notes
@@ -82,7 +77,10 @@ export function notesFor(status: Status | null): NoteSpec[] {
 const quickSize = (r: ReturnType<typeof savedRecipe>) => (r.kind === 'hdr' ? '' : r.frames?.trim() ? ` · ${r.frames.trim()} frames` : r.seconds?.trim() ? ` · ${r.seconds.trim()} s` : '')
 
 /** What happens to the frames, said where you press Start: the after-burst mode (same names as the cards), and a stacker that is not there. */
-function keepText(status: Status): { text: string; warn: boolean } {
+function keepText(status: Status, storage?: StorageInfo | null): { text: string; warn: boolean } {
+  // a drive that needs attention first: the one short reason (the status bar has the rest)
+  if (storage && !storage.available) return { text: 'Drive not available: see the status bar', warn: true }
+  if (storage?.warning) return { text: 'USB 3 drive: move it first', warn: true }
   const a = status.after_burst
   if (!a || a.mode === 'video') return { text: AFTER_MODE_NAME.video, warn: false }
   if (!a.stacker_connected) return { text: 'Stacker off, saves video', warn: true }
@@ -90,21 +88,18 @@ function keepText(status: Status): { text: string; warn: boolean } {
 }
 
 /** The one Start button: always visible when the camera is open and idle, and says what one tap will do. */
-export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpen, noQuick, setup, saved, onSavedOpen, onSavedDismiss }: { status: Status | null; goto: (t: TabId, focus?: string) => void; onStop: () => void; hideRec?: boolean; hide?: string[]; /** the Mount time and place section on Aim is open: it has the Send control */ clockOpen?: boolean; noQuick?: boolean; /** the collapsed set-up chip, shown with the other chips */ setup?: React.ReactNode; /** what the last recording saved: a note for a few minutes, with the way to it */ saved?: Saved | null; onSavedOpen?: () => void; onSavedDismiss?: () => void }) {
+export function StatusStrip({ status, storage, goto, onStop, hide = [], clockOpen, noQuick, setup }: { status: Status | null; storage?: StorageInfo | null; goto: (t: TabId, focus?: string) => void; onStop: () => void; hide?: string[]; /** the Mount time and place section on Aim is open: it has the Send control */ clockOpen?: boolean; noQuick?: boolean; /** the collapsed set-up chip, shown with the other chips */ setup?: React.ReactNode; }) {
   const [mode] = useExposureMode()
   const expProgress = useExposureProgress(status)
   const exposing = !!status?.camera?.exposing
   const longExpose = mode === 'long' && !!status?.camera?.manual_exposure
   const expSeconds = status?.camera?.controls.find((c) => c.id === 'exposure_us')?.value
-  const quick = !!status?.camera && status.capture.state === 'idle' && !status.capture.paused && !noQuick
+  const quick = !!status?.camera && status.capture.state === 'idle' && !status.capture.paused && !status.capture.stopping && !noQuick
   const [qerr, setQerr] = useState('')
   const quickCall = (path: string, body?: unknown) => { setQerr(''); api('POST', path, body).catch((e: Error) => setQerr(e.message)) }
   const startQuick = () => { const r = savedRecipe(); const q = recordRequest(r, status!.camera!); quickCall(q.path, q.body) }
   const chips = chipsFor(status).filter((x) => !hide.includes(x.key))
-  const notes = [
-    ...notesFor(status),
-    ...(saved ? [{ key: 'saved', text: `Saved ${saved.name}${saved.size != null ? ` · ${sizeText(saved.size)}` : ''}${saved.early ? ' · stopped early' : ''}.`, short: `Saved ${saved.name}`, word: 'saved', level: 'info' as const, saved: true } as NoteSpec] : []),
-  ].filter((x) => !hide.includes(x.key))
+  const notes = notesFor(status).filter((x) => !hide.includes(x.key))
   // a chip can be discarded; it comes back when its condition has ended and happens again, or (the notes chip) when a different note arrives
   const [gone, setGone] = useState<string[]>(() => { try { return JSON.parse(sessionStorage.getItem('rf.chipsGone') ?? '[]') } catch { return [] } })
   const noteSig = 'notes:' + notes.map((n) => n.key).sort().join(',')
@@ -132,10 +127,9 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
   useEffect(() => { if (sheet && !showNotes) setSheet(false) }, [sheet, showNotes])
   const [sending, setSending] = useState(false)
   const c = status?.capture
-  const recording = !!c && c.state !== 'idle' && !hideRec
-  const alerts = chips.filter((x) => x.tone === 'bad').map((x) => `${x.value ?? ''} ${x.label}`.trim()).join('. ')
+    const alerts = chips.filter((x) => x.tone === 'bad').map((x) => `${x.value ?? ''} ${x.label}`.trim()).join('. ')
   const calibrating = status?.guiding.state === 'calibrating'
-  const keep = quick ? keepText(status!) : null
+  const keep = quick ? keepText(status!, storage) : null
   const sendWhy = status ? sendReason(status) : null
   // the notes chip is as serious as its most serious note and leads with the key words ("Clock off 3 min"), not with a count
   const noteLevel: 'warn' | 'info' = notes.some((n) => n.level === 'warn') ? 'warn' : 'info'
@@ -172,8 +166,6 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
                     <p>{n.text}</p>
                     <div className="btnrow tight wrap">
                       {n.send && !clockOpen && <button type="button" className="small" disabled={sending || !!sendWhy} aria-describedby={sendWhy ? 'notes-send-why' : undefined} onClick={() => { setSending(true); api('POST', '/mount/sync-site-time').catch((e) => reportError(e, 'Sending the site and time')).finally(() => setSending(false)) }}>{sending ? 'Sending…' : 'Send now'}</button>}
-                      {n.saved && <button type="button" className="small" onClick={() => { setSheet(false); onSavedOpen?.() }}>Open in Files</button>}
-                      {n.saved && <button type="button" className="small quiet" onClick={() => { setSheet(false); onSavedDismiss?.() }}>Dismiss</button>}
                       {n.focus && n.tab && !(n.send && clockOpen) && <button type="button" className="small" onClick={() => { setSheet(false); goto(n.tab!, n.focus) }}>{n.focus ? `Show on ${n.tabLabel}` : `Open ${n.tabLabel}`}</button>}
                     </div>
                     {n.send && clockOpen && <p className="hint-text">Send the site and time from Mount time and place, open below.</p>}
@@ -213,29 +205,88 @@ export function StatusStrip({ status, goto, onStop, hideRec, hide = [], clockOpe
           {longExpose && <button type="button" disabled={exposing} title="Save the picture of the last exposure as a FITS file (no new exposure)" onClick={() => quickCall('/capture/last-exposure', { format: 'fits' })}>Save</button>}
         </div>
       )}
-      {!recording && c?.paused && !hideRec && (
-        <div className="recbar" role="status">
-          <div className="rec-text"><b>Recording paused</b> <span className="muted rec-sub">{c.paused_reason ?? ''}</span></div>
-          {c.paused_reason === 'paused by you' && <button type="button" className="quick-rec" onClick={() => api('POST', '/capture/resume').catch((e) => reportError(e, 'Resume'))}>Resume</button>}
-          <button type="button" className="danger" onClick={onStop}>Discard</button>
+      {c && <RecBar status={status!} onStop={onStop} />}
+    </div>
+  )
+}
+
+/** The bar's share of the whole plan: the bursts done plus the fraction of this one, when the number of bursts is known; else the frames of this run. */
+function planFraction(c: Status['capture']): number | null {
+  if (c.bursts_total && c.burst != null) return Math.min(1, (c.burst - 1 + (c.total ? c.done / c.total : 0)) / c.bursts_total)
+  return c.total ? c.done / c.total : null
+}
+
+/**
+ * The recording bar, under the picture on every tab: the ring is Stop (it asks first, on the bar itself, and goes back to running after 8 s),
+ * Pause and Resume sit beside it. While a stop is being carried out (the buffer is still writing, stacks are still queued) it says what it waits for.
+ */
+function RecBar({ status, onStop }: { status: Status; onStop: () => void }) {
+  const c = status.capture
+  const [asking, setAsking] = useState<'stop' | 'discard' | null>(null)
+  useEffect(() => {
+    if (!asking) return
+    const t = window.setTimeout(() => setAsking(null), 8000)
+    return () => window.clearTimeout(t)
+  }, [asking])
+  const stopping = c.stopping ?? null
+  const running = ['single', 'sequence', 'bursts', 'flats'].includes(c.state)
+  useEffect(() => { if (!running && !c.paused) setAsking(null) }, [running, c.paused])
+  const pause = () => { api('POST', '/capture/pause').catch((e) => reportError(e, 'Pause')) }
+  const after = afterText(status)
+  const burstText = c.burst != null ? `Burst ${c.burst}${c.bursts_total ? ` of ${c.bursts_total}` : ''}` : ''
+
+  if (asking) {
+    const discard = asking === 'discard'
+    const left = c.bursts_total && c.burst != null ? c.bursts_total - c.burst : 0
+    return (
+      <div className="recbar confirm" role="alertdialog" aria-label={discard ? 'Discard the rest of the recording?' : 'Stop recording?'}>
+        <div className="rec-text">
+          <b>{discard ? 'Discard the rest?' : 'Stop recording?'}</b>
+          <span className="muted rec-sub">{discard ? 'What was recorded is kept; the rest of the plan is dropped.' : `The frames so far are saved.${left > 0 ? ` The ${left} burst${left === 1 ? '' : 's'} to come ${left === 1 ? 'is' : 'are'} not taken.` : ''}`}{after || c.home_when_done ? ' A stop does not do what is set for the end.' : ''}</span>
         </div>
-      )}
-      {recording && c && (
-        <div className="recbar">
-          {['single', 'sequence', 'bursts', 'flats'].includes(c.state)
-            ? <button type="button" className="rec-stop" aria-label="Stop" onClick={onStop}><RecordGlyph stop fraction={c.total ? c.done / c.total : null} pulse /></button>
-            : <span className="rec-stop" aria-hidden="true"><RecordGlyph stop fraction={c.total ? c.done / c.total : null} pulse /></span>}
-          <div className="rec-text">
-            <b>{c.state === 'flushing' ? 'Saving' : c.state === 'flats' ? 'Flats' : 'Recording'}</b>
-            <span className="cv">{c.done}{c.total != null ? `/${c.total}` : ''}</span><span className="cl">frames</span>
-            <span className="muted rec-sub">
-              {c.burst != null && `burst ${c.burst}${c.bursts_total ? `/${c.bursts_total}` : ''}`}{c.next_in_s != null ? ` · next in ${c.next_in_s.toFixed(0)} s` : ''}{c.eta_s != null && c.eta_s > 0 ? ` · ends ${endsText(c.eta_s)}` : ''}{afterText(status)}
-            </span>
-            {c.total != null && c.state !== 'flushing' && <progress max={c.total} value={c.done} aria-label="Frames captured" />}
-          </div>
-          {['sequence', 'bursts'].includes(c.state) && <button type="button" onClick={() => api('POST', '/capture/pause').catch((e) => reportError(e, 'Pause'))}>Pause</button>}
+        <button type="button" className="quick-rec" autoFocus onClick={() => setAsking(null)}>Keep recording</button>
+        <button type="button" className="danger" onClick={() => { setAsking(null); onStop() }}>{discard ? 'Discard' : 'Stop'}</button>
+      </div>
+    )
+  }
+  if (!running && !stopping && c.state !== 'flushing' && c.paused) {
+    return (
+      <div className="recbar paused" role="status">
+        <div className="rec-text"><b>Recording paused</b> <span className="muted rec-sub">{c.paused_reason ?? ''}{c.paused_reason === 'paused by you' ? ' · Resume carries on in new files (-resumed)' : ' · starts again by itself when the flip is done'}</span></div>
+        {c.paused_reason === 'paused by you' && <button type="button" className="quick-rec" onClick={() => api('POST', '/capture/resume').catch((e) => reportError(e, 'Resume'))}>Resume</button>}
+        <button type="button" className="danger" onClick={() => setAsking('discard')}>Discard</button>
+      </div>
+    )
+  }
+  if (!running && !stopping && c.state !== 'flushing') return null
+  const waiting = stopping ? (stopping.writing_frames != null && stopping.writing_frames > 0 ? 'writing' : stopping.stacks_pending > 0 ? 'stacking' : 'writing') : c.state === 'flushing' ? 'writing' : null
+  if (waiting) {
+    const n = waiting === 'writing' ? (stopping?.writing_frames ?? c.buffer_queued) : stopping?.stacks_pending ?? 0
+    const line = waiting === 'writing' ? `Stopping: writing ${n} frame${n === 1 ? '' : 's'}` : `Stopping: stacking ${n} burst${n === 1 ? '' : 's'}`
+    return (
+      <div className="recbar stopping" role="status">
+        <span className="rec-stop" aria-hidden="true"><RecordGlyph stop fraction={null} pulse /></span>
+        <div className="rec-text">
+          <b>{line}</b>
+          <span className="muted rec-sub">{waiting === 'writing' ? 'Finishing the files · nothing is lost · safe to unplug when this is done' : 'The video is written · no new bursts will start'}</span>
         </div>
-      )}
+      </div>
+    )
+  }
+  const confirms = c.state === 'sequence' || c.state === 'bursts'
+  const fraction = planFraction(c)
+  return (
+    <div className="recbar">
+      <button type="button" className="rec-stop" aria-label="Stop" onClick={() => (confirms ? setAsking('stop') : onStop())}><RecordGlyph stop fraction={fraction} pulse /></button>
+      <div className="rec-text">
+        <b>{c.state === 'flats' ? 'Flats' : 'Recording'}</b>
+        <span className="cv">{c.done}{c.total != null ? `/${c.total}` : ''}</span><span className="cl">frames</span>
+        <span className="muted rec-sub">
+          {burstText}{c.next_in_s != null ? ` · next in ${c.next_in_s.toFixed(0)} s` : ''}{c.eta_s != null && c.eta_s > 0 ? ` · ends ${endsText(c.eta_s)}` : ''}{after}
+        </span>
+        {c.total != null && <progress max={c.total} value={c.done} aria-label="Frames captured" />}
+      </div>
+      {['sequence', 'bursts'].includes(c.state) && <button type="button" onClick={pause}>Pause</button>}
     </div>
   )
 }

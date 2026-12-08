@@ -406,6 +406,7 @@ test('automatic meridian flip: needs a site, switches on with its timing, and of
 
 test('a message in the status bar does not move the controls', async ({ page }) => {
   await page.goto('/')
+  await page.getByRole('tab', { name: /^Camera/ }).click() // the Record tab adds drive notes of its own
   await expect.poll(async () => !!(await (await page.request.get('/api/status')).json()).sun, { timeout: 10_000 }).toBe(true).catch(() => {})
   await post(page, '/mount/tracking', { enabled: true })
   await post(page, '/tracking/start', { mode: 'limb' })
@@ -460,21 +461,65 @@ test('a recording can be paused and resumed, and discarded', async ({ page }) =>
   expect((await status()).paused).toBe(false)
   await page.getByRole('button', { name: 'Pause' }).click()
   await expect.poll(async () => (await status()).paused, { timeout: 15_000 }).toBe(true)
-  await page.getByRole('button', { name: 'Discard' }).click()
+  await page.getByRole('button', { name: 'Discard' }).click() // asks first: the rest of the plan is dropped
+  await expect(page.getByRole('alertdialog', { name: 'Discard the rest of the recording?' })).toBeVisible()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Discard' }).click()
   await expect.poll(async () => (await status()).paused, { timeout: 10_000 }).toBe(false)
 })
 
-test('the Record tab offers Pause recording, Resume recording and Discard', async ({ page }) => {
+test('the Record tab is setup only: Pause, Resume and Stop are on the bar, which is there on every tab, and the form is locked while recording', async ({ page }) => {
   await page.goto('/')
   const status = async () => (await (await page.request.get('/api/status')).json()).capture
   await expect.poll(async () => (await post(page, '/capture/lanes', { name: 'pz2', cycles: 50, cycle_interval_s: 2, format: 'ser', lanes: [{ name: 'a', exposure_us: 1000, frames: 3 }, { name: 'b', exposure_us: 3000, frames: 3 }] })).ok(), { timeout: 10_000 }).toBe(true)
   await page.getByRole('tab', { name: /^Record/ }).click()
-  await page.getByRole('button', { name: 'Pause', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Resume recording' })).toBeVisible({ timeout: 15_000 })
-  await page.getByRole('button', { name: 'Resume recording' }).click()
+  const bar = page.locator('.recbar')
+  await expect(bar).toBeVisible()
+  const panel = page.getByRole('tabpanel')
+  await expect(panel.getByRole('button', { name: /^(Pause|Resume|Stop)/ })).toHaveCount(0)
+  await expect(panel.locator('.progress, .saved-line, .lastfile')).toHaveCount(0)
+  await expect(panel.getByText('Locked while recording')).toBeVisible()
+  await expect(panel.locator('fieldset.locked[disabled]')).toHaveCount(1)
+  await bar.getByRole('button', { name: 'Pause', exact: true }).click()
+  await expect(bar.getByRole('button', { name: 'Resume' })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText('Recording paused')).toBeVisible()
+  await bar.getByRole('button', { name: 'Resume' }).click()
   await expect.poll(async () => (await status()).state, { timeout: 15_000 }).toBe('bursts')
-  await page.getByRole('button', { name: 'Stop recording' }).click()
+  // Stop asks first, on the bar; Keep recording is the default and nothing stops
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  const ask = page.getByRole('alertdialog', { name: 'Stop recording?' })
+  await expect(ask).toBeVisible()
+  await expect(ask.getByRole('button', { name: 'Keep recording' })).toBeFocused()
+  await ask.getByRole('button', { name: 'Keep recording' }).click()
+  await expect(ask).toHaveCount(0)
+  expect((await status()).state).not.toBe('idle')
+  // it also goes back to running by itself after 8 s, never as a Stop
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await expect(ask).toBeVisible()
+  await expect(ask).toHaveCount(0, { timeout: 12_000 })
+  expect((await status()).state).not.toBe('idle')
+  await page.getByRole('button', { name: 'Stop', exact: true }).click()
+  await ask.getByRole('button', { name: 'Stop', exact: true }).click()
   await expect.poll(async () => (await status()).state, { timeout: 15_000 }).toBe('idle')
+  await expect(panel.getByText('Locked while recording')).toHaveCount(0)
+})
+
+test('while a stop is carried out the bar says what it waits for, and goes back to Start when it is done', async ({ page }) => {
+  const stopping: { v: null | { writing_frames: number | null; stacks_pending: number; since_s: number } } = { v: { writing_frames: 38, stacks_pending: 0, since_s: 1 } }
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    const server = ws.connectToServer()
+    server.onMessage((m) => { try { const s = JSON.parse(String(m)); s.capture.stopping = stopping.v; ws.send(JSON.stringify(s)) } catch { ws.send(m) } })
+    ws.onMessage((m) => server.send(m))
+  })
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^Record/ }).click()
+  const bar = page.locator('.recbar')
+  await expect(bar).toContainText('Stopping: writing 38 frames')
+  await expect(page.locator('.quick-rec')).toHaveCount(0)
+  stopping.v = { writing_frames: null, stacks_pending: 2, since_s: 5 }
+  await expect(bar).toContainText('Stopping: stacking 2 bursts')
+  stopping.v = null
+  await expect(bar).toHaveCount(0)
+  await expect(page.locator('.quick-rec')).toBeVisible()
 })
 
 test('the Record tab estimates when a repeating recording ends', async ({ page }) => {
@@ -603,7 +648,7 @@ test('After each burst: modes, a stacker that is not there is never quiet, notic
   // video + stack without a stacker: allowed, but every recording says it is video only, in the status bar, until dismissed
   await page.getByRole('button', { name: /^Video \+ stack/ }).click()
   await expect(page.getByRole('button', { name: /^Video \+ stack/ })).toHaveAttribute('aria-pressed', 'true')
-  await expect(page.getByText(/Stacker ready|The stacker is not running, so bursts are saved as video for now/)).toBeVisible()
+  await expect(page.locator('.sbar')).toContainText('Stacker off: bursts saved as video') // a short message, not a paragraph on the tab
   expect((await post(page, '/capture/sequence', { name: 'noticetest', frames: 8, format: 'ser' })).ok()).toBe(true)
   const bar = page.locator('.sbar')
   await expect(bar).toContainText('recorded as video', { timeout: 15_000 })
@@ -886,18 +931,39 @@ test('the automatic flip switched on after the meridian does nothing: a mount al
   await put(page, '/mount/autoflip', { enabled: false, record_min: 5, flip_min: 1 })
 })
 
-test('a drive on a USB 3 port next to a USB 3 camera shows a warning where the drive is chosen', async ({ page }) => {
+test('a drive on a USB 3 port next to a USB 3 camera is a short message in the status bar, dismissed for good until the drive changes, and the full text is in More, Storage', async ({ page }) => {
+  const drive = { label: '' }
   const warning = 'This drive is on a USB 3 port, like Apollo-M MINI. Move the drive to a black USB 2.0 port.'
   await page.route('**/api/storage', async (route) => {
     if (route.request().method() !== 'GET') return route.continue()
     const r = await route.fetch()
     const j = await r.json()
     j.current.warning = warning
+    if (drive.label) j.current.label = drive.label
     await route.fulfill({ response: r, json: j })
   })
   await page.goto('/')
+  await page.evaluate(() => localStorage.removeItem('rf.msgGone'))
+  await page.reload()
+  await page.getByRole('tab', { name: /^Camera/ }).click() // the Record tab adds drive notes of its own
+  const bar = page.locator('.sbar')
+  await expect(bar).toContainText('USB 3 drive: use a USB 2 port')
+  // the long form is behind a tap; no paragraph on the Record tab, only a one-word tag and Start's amber line
+  await bar.locator('.sbar-btn').click()
+  await expect(page.locator('.sbar-pop')).toContainText('USB 2.0 port')
+  await bar.locator('.sbar-btn').click()
   await page.getByRole('tab', { name: /^Record/ }).click()
-  await expect(page.getByRole('alert').filter({ hasText: 'USB 2.0 port' }).first()).toBeVisible()
+  await expect(page.getByRole('tabpanel').getByRole('alert').filter({ hasText: 'USB 2.0 port' })).toHaveCount(0)
+  await expect(page.getByRole('tabpanel').locator('.tag', { hasText: 'USB 3' })).toBeVisible()
+  await expect(page.locator('.quick-rec')).toContainText('USB 3 drive: move it first')
+  await page.getByRole('tab', { name: /^Camera/ }).click()
+  await bar.getByRole('button', { name: 'Dismiss' }).click()
+  await expect(bar).toContainText('Ready')
+  await page.reload()
+  await page.getByRole('tab', { name: /^Camera/ }).click()
+  await expect(page.locator('.sbar-btn')).toContainText('Ready') // still dismissed after a reload
+  drive.label = 'Another drive' // another drive: shown again
+  await expect(bar).toContainText('USB 3 drive', { timeout: 10_000 })
   await page.getByRole('tab', { name: /^More/ }).click()
   await openMoreItem(page, 'Storage')
   await expect(page.getByRole('alert').filter({ hasText: 'USB 2.0 port' }).first()).toBeVisible()

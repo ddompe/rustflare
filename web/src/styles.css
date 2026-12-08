@@ -695,8 +695,7 @@ button.linklike { background: none; border: 0; padding: 0; color: var(--info, #6
 .clocktable tbody th { color: var(--muted); font-weight: 600; white-space: nowrap; }
 .mc-sum { overflow-wrap: anywhere; }
 
-/* =====================================================================================================================
-   Round 2 (UI critique, 2026-11): picture and panel room, hide controls, legibility and state marks that are not colour alone.
+/* ==============================================================================================================   Round 2 (UI critique, 2026-11): picture and panel room, hide controls, legibility and state marks that are not colour alone.
    Everything below overrides what is above; the old rules that this replaces were removed.
    ===================================================================================================================== */
 
@@ -905,8 +904,7 @@ summary { min-height: 44px; }
   .tabs button > span:not(.sr-only) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
-/* =====================================================================================================================
-   Round 3 (UI critique, 2026-11): the header never covers the tab bar, the picture keeps its size, chips are overlays, one set-up line.
+/* ==============================================================================================================   Round 3 (UI critique, 2026-11): the header never covers the tab bar, the picture keeps its size, chips are overlays, one set-up line.
    ===================================================================================================================== */
 
 /* the header may not push past its grid cell (it used to be 441 px wide in a 367 px cell and the tab bar covered Hide controls) */
@@ -1347,5 +1345,32 @@ button.ready-row { display: grid; grid-template-columns: .7rem 7.5rem 1fr; gap: 
 .ready-row.warn .ready-dot { background: #e0a030; }
 .ready-row.warn .ready-state { color: var(--fg); }
 .more-group { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: .9rem 0 .25rem; font-weight: 650; }
+
+/* Record tab: setup only. Locked while a recording runs (one line says why); the live state is on the bar. */
+fieldset.locked { border: 0; margin: 0; padding: 0; min-width: 0; }
+fieldset.locked:disabled { opacity: .55; }
+.locked-line { margin: 0 0 .6rem; padding: .5rem .75rem; border: 1.5px dashed var(--control-line); border-radius: var(--radius); color: var(--muted); font-size: .9rem; }
+.plan-warn { color: var(--warn); font-weight: 700; }
+:root[data-theme='day'] .plan-warn { color: #8a5a00; }
+.tag { display: inline-block; padding: 0 .4rem; margin-right: .25rem; border: 1.5px solid currentColor; border-radius: 999px; font-size: .75rem; line-height: 1.2rem; }
+.tag.warn-text { color: var(--warn); }
+:root[data-theme='day'] .tag.warn-text { color: #8a5a00; }
+
+/* The bar: asking before a stop, and waiting for one to finish (same size and place as the running bar). */
+.recbar.confirm { border-width: 3px; border-color: var(--fg); }
+.recbar.confirm .quick-rec { flex: none; min-width: 7.5rem; min-height: 52px; text-align: center; align-items: center; }
+.recbar.confirm .quick-rec:focus-visible { outline: 3px solid var(--fg); outline-offset: 2px; }
+.recbar.stopping { border-color: #2e8fa8; }
+.recbar.paused { border-color: var(--warn); }
+
+/* Status bar: an information message (calmer than a warning), the action next to Dismiss, and the opened list. */
+.sbar.info { background: #12303a; border-top-color: #2e8fa8; } .sbar.info .sbar-btn, .sbar.info .sbar-dismiss { color: #cfeff7; }
+:root[data-theme='day'] .sbar.info, :root[data-theme='day'] .sbar.info .sbar-pop { background: #dff2f7; } :root[data-theme='day'] .sbar.info .sbar-btn, :root[data-theme='day'] .sbar.info .sbar-dismiss { color: #0f3b47; }
+.sbar-action { font-weight: 800; }
+.sbar-msg { padding: .15rem 0 .2rem; } .sbar-msg + .sbar-msg { border-top: 1px solid #fff3; padding-top: .55rem; }
+.sbar-pop p.note b { color: #9fd6e6; }
+.sbar-detail { font-weight: 400; opacity: .92; }
+.sbar-msg-actions { display: flex; gap: 1rem; }
+.sbar-msg-actions .link { min-height: 44px; }
 .ready-note { border-top: 1px solid var(--line-soft); margin-top: .25rem; padding-top: .35rem; color: var(--muted); }
 .ready-note button.quiet { min-height: 32px; }

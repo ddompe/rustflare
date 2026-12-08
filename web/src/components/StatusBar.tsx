@@ -1,0 +1,62 @@
+import { useState } from 'react'
+import { api, Status, StorageInfo, reportError, useUiError } from '../api'
+import { Message, messagesFor, Severity, useDismissed } from '../messages'
+import { Saved } from '../saved'
+
+type Entry = { key: string; tone: Severity; text: string; detail?: string; action?: Message['action']; at?: string; dismiss: () => void }
+const RANK: Record<Severity, number> = { bad: 0, warn: 1, info: 2 }
+
+/**
+ * One reserved line at the bottom for messages (errors, lost target, connection, advice about the drive and the plan), so showing or hiding one never
+ * moves the controls. Tap it to read all of them (it opens upwards over the page, it does not push anything). The worst message leads; each can be
+ * dismissed, and stays dismissed until its condition ends or changes (see messages.ts).
+ */
+export function StatusBar({ status, connected, storage, saved, onRecordTab, onAction }: { status: Status | null; connected: boolean; storage: StorageInfo | null; saved: Saved | null; onRecordTab: boolean; onAction: (a: NonNullable<Message['action']>) => void }) {
+  const [open, setOpen] = useState(false)
+  const [uiError, clearUiError] = useUiError()
+  const messages = messagesFor(status, storage, saved)
+  const [dismissed, dismissMsg] = useDismissed(messages, !!status && !!storage)
+  // things the user has to know about from the server stay until dismissed, newest first
+  const notices = (status?.notices ?? []).filter((n) => !n.acked).reverse()
+  const ack = (id?: number) => api('POST', '/notices/ack', id === undefined ? {} : { id }).catch((e) => reportError(e, 'Dismissing the message'))
+  const entries: Entry[] = [
+    ...(uiError ? [{ key: 'ui', tone: 'bad' as const, text: uiError, dismiss: clearUiError }] : []),
+    ...notices.map((n) => ({ key: `n${n.id}`, tone: (n.level === 'error' ? 'bad' : 'warn') as Severity, text: n.text, at: n.at, dismiss: () => void ack(n.id) })),
+    ...messages.filter((m) => !dismissed(m) && (onRecordTab || !m.recordOnly)).map((m) => ({ key: m.id, tone: m.severity, text: m.text, detail: m.detail, action: m.action, dismiss: () => dismissMsg(m) })),
+  ].sort((a, b) => RANK[a.tone] - RANK[b.tone])
+  const first = entries[0]
+  const tone = first?.tone ?? ''
+  const text = !connected && !status ? 'Connecting to the RustFlare server…' : first?.text ?? ''
+  const shownTone = !connected && !status ? 'warn' : tone
+  const count = entries.length
+  const done = (f: () => void) => () => { setOpen(false); f() }
+  const act = (a: NonNullable<Message['action']>) => done(() => onAction(a))
+  return (
+    <div className={`sbar ${shownTone}`} role="status" aria-live="polite">
+      {text ? (
+        <button type="button" className="sbar-btn" aria-expanded={open} data-open={open} aria-label={`${text}. ${count > 1 ? `${count} messages. ` : ''}Tap to read all of it.`} onClick={() => setOpen(!open)}>
+          <i aria-hidden="true" /><span aria-hidden="true">{text}</span>
+          {count > 1 && <b className="sbar-count" aria-hidden="true">{count}</b>}
+          <svg className="sbar-chev" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" focusable="false"><path d="M3 10.5l5-5 5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+        </button>
+      ) : <span className="sbar-btn"><span className="sbar-idle">Ready</span></span>}
+      {status?.version && <span className="sbar-ver" title="RustFlare version">v{status.version}</span>}
+      {first?.action && <button type="button" className="sbar-dismiss sbar-action" onClick={act(first.action)}>{first.action.label}</button>}
+      {first && <button type="button" className="sbar-dismiss" title="Hide this message (it comes back if it happens again)" onClick={done(first.dismiss)}>Dismiss</button>}
+      {open && first && (
+        <div className="sbar-pop">
+          {entries.map((e) => (
+            <div key={e.key} className={`sbar-msg ${e.tone}`}>
+              <p className={e.tone === 'bad' ? 'error' : e.tone === 'warn' ? 'warning' : 'note'}>{e.at && <b>{e.at} </b>}{e.text}</p>
+              {e.detail && <p className="sbar-detail">{e.detail}</p>}
+              <div className="sbar-msg-actions">
+                {e.action && <button type="button" className="link" onClick={act(e.action)}>{e.action.label}</button>}
+                <button type="button" className="link" onClick={() => { if (entries.length <= 1) setOpen(false); e.dismiss() }}>Dismiss</button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

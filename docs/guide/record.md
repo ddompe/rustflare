@@ -3,7 +3,9 @@
 ![Record tab](../img/manual/record.png)
 
 !!! note "Screenshot"
-    The picture is from 2026-11-21 and shows an older layout (before the single Record form, After each burst, Stills and Files). The text is current.
+    The picture is from 2026-11-21 and shows an older layout (before the single Record form, After each burst, Stills and Files, and before the recording bar moved out of this tab). The text is current.
+
+This tab is for setting up a recording. Pause, Stop and everything that changes while it runs are on the [recording bar](#the-recording-bar) under the picture, on every tab, and the warnings and hints are short, dismissable messages in the [status bar](screen.md#the-status-bar). While a recording runs the form is greyed with one line, *Locked while recording. These settings apply to the next recording.*
 
 Frames go into a RAM buffer and are written to disk in the background, so the camera does not slow down for the disk until the buffer is full. Under **After each burst** you can also have each burst stacked from memory, and choose whether the video is kept: see [After each burst](recording-modes.md).
 
@@ -19,7 +21,7 @@ One form covers everything you record. Pick the kind at the top:
 
 *One cycle of a prominence recording, straight from a RustFlare session in H-alpha (colour added for display): the disc lane (left) and the long-exposure lane with the coronagraph mask (right).*
 
-**Frames** and **or seconds** both stop a plain recording: it ends at whichever comes first. While it runs, one line says what it is doing (frames, burst, time left), one bar counts frames, and a second, thinner bar named *RAM buffer* shows how many frames wait to be written. When a recording or a snap ends, the Record tab (and the notes chip, on every tab) says **Saved** with the file name, its size and **Open in Files**, for five minutes.
+**Frames** and **or seconds** both stop a plain recording: it ends at whichever comes first. When a recording or a snap ends, the status bar says **Saved** with the file name, its size and **Open in Files**, for five minutes.
 
 The file names and the day folders are in the **Pi's local time** (`seq_201747.ser` was started at 20:17:47 by the Pi's clock, in the folder of that local date, so an evening session stays in one folder; a recording that runs past midnight stays in the folder where it started). There is no `Z` and no offset in the name. Set the Pi's time zone (`sudo timedatectl set-timezone <Region/City>`); with none set the Pi is on UTC and the names are UTC without a `Z`. When the clock goes back an hour in autumn and the same second comes round again, the name gets `-2` (`seq_013000-2.ser`) instead of overwriting. Everything inside the files stays UTC (SER and FITS timestamps, `start_utc`, the log lines). Files made by an older version end in `Z` (`seq_051747Z.ser`, a UTC time in a UTC-dated folder): they are never renamed, and the file manager says under each one what time that was in your device's zone. In a folder with both kinds the file manager lists them by file time, not by name.
 
@@ -29,24 +31,30 @@ For both lane kinds your exposure and gain are restored at the end, and the fram
 
 ## When will it end, and sending the mount home
 
-With a number of repeats or cycles set (or a single recording), the Record tab shows **Ends about HH:MM (in 1 h 12 min)** under the plan, from the frame rate and exposures; while it records, the progress shows the same estimate from what has really happened. It is approximate: a recording that runs until you stop it has no end time.
+With a number of repeats or cycles set (or a single recording), the Record tab shows **Ends about HH:MM (in 1 h 12 min)** under the plan, from the frame rate and exposures; while it records, the bar shows the same estimate from what has really happened. It is approximate: a recording that runs until you stop it has no end time.
 
 **Send the mount home when the recording finishes** (a switch above *File format*, off by default, needs the mount connected): when the recording ends by itself, guiding stops and the mount slews to its home position, which suits an unattended plan. Stopping the recording, pausing it, or an error never moves the mount, and it does nothing for a recording that runs until stopped. Keep the cables and counterweight clear.
 
-## Pause, resume and stop
+## The recording bar
 
-While a sequence or lane recording runs, **Pause** (on this tab, and on the bar under the picture on the other tabs) stops writing and remembers what was left: the cycles or bursts not yet done. **Resume recording** carries on with them in new files in the same style, named `…-resumed`. **Discard** forgets the paused recording. **Stop recording** ends it for good. Stop also works while the last frames are still being written to the drive or the last stacks are running: nothing is cancelled and no frame is discarded, no new burst starts, and the screen says what it is waiting for until the recording is safe.
+While anything records, the bar under the picture (on every tab, the Record tab included) shows the ring with the stop square, the frames done, the burst, the time to the next burst and when it ends. The ring fills with the share of the whole plan when the number of bursts is known. **Pause** is beside it; Pause and Resume never ask.
+
+- **Stop** (the ring) asks first, on the bar itself: *Stop recording?* with **Keep recording** (the default) and **Stop**. The frames taken so far are saved; the bursts still to come are not taken. If you do nothing it goes back to *Keep recording* after 8 seconds. Stopping flats or a snap does not ask.
+- **Pause** stops writing and remembers what was left: the cycles or bursts not yet done. **Resume** carries on with them in new files in the same style, named `...-resumed`. **Discard** (it asks too) forgets the rest of the paused recording; what was recorded is kept.
+- **Stopping** takes a moment when the RAM buffer still holds frames or stacks are queued: the bar says *Stopping: writing 38 frames* or *Stopping: stacking 2 bursts*, counting down, and goes back to Start when it is done. Nothing is lost, and no new burst starts.
 
 The automatic [meridian flip](aim.md#meridian-flip) pauses a running recording the same way and resumes it by itself after a clean flip (files named `…-after-flip`).
 
 ## Format
 
 - **SER** video (default), **PNG** or **FITS** (under **Advanced**, *File format*; the lane recordings offer SER and FITS). PNG and FITS write one file per frame into a folder. FITS headers carry time, exposure, gain and instrument.
-- *If the disk cannot keep up* (under **Advanced**, with the format and the send-the-mount-home switch): **Never lose frames** (a fast camera slows to disk speed once the RAM buffer is full) or **Keep camera speed**, which keeps the camera at full speed and counts the dropped frames, shown in the buffer overlay and the notes file; a recording that lost frames also leaves a message in the status bar until you dismiss it.
+- *If the disk cannot keep up* (under **Advanced**, with the format and the send-the-mount-home switch): **Never lose frames** (a fast camera slows to disk speed once the RAM buffer is full) or **Keep camera speed**, which keeps the camera at full speed and counts the dropped frames, shown in the buffer overlay and the notes file; a recording that lost frames also leaves a message in the status bar (*3 frames lost*) until you dismiss it.
 
-The buffer size (default 1 GB) is set here. The panel shows whether a burst fits and the disk load of the schedule. File layout and sizes: [Capture formats and storage](../reference/capture-formats.md).
+The buffer size (default 1 GB) is set in More. The plan line names the first problem it sees (a burst larger than the buffer, or a drive too slow for full speed); while recording, the picture's *Buffer* readout shows how full it is, and the status bar warns (*Buffer 85%: the drive is too slow*) only when it is nearly full. File layout and sizes: [Capture formats and storage](../reference/capture-formats.md).
 
-**Will the drive keep up?** Under the frame count the plan line says what the recording writes at full speed and what the drive manages (read from its USB link: about 28 MB/s on USB 2, an estimate of 250 MB/s on USB 3). When the recording is longer than the RAM buffer lasts it says after how long the buffer is full and what happens then: the camera slows to the drive's speed (*Never lose frames*) or frames are dropped (*Keep camera speed*). 8-bit, a smaller region or shorter bursts avoid it.
+**Will the drive keep up?** Under the frame count the plan line says how big the recording is and, in amber, the one thing that would go wrong: the drive too slow for full speed (the drive's speed is read from its USB link: about 28 MB/s on USB 2, an estimate of 250 MB/s on USB 3) and after how long the RAM buffer is full, or a burst larger than the buffer. Then the camera slows to the drive's speed (*Never lose frames*) or frames are dropped (*Keep camera speed*). 8-bit, a smaller region or shorter bursts avoid it.
+
+**The drive.** The *Saving to* line shows the drive, its free space and a one-word tag (*USB 3*) when it needs attention. The advice itself is in the status bar, short: *USB 3 drive: use a USB 2 port* (tap it for the reason; the full text is in More > Storage), *Drive is FAT32: files split at 4 GB*, *Saving to the SD card: short bursts only*, *Drive not available*. Start's second line turns amber with the same reason.
 
 ## One Start button
 
@@ -63,7 +71,7 @@ There is also a separate switch, **Switch the camera's cooler off when the recor
 - The Pi **cannot be switched on again from here**: use its power button (or the plug).
 - The switch needs the permission the package installs (a polkit rule for the recorder's account that allows powering off and nothing else: no reboot); without it the switch is greyed with the reason.
 
-There is a single **Start** button, a round red record control with the **Video / Still** switch beside it. While a recording or a sequence runs the circle becomes a stop square inside a ring that fills with the share of the whole sequence done; tap it to stop. It sits under the live picture on every tab, so a recording can be started from where you are, and it always starts the recording set up on this tab. Its second line says what happens to the frames: *Keep video*, *Video + stack*, *Stack only* or *Best frames + stack*. If the mode needs the stacker and the stacker is not running it turns amber and says *Stacker off, saves video*. It is greyed while the mount calibrates. In Video mode the strip also has **Snap**, which saves a single frame (see [The screen](screen.md#the-start-strip)). Site and optics, which rarely change, are in More; flats and darks are in the Camera tab (*Flats and darks > Manage*); Go to and recording are on their tabs.
+There is a single **Start** button, a round red record control with the **Video / Still** switch beside it. While a recording or a sequence runs the circle becomes a stop square inside a ring that fills with the share of the whole sequence done; tap it to stop. It sits under the live picture on every tab, so a recording can be started from where you are, and it always starts the recording set up on this tab. Its second line says what happens to the frames: *Keep video*, *Video + stack*, *Stack only* or *Best frames + stack*. If the mode needs the stacker and the stacker is not running it turns amber and says *Stacker off, saves video*; with a USB 3 drive it says *USB 3 drive: move it first*. It is greyed while the mount calibrates. In Video mode the strip also has **Snap**, which saves a single frame (see [The screen](screen.md#the-start-strip-and-the-recording-bar)). Site and optics, which rarely change, are in More; flats and darks are in the Camera tab (*Flats and darks > Manage*); Go to and recording are on their tabs.
 
 ## Files (file manager)
 
