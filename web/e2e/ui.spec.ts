@@ -152,7 +152,12 @@ test('flats and darks are one row in the Camera tab that opens a sheet with the 
   await expect(dlg.getByRole('button', { name: /Capture darks/ })).toBeVisible()
   // a dark taken now is listed with a match tag and is the automatic pick
   await post(page, '/capture/darks', { frames: 3 })
-  await expect(dlg.getByText('Matches').first()).toBeVisible({ timeout: 60_000 })
+  // the sheet closes while darks are taken (the picture is needed free): open it again when they are done
+  await expect.poll(async () => (await (await page.request.get('/api/status')).json()).darks.available, { timeout: 60_000 }).toBe(true)
+  await expect.poll(async () => (await (await page.request.get('/api/status')).json()).capture.state, { timeout: 60_000 }).toBe('idle')
+  if ((await dlg.count()) === 0) await row.getByRole('button', { name: 'Manage' }).click()
+  await dlg.getByRole('radio', { name: 'Darks' }).click()
+  await expect(dlg.getByText('Matches').first()).toBeVisible({ timeout: 15_000 })
   await expect(dlg.getByText('Automatic pick')).toBeVisible()
   const lib = await (await page.request.get('/api/calibration')).json()
   expect(lib.dark.match).toBe('exact')
@@ -1661,4 +1666,16 @@ test('the automatic site and time sync on connecting is a saved setting, on by d
   await expect(page.getByRole('switch', { name: 'Send them by themselves when connecting' })).not.toBeChecked()
   await page.getByRole('switch', { name: 'Send them by themselves when connecting' }).click()
   await expect.poll(flag).toBe(true)
+})
+
+test('More starts with a Ready to record card: one state per line, a tap opens its section', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^More/ }).click()
+  const card = page.getByRole('region', { name: 'Ready to record?' })
+  for (const l of ['Optical setup', 'Site and clock', 'Storage', 'Calibration']) await expect(card.getByText(l, { exact: true })).toBeVisible()
+  await expect(card.getByText(/free/)).toBeVisible({ timeout: 10_000 })
+  await card.getByRole('button', { name: /^Storage:/ }).click()
+  const d = page.locator('details.disc', { has: page.locator('.disc-title', { hasText: /^Storage$/ }) })
+  await expect(d).toHaveJSProperty('open', true)
+  await expect(d.locator('.disc-sum')).toContainText('free')
 })

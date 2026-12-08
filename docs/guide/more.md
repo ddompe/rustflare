@@ -3,9 +3,13 @@
 ![More tab](../img/manual/more.png)
 
 !!! note "Screenshot"
-    The picture is from 2026-11-21. The tab now has these sections, each a line that opens: Display, Optical setup, Site, Stacking, Storage, RAM buffer, Session log and Startup. The text below is current.
+    The picture is from 2026-11-21. The tab now starts with a *Ready to record?* card, then has these sections, each a line that opens: Display, Optical setup, Site, Stacking, Storage, RAM buffer, Session log and Startup. The text below is current.
 
 Settings you change rarely. The section you opened last stays open.
+
+## Ready to record?
+
+The tab starts with a card of one line per thing that is set once: *Optical setup*, *Site and clock*, *Storage* and *Calibration*, each with its state in words (the setup in use, whether the clock is synchronised, free space on the drive, whether the library's dark and flat match the camera). A dot says whether it is fine or worth a look; tap a line to open its section. Warnings such as a FAT32 drive, a USB connection that may drop, no flat or a clock that is not synchronised show here and not only inside the section. The section lines below it read the same way: the state first (*212 GB free*, *log off*).
 
 ## Site
 

@@ -42,10 +42,11 @@ Connect a mount, send it the time and place, go to the target and keep it in vie
 1. **Connect the mount.** Choose the mount's type and press Connect (USB or Bluetooth).
 2. **Time and place.** Send the mount the time and your place. Some mounts forget the time when switched off, and Go to is then wrong.
 3. **What are you imaging?.** The profile (Sun, Moon, planet, other) sets what the tracker looks for and how files are named.
-4. **Telescope.** Enter the focal length and any barlow or reducer, so the app knows how large the target should look.
-5. **Go to.** Pick the Sun, Moon or a planet. The mount slews there and starts tracking.
-6. **Where is it pointing?.** This overlay on the picture shows the mount's own coordinates, with altitude and azimuth once your site is saved, and the time until it crosses the meridian: that is when the flip comes. Tap it to open or minimise, drag it anywhere.
-7. **Nudge.** The Slew icon in the rail at the left of the picture opens the slew pad on any tab; drag the card anywhere on the stage. Hold a direction to move the mount, release to stop. STOP is always on the pad, and the arrow keys work too.
+4. **Ready to record?.** More starts with one line per thing that is set once: optical setup, site and clock, storage and calibration, each with its state. Tap a line to open it.
+5. **Telescope.** Enter the focal length and any barlow or reducer, so the app knows how large the target should look.
+6. **Go to.** Pick the Sun, Moon or a planet. The mount slews there and starts tracking.
+7. **Where is it pointing?.** This overlay on the picture shows the mount's own coordinates, with altitude and azimuth once your site is saved, and the time until it crosses the meridian: that is when the flip comes. Tap it to open or minimise, drag it anywhere.
+8. **Nudge.** The Slew icon in the rail at the left of the picture opens the slew pad on any tab; drag the card anywhere on the stage. Hold a direction to move the mount, release to stop. STOP is always on the pad, and the arrow keys work too.
 
 ## 4. Hands-off
 

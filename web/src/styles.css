@@ -1334,3 +1334,15 @@ button.hud-link { background: none; border: 0; padding: 0; min-height: 0; font: 
 .cal-dl dt { color: var(--muted); }
 .cal-dl dd { margin: 0; overflow-wrap: anywhere; }
 .cal-notes { margin: .15rem 0 0; padding-left: 1.1rem; color: var(--muted); }
+.ready-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: .5rem .75rem; margin-bottom: .5rem; }
+.ready-h { font-size: 1rem; margin: .1rem 0 .25rem; display: flex; justify-content: space-between; gap: .5rem; align-items: baseline; }
+.ready-sum { font-size: .85rem; font-weight: 500; color: var(--muted); }
+.ready-list { list-style: none; margin: 0; padding: 0; }
+button.ready-row { display: grid; grid-template-columns: .7rem 7.5rem 1fr; gap: .5rem; align-items: baseline; width: 100%; text-align: left; background: none; border: 0; border-top: 1px solid var(--line-soft); border-radius: 0; padding: .35rem 0; min-height: var(--tap); color: var(--fg); font-weight: 400; }
+.ready-list li:first-child button.ready-row { border-top: 0; }
+.ready-label { font-weight: 650; }
+.ready-state { overflow-wrap: anywhere; color: var(--muted); }
+.ready-dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--muted); align-self: center; }
+.ready-row.ok .ready-dot { background: #62e38f; }
+.ready-row.warn .ready-dot { background: #e0a030; }
+.ready-row.warn .ready-state { color: var(--fg); }
