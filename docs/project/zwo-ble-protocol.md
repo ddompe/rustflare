@@ -47,7 +47,7 @@ Same syntax as the USB serial protocol: `:` + command + `#`. Replies are shown a
 | `:GV#` | `1.8.8#` | firmware version |
 | `:GMA#` | `<12 hex digits>#` | the mount's Bluetooth address |
 | `:GBu#` | `0#` | unknown (possibly buzzer) |
-| `:GMGE#` | `<lat>&<lon>#` | stored site: `±dd*mm:ss&±ddd*mm:ss`; longitude is **west-positive** (LX200 style) |
+| `:GMGE#` | `<lat>&<lon>#` | stored site: `±dd*mm:ss&±ddd*mm:ss`; longitude is **west-positive** (LX200 style). **Read by the driver; reply format not yet confirmed on a real AM3: run `/api/debug/mount-query?what=GMGE` and record it here.** |
 | `:GMTI#` | `MM/DD/YY&hh:mm:ss&±hh:mm#` | stored local date, time and UTC offset (**sign inverted**: a site at UTC−6 was sent as `+06:00`) |
 | `:GAST#` | `<date&time&offset>#<RA&Dec>#<flags>#` | **everything in one reply**, polled once a second by the app (see §5) |
 | `:GU#` | `<flags>#` | status flags only (e.g. `NGM010400281#`) |
