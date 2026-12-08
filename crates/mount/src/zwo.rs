@@ -58,6 +58,8 @@ pub struct Zwo<P: Read + Write + Send> {
     link_alive: Option<Arc<AtomicBool>>,
     /// Set once `:GMGE#` was refused or unparsable: the place stays unknown and is not asked for again (one warning, no cost per read).
     place_unreadable: bool,
+    /// The last `:GU#` reply, verbatim.
+    last_flags: Option<String>,
 }
 
 impl Zwo<Box<dyn serialport::SerialPort>> {
@@ -103,7 +105,7 @@ impl<P: Read + Write + Send> Zwo<P> {
             Ok(flags) => !flags.contains(&b'n'),
             Err(_) => false,
         };
-        Ok(Zwo { port, model, device: device.into(), tracking, link_kind, link_alive, place_unreadable: false })
+        Ok(Zwo { port, model, device: device.into(), tracking, link_kind, link_alive, place_unreadable: false, last_flags: None })
     }
 
     fn cmd(&mut self, c: &str) -> Result<()> {
@@ -121,6 +123,8 @@ impl<P: Read + Write + Send> Mount for Zwo<P> {
     fn link(&self) -> Option<LinkInfo> {
         Some(LinkInfo { kind: self.link_kind, up: self.link_alive.as_ref().map_or(true, |a| a.load(Ordering::Relaxed)) })
     }
+
+    fn raw_flags(&self) -> Option<String> { self.last_flags.clone() }
 
     fn info(&self) -> String { format!("ZWO {} on {}", self.model, self.device) }
 
@@ -141,6 +145,7 @@ impl<P: Read + Write + Send> Mount for Zwo<P> {
         let slewing = !has(b'N') && !parked;
         let at_home = has(b'H');
         self.tracking = !has(b'n');
+        self.last_flags = Some(String::from_utf8_lossy(&flags).trim_end_matches('#').to_string());
 
         Ok(MountState { tracking: Some(self.tracking), slewing: Some(slewing), at_home: Some(at_home), park, alt_az: Some(has(b'Z')) })
     }

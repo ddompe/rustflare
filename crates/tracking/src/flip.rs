@@ -51,8 +51,21 @@ pub fn carried_target(pointing: (f64, f64), sun_then: (f64, f64), sun_now: (f64,
     ((pointing.0 + (sun_now.0 - sun_then.0)).rem_euclid(24.0), (pointing.1 + (sun_now.1 - sun_then.1)).clamp(-90.0, 90.0))
 }
 
+/// A mount that is past its meridian when it is sent to the position it was already at turns over: the firmware puts it on the other side.
+/// Used when the Sun cannot be seen after the flip (the image cannot say), and nothing in the mount's reply is known to say it.
+pub fn expect_turn_over(mount_hour_angle_h: f64) -> bool {
+    mount_hour_angle_h > 0.0
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mount_past_its_meridian_turns_over() {
+        assert!(expect_turn_over(0.05) && !expect_turn_over(-0.03), "2.7 minutes short of its meridian the mount did not turn over");
+    }
+
     use super::*;
 
     #[test]

@@ -841,3 +841,42 @@ async fn a_solve_can_be_cancelled_and_counts_its_seconds() {
     wait_for(&h, 10.0, "the solve", |s| s.solve.as_ref().is_some_and(|v| v.phase == "solved")).await;
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The automatic flip goes by the MOUNT's own hour angle, not the Sun's (the owner frames the limb of a Sun larger than the frame, so the two differ by
+/// minutes), and when the mount does not turn over it says so and tries again (the simulated mount never turns the picture over).
+#[tokio::test]
+async fn the_automatic_flip_follows_the_mounts_hour_angle_and_reports_what_happened() {
+    let (h, sky, dir) = start().await;
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs_f64();
+    let (sra, sdec) = rustflare_tracking::solar::sun_equatorial(now());
+    // a site where the Sun crossed the meridian ten minutes ago
+    let lst0 = rustflare_tracking::solar::local_sidereal_hours(now(), 0.0);
+    let lon = ((sra + 10.0 / 60.0 - lst0) * 15.0 + 180.0).rem_euclid(360.0) - 180.0;
+    h.call(Command::SetSite { latitude: 20.0, longitude: lon }).await.unwrap();
+    h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+    h.call(Command::SetProfile { id: "sun_ha".into() }).await.unwrap();
+    h.call(Command::SetOptics { focal_length_mm: Some(242.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
+    h.call(Command::ConnectMount { driver: "simulator".into(), device: None }).await.unwrap();
+    h.call(Command::MountTracking { enabled: Some(true), rate: None }).await.unwrap();
+    wait_for(&h, 15.0, "the Sun is found", |s| s.sun.is_some()).await;
+    // the mount points three minutes short of its own meridian
+    let lst = |lon: f64| rustflare_tracking::solar::local_sidereal_hours(now(), lon);
+    rustflare_mount::simulator::set_sim_pointing(&sky, (lst(lon) + 3.0 / 60.0).rem_euclid(24.0), sdec);
+    wait_for(&h, 15.0, "the mount's own position is read", |s| s.mount.as_ref().and_then(|m| m.pointing.as_ref()).is_some_and(|p| p.minutes_to_meridian.is_some_and(|m| m > 1.0 && m < 5.0))).await;
+    h.call(Command::SetAutoFlip { enabled: true, record_min: 5.0, flip_min: 1.0 }).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    {
+        let s = h.status.borrow();
+        assert!(s.flip.is_none(), "the Sun is ten minutes past its meridian but the mount is not: no flip yet");
+        assert!(s.last_flip.as_ref().and_then(|l| l.get("result")).is_none());
+    }
+    // now the mount is past its meridian too
+    rustflare_mount::simulator::set_sim_pointing(&sky, (lst(lon) - 3.0 / 60.0).rem_euclid(24.0), sdec);
+    wait_for(&h, 90.0, "the flip ran", |s| s.last_flip.as_ref().and_then(|l| l.get("result")).is_some()).await;
+    let l = h.status.borrow().last_flip.clone().unwrap();
+    // it started because the MOUNT was past its meridian (the simulated Sun sits at the middle of the frame, where turned over and not look alike,
+    // so what it concluded about the turn is not asserted here)
+    assert!(l["mount_hour_angle_h"].as_f64().unwrap() > 0.0, "{l}");
+    assert!(l["summary"].as_str().is_some_and(|t| t.contains("guiding calibration")), "{l}");
+    let _ = std::fs::remove_dir_all(dir);
+}
