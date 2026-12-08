@@ -99,7 +99,7 @@
           "id": "record",
           "title": "What to record",
           "text": "On the Record tab pick frames or seconds. This records a raw [[ser|SER]] video.",
-          "target": "[aria-label='What to record']",
+          "target": "[data-tour='row-what']",
           "tab": "record"
         },
         {
@@ -311,7 +311,7 @@
           "id": "bursts",
           "title": "Bursts",
           "text": "Repeat a recording on a schedule, for example 100 frames every 30 seconds. Each [[burst]] is another chance at good [[seeing]].",
-          "target": "[aria-label='What to record']",
+          "target": "[data-tour='row-what']",
           "tab": "record"
         },
         {
@@ -432,7 +432,7 @@
           "id": "lanes",
           "title": "HDR lanes",
           "text": "[[hdr-lanes|HDR lanes]] cycle through several exposures so bright and faint parts are each well exposed: eclipses, the Moon, [[prominence]]s.",
-          "target": "[aria-label='What to record']",
+          "target": "[data-tour='row-what']",
           "tab": "record"
         },
         {

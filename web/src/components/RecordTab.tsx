@@ -1,8 +1,11 @@
+import { ReactNode, useEffect, useState } from 'react'
 import { PowerOffControl } from './PowerOffControl'
 import { api, Status } from '../api'
 import { AfterBurst } from './AfterBurst'
-import { Disclosure, Empty, endsText, Field, Section, Segmented, Switch, useAction } from './ui'
-import { StorageLine } from './Storage'
+import { Empty, endsText, Field, Section, Segmented, Switch, useAction } from './ui'
+import { StorageLine, useStorage } from './Storage'
+import { Modal } from './Modal'
+import { AFTER_MODE_NAME } from '../vocab'
 import { FileManagerButton } from './FileManager'
 import { ProminencePair } from './ProminencePair'
 import { LaneEditor, parseLanes, PRESETS } from './BracketLanes'
@@ -26,12 +29,16 @@ export function RecordTab({ status, goto, openFiles, toCamera }: { status: Statu
   const [home, setHome] = useSetting('capture.home_when_done', false)
   const [lanesJson, setLanesJson] = useSetting('capture.lanes', JSON.stringify(PRESETS['Partial phase']))
   const { err, run } = useAction()
+  const [sheet, setSheet] = useState<SheetId | null>(null)
+  const { data: storage } = useStorage()
   const c = status?.capture
   const cam = status?.camera
   const busy = !!c && (c.state !== 'idle' || !!c.paused || !!c.stopping)
   const n = (s: string) => (s.trim() === '' ? undefined : parseFloat(s))
   const nm = name.trim() || undefined
 
+  const busyNow = !!status && status.capture.state !== 'idle'
+  useEffect(() => { if (busyNow) setSheet(null) }, [busyNow])
   if (!cam || !status || !c) return <Empty>Open the camera first, then record here.<div className="btnrow"><button type="button" className="primary grow" onClick={toCamera}>Open the camera (Camera tab)</button></div></Empty>
 
   const lanes = parseLanes(lanesJson)
@@ -77,55 +84,123 @@ export function RecordTab({ status, goto, openFiles, toCamera }: { status: Statu
     ? `Drive too slow for full speed: buffer full after ${fullSpeedLimit.secs < 90 ? `${Math.round(fullSpeedLimit.secs)} s` : `${(fullSpeedLimit.secs / 60).toFixed(1)} min`}.`
     : bufFrames > 0 && nFrames > bufFrames ? `Larger than the RAM buffer (${bufFrames} frames).` : ''
 
+  // the plain words for each decision: the summary card and the rows say them, the sheets change them
+  const lanesPerCycle = kind === 'hdr' ? lanes.length : 2
+  const perBurst = kind === 'hdr' ? `${lanes.length} lanes` : n(frames) == null && n(seconds) ? `${seconds.trim()} s` : `${frames.trim() || '0'} frames${kind === 'prominence' ? ' per lane' : ''}`
+  const howOften = lanesMode
+    ? `${every.trim() ? `a cycle every ${every.trim()} s` : 'cycles back to back'}, ${reps ? `${reps} cycles` : 'until stopped'}`
+    : repeating ? `every ${every.trim()} s, ${reps ? `${reps} times` : 'until stopped'}` : 'once'
+  const kindName = kind === 'plain' ? 'Sequence' : kind === 'prominence' ? '+ Prominence' : `HDR lanes (${lanes.length})`
+  const afterName = status.after_burst ? AFTER_MODE_NAME[status.after_burst.mode] : '—'
+  const drive = storage?.current
+  const open = (id: SheetId) => () => setSheet(id)
+  void lanesPerCycle
+
   return (
     <>
       {busy && <div className="locked-line" role="status">Locked while recording. These settings apply to the next recording.</div>}
       <fieldset className="locked" disabled={busy}>
       <Section title="Record" error={err}>
-        <Segmented label="What to record" value={kind} onChange={setKind} options={[{ id: 'plain', label: 'Sequence' }, { id: 'prominence', label: '+ Prominence', off: why(profileOf(status), 'prominence') }, { id: 'hdr', label: 'HDR lanes', off: why(profileOf(status), 'lanes') }]} />
-        <Field label="Name (optional)">{(id) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. AR3842" />}</Field>
-
-        {kind === 'hdr' ? (
-          <LaneEditor lanes={lanes} onChange={(l) => setLanesJson(JSON.stringify(l))} />
-        ) : (
-          <div className="grid2">
-            <Field label={kind === 'prominence' ? 'Frames per lane' : 'Frames'}>{(id) => <input id={id} inputMode="numeric" value={frames} onChange={(e) => setFrames(e.target.value)} />}</Field>
-            <Field label="or seconds">{(id) => <input id={id} inputMode="decimal" value={seconds} onChange={(e) => setSeconds(e.target.value)} placeholder="stop after…" />}</Field>
+        {nFrames > 0 && (
+          <div className="rec-summary plan">
+            <div><span className="muted">Start will record:</span> <b>{perBurst}, {howOften}</b></div>
+            <div className="hint-text">
+              {planSecs > 0 ? <><b>Ends {endsText(planSecs)}</b> if started now · </> : null}{lanesMode ? 'Largest lane' : 'Each burst'}: {gb(burstBytes)}{burstSecs ? `, ≈ ${burstSecs.toFixed(1)} s at ${cam.fps.toFixed(0)} fps` : ''}
+              {problem && <> <span className="plan-warn">{problem}</span></>}
+            </div>
           </div>
         )}
-        {kind === 'prominence' && (
-          <>
-            <Field label="Prominence exposure (times the disc exposure)">{(id) => <input id={id} inputMode="decimal" value={factor} onChange={(e) => setFactor(e.target.value)} />}</Field>
-            <Switch label="Save the disc position with every prominence frame" checked={mask} onChange={setMask} />
-          </>
-        )}
-        <div className="grid2">
-          <Field label={lanesMode ? 'Repeat a cycle every (s)' : 'Repeat every (s)'}>{(id) => <input id={id} inputMode="decimal" value={every} onChange={(e) => setEvery(e.target.value)} placeholder={lanesMode ? 'back to back' : 'once only'} />}</Field>
-          {(repeating || lanesMode) && <Field label={lanesMode ? 'Number of cycles' : 'Number of repeats'}>{(id) => <input id={id} inputMode="numeric" value={repeats} onChange={(e) => setRepeats(e.target.value)} placeholder="until stopped" />}</Field>}
-        </div>
-        {nFrames > 0 && (
-          <p className="hint-text plan">
-            {lanesMode ? 'Largest lane' : repeating ? 'Each repeat' : 'This recording'}: ≈ {Math.round(nFrames)} frames, {gb(burstBytes)}{burstSecs ? `, ≈ ${burstSecs.toFixed(1)} s at ${cam.fps.toFixed(0)} fps` : ''}.
-            {problem && <> <span className="plan-warn">{problem}</span></>}
-            {planSecs > 0 ? <> <b>Ends {endsText(planSecs)}</b> if started now.</> : (repeating || lanesMode) && !reps ? ' Runs until you stop it.' : ''}
-          </p>
-        )}
-        <AfterBurst status={status} nFrames={nFrames} frameBytes={frameBytes} burstSecs={burstSecs} everySecs={every_s} bufFrames={bufFrames} onMoreStacking={() => goto('more', 'stacking')} />
-        <StorageLine status={status} onChange={() => goto('more', 'storage')} />
+        <ul className="rec-rows" aria-label="Recording setup">
+          <Row title="What to record" value={`${kindName}${nm ? ` · ${nm}` : ''}`} tour="row-what" onClick={open('what')} />
+          <Row title="How much and how often" value={`${perBurst} · ${howOften}`} tour="row-amount" onClick={open('amount')} />
+          <Row title="After each burst" value={afterName} tour="after-burst" onClick={open('after')} />
+          <Row title="Saving to" value={drive ? (drive.available ? `${drive.label} · ${drive.free != null ? `${(drive.free / 1e9).toFixed(drive.free >= 1e10 ? 0 : 1)} GB free` : ''}` : `${drive.label} · not available`) : '…'} tag={drive?.warning ? 'USB 3' : undefined} onClick={open('saving')} />
+          <Row title="Advanced" value={`${format === 'ser' ? 'SER' : format.toUpperCase()} · ${onFull === 'wait' ? 'never lose frames' : 'keep camera speed'}${home ? ' · mount goes home' : ''}${status.power_off ? ' · Pi powers off' : ''}`} onClick={open('advanced')} />
+          <Row title="Single frame, prominence pair" value="Stills" onClick={open('stills')} />
+        </ul>
         <PowerOffControl status={status} />
-        <Disclosure title="Advanced" summary={`${format === 'ser' ? 'SER' : format.toUpperCase()} · ${onFull === 'wait' ? 'never lose frames' : 'keep camera speed'}${home ? ' · mount goes home after' : ''}`}>
-        <Switch label="Send the mount home when the recording finishes" checked={home} disabled={!status?.mount} onChange={setHome}
-          hint={!status?.mount ? 'Connect the mount first (Aim tab).' : undefined} />
-        <Segmented label="File format" value={format} onChange={setFormat} options={lanesMode ? [{ id: 'ser', label: 'SER video' }, { id: 'fits', label: 'FITS' }] : [{ id: 'ser', label: 'SER video' }, { id: 'png', label: 'PNG' }, { id: 'fits', label: 'FITS' }]} />
-        <Segmented label="If the storage cannot keep up" value={onFull} onChange={setOnFull} options={[{ id: 'wait', label: 'Never lose frames' }, { id: 'drop', label: 'Keep camera speed' }]} />
-        </Disclosure>
       </Section>
-      <Disclosure title="Stills" summary="single frames, prominence pair">
-        <button type="button" className="wide" onClick={() => run(() => api('POST', '/capture/single', { name: nm }))}>Snap a single frame (PNG)</button>
-        <ProminencePair status={status} />
-      </Disclosure>
       </fieldset>
       <FileManagerButton status={status} onOpen={openFiles} />
+      {sheet === 'what' && (
+        <Sheet title="What to record" onClose={() => setSheet(null)}>
+          <Segmented label="What to record" value={kind} onChange={setKind} options={[{ id: 'plain', label: 'Sequence' }, { id: 'prominence', label: '+ Prominence', off: why(profileOf(status), 'prominence') }, { id: 'hdr', label: 'HDR lanes', off: why(profileOf(status), 'lanes') }]} />
+          <Field label="Name (optional)">{(id) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. AR3842" />}</Field>
+          {kind === 'hdr' && <LaneEditor lanes={lanes} onChange={(l) => setLanesJson(JSON.stringify(l))} />}
+          {kind === 'prominence' && (
+            <>
+              <Field label="Prominence exposure (times the disc exposure)">{(id) => <input id={id} inputMode="decimal" value={factor} onChange={(e) => setFactor(e.target.value)} />}</Field>
+              <Switch label="Save the disc position with every prominence frame" checked={mask} onChange={setMask} />
+            </>
+          )}
+        </Sheet>
+      )}
+      {sheet === 'amount' && (
+        <Sheet title="How much and how often" onClose={() => setSheet(null)}>
+          {kind !== 'hdr' && (
+            <div className="grid2">
+              <Field label={kind === 'prominence' ? 'Frames per lane' : 'Frames'}>{(id) => <input id={id} inputMode="numeric" value={frames} onChange={(e) => setFrames(e.target.value)} />}</Field>
+              <Field label="or seconds">{(id) => <input id={id} inputMode="decimal" value={seconds} onChange={(e) => setSeconds(e.target.value)} placeholder="stop after…" />}</Field>
+            </div>
+          )}
+          <div className="grid2">
+            <Field label={lanesMode ? 'Repeat a cycle every (s)' : 'Repeat every (s)'}>{(id) => <input id={id} inputMode="decimal" value={every} onChange={(e) => setEvery(e.target.value)} placeholder={lanesMode ? 'back to back' : 'once only'} />}</Field>
+            {(repeating || lanesMode) && <Field label={lanesMode ? 'Number of cycles' : 'Number of repeats'}>{(id) => <input id={id} inputMode="numeric" value={repeats} onChange={(e) => setRepeats(e.target.value)} placeholder="until stopped" />}</Field>}
+          </div>
+          {nFrames > 0 && <p className="hint-text">{lanesMode ? 'Largest lane' : repeating ? 'Each repeat' : 'This recording'}: ≈ {Math.round(nFrames)} frames, {gb(burstBytes)}.{planSecs > 0 ? <> <b>Ends {endsText(planSecs)}</b> if started now.</> : (repeating || lanesMode) && !reps ? ' Runs until you stop it.' : ''}{problem && <> <span className="plan-warn">{problem}</span></>}</p>}
+        </Sheet>
+      )}
+      {sheet === 'after' && (
+        <Sheet title="After each burst" onClose={() => setSheet(null)}>
+          <AfterBurst bare status={status} nFrames={nFrames} frameBytes={frameBytes} burstSecs={burstSecs} everySecs={every_s} bufFrames={bufFrames} onMoreStacking={() => { setSheet(null); goto('more', 'stacking') }} />
+        </Sheet>
+      )}
+      {sheet === 'saving' && (
+        <Sheet title="Saving to" onClose={() => setSheet(null)}>
+          <StorageLine status={status} onChange={() => { setSheet(null); goto('more', 'storage') }} />
+        </Sheet>
+      )}
+      {sheet === 'advanced' && (
+        <Sheet title="Advanced" onClose={() => setSheet(null)}>
+          <Switch label="Send the mount home when the recording finishes" checked={home} disabled={!status?.mount} onChange={setHome}
+            hint={!status?.mount ? 'Connect the mount first (Aim tab).' : undefined} />
+          <Segmented label="File format" value={format} onChange={setFormat} options={lanesMode ? [{ id: 'ser', label: 'SER video' }, { id: 'fits', label: 'FITS' }] : [{ id: 'ser', label: 'SER video' }, { id: 'png', label: 'PNG' }, { id: 'fits', label: 'FITS' }]} />
+          <Segmented label="If the storage cannot keep up" value={onFull} onChange={setOnFull} options={[{ id: 'wait', label: 'Never lose frames' }, { id: 'drop', label: 'Keep camera speed' }]} />
+        </Sheet>
+      )}
+      {sheet === 'stills' && (
+        <Sheet title="Single frame, prominence pair" onClose={() => setSheet(null)}>
+          <button type="button" className="wide" onClick={() => run(() => api('POST', '/capture/single', { name: nm }))}>Snap a single frame (PNG)</button>
+          <ProminencePair status={status} />
+        </Sheet>
+      )}
     </>
+  )
+}
+
+type SheetId = 'what' | 'amount' | 'after' | 'saving' | 'advanced' | 'stills'
+
+/** One decision of the setup: its name, its value in plain words, and a tap that opens the sheet with only its fields. */
+function Row({ title, value, tag, tour, onClick }: { title: string; value: string; tag?: string; tour?: string; onClick: () => void }) {
+  return (
+    <li>
+      <button type="button" className="rec-row" data-tour={tour} onClick={onClick}>
+        <span className="rr-t">{title}</span>
+        <span className="rr-v">{tag && <b className="tag warn-text">{tag}</b>}{value}</span>
+        <svg className="chev rr-chev" viewBox="0 0 12 12" width="14" height="14" aria-hidden="true"><path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+      </button>
+    </li>
+  )
+}
+
+/** A bottom sheet on a phone, a centred panel on a wide screen: the existing Modal, with a Done button that stays in reach. */
+function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <Modal title={title} onClose={onClose}>
+      <div className="modal-view">
+        <div className="modal-body">{children}</div>
+        <div className="modal-foot"><button type="button" className="primary wide" onClick={onClose}>Done</button></div>
+      </div>
+    </Modal>
   )
 }

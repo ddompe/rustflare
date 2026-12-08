@@ -26,6 +26,10 @@ async function openMoreItem(page: Page, title: string) {
 test.beforeEach(async ({ page }) => { await resetSimulators(page) })
 test.afterEach(async ({ page }) => { await stopCapture(page) })
 
+/** The Record tab lists one row per decision; a row opens a sheet with only its fields, Done closes it. */
+const openRow = (page: Page, title: string) => page.locator('.rec-row', { hasText: title }).click()
+const doneSheet = (page: Page) => page.getByRole('dialog').getByRole('button', { name: 'Done' }).click()
+
 test('every tab renders without horizontal overflow or console errors', async ({ page }) => {
   const errors: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
@@ -193,12 +197,14 @@ test('frame size (ROI) changes the picture size and restores', async ({ page }) 
 test('Record offers sequence, prominence and HDR lanes in one form', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('tab', { name: /^Record/ }).click()
+  await openRow(page, 'What to record')
   await page.getByRole('radio', { name: 'HDR lanes' }).check()
   await page.getByRole('button', { name: 'Diamond ring' }).click()
   await expect(page.getByLabel('Lane 3 name')).toHaveValue('e3')
   await page.getByRole('radio', { name: '+ Prominence' }).check()
   await expect(page.getByText('Save the disc position with every prominence frame')).toBeVisible()
   await page.getByRole('radio', { name: 'Sequence' }).check()
+  await doneSheet(page)
   await expect(page.locator('.quick-rec')).toBeVisible()
 })
 
@@ -217,10 +223,14 @@ test('HDR lanes record into one folder per lane', async ({ page }) => {
 test('the prominence recording with the coronagraph masks the disc in its lane only', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('tab', { name: /^Record/ }).click()
+  await openRow(page, 'What to record')
   await page.getByRole('radio', { name: '+ Prominence' }).check()
-  await page.getByLabel('Frames per lane').fill('3')
   await page.getByRole('switch', { name: /Save the disc position/ }).check()
+  await doneSheet(page)
+  await openRow(page, 'How much and how often')
+  await page.getByLabel('Frames per lane').fill('3')
   await page.getByLabel('Number of cycles').fill('1')
+  await doneSheet(page)
   await page.locator('.quick-rec').click()
   await expect.poll(async () => (await (await page.request.get('/api/status')).json()).capture.state, { timeout: 20_000 }).toBe('idle')
   await page.getByRole('button', { name: /^Files ·/ }).click()
@@ -526,40 +536,54 @@ test('the Record tab estimates when a repeating recording ends', async ({ page }
   await page.goto('/')
   await expect.poll(async () => (await (await page.request.get('/api/status')).json()).camera?.fps ?? 0, { timeout: 10_000 }).toBeGreaterThan(1)
   await page.getByRole('tab', { name: /^Record/ }).click()
+  await openRow(page, 'What to record')
   await page.getByRole('radio', { name: 'Sequence' }).check()
+  await doneSheet(page)
+  await openRow(page, 'How much and how often')
   await page.getByLabel('Frames', { exact: true }).fill('20')
   await page.getByLabel(/Repeat every/).fill('30')
   await page.getByLabel(/Number of repeats/).fill('') // an earlier test may have left a number in the saved settings
   await expect(page.getByText(/until you stop it/)).toBeVisible() // no number of repeats: runs until stopped
   await page.getByLabel(/Number of repeats/).fill('4')
-  await expect(page.getByText(/Ends about \d\d?:\d\d/)).toBeVisible()
+  await expect(page.getByText(/Ends about \d\d?:\d\d/).first()).toBeVisible()
+  await doneSheet(page)
+  await expect(page.locator('.rec-summary')).toContainText('Start will record: 20 frames, every 30 s, 4 times')
+  await openRow(page, 'How much and how often')
   await page.getByLabel(/Number of repeats/).fill('')
   await page.getByLabel(/Repeat every/).fill('')
+  await doneSheet(page)
 })
 
 test('the mount goes home when a recording finishes, only if asked', async ({ page }) => {
   await page.goto('/')
   await post(page, '/mount/tracking', { enabled: true })
   await page.getByRole('tab', { name: /^Record/ }).click()
+  await openRow(page, 'What to record')
   await page.getByRole('radio', { name: 'Sequence' }).check()
+  await doneSheet(page)
+  await openRow(page, 'How much and how often')
   await page.getByLabel('Frames', { exact: true }).fill('3')
   await page.getByLabel(/Repeat every/).fill('')
-  await page.getByText('Advanced', { exact: true }).click()
+  await doneSheet(page)
+  await openRow(page, 'Advanced')
   const sw = page.getByRole('switch', { name: 'Send the mount home when the recording finishes' })
   await expect(sw).toBeEnabled()
+  await doneSheet(page)
   const mount = async () => (await (await page.request.get('/api/status')).json()).mount
   // off: nothing moves
   await page.locator('.quick-rec').click()
   await expect.poll(async () => (await (await page.request.get('/api/status')).json()).capture.state, { timeout: 15_000 }).toBe('idle')
   await page.waitForTimeout(1500)
   expect((await mount()).at_home).toBe(false)
-  // on: the mount is sent home after the recording ends by itself (the Record tab was rebuilt while recording: open Advanced again)
-  if (!(await sw.isVisible())) await page.getByText('Advanced', { exact: true }).click()
+  // on: the mount is sent home after the recording ends by itself
+  await openRow(page, 'Advanced')
   await sw.check()
+  await doneSheet(page)
   await page.locator('.quick-rec').click()
   await expect.poll(async () => (await mount()).at_home, { timeout: 20_000 }).toBe(true)
-  if (!(await sw.isVisible())) await page.getByText('Advanced', { exact: true }).click()
+  await openRow(page, 'Advanced')
   await sw.uncheck()
+  await doneSheet(page)
   await post(page, '/mount/tracking', { enabled: true })
 })
 
@@ -640,7 +664,7 @@ test('After each burst: modes, a stacker that is not there is never quiet, notic
   expect((await put(page, '/capture/after-burst', { mode: 'nonsense' })).status()).toBe(400)
   await page.goto('/')
   await page.getByRole('tab', { name: /^Record/ }).click()
-  await page.getByText('After each burst', { exact: true }).click()
+  await openRow(page, 'After each burst')
   await expect(page.getByRole('button', { name: /^Keep video/ })).toHaveAttribute('aria-pressed', 'true')
   await page.getByRole('button', { name: /Stack only/ }).click()
   await expect(page.getByText(/stacker is not running/).first()).toBeVisible()
@@ -973,7 +997,7 @@ test('a drive on a USB 3 port next to a USB 3 camera is a short message in the s
 test('the stacker settings are on the Record tab too, and change the same settings', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('tab', { name: /^Record/ }).click()
-  await page.getByText('After each burst', { exact: true }).first().click()
+  await openRow(page, 'After each burst')
   await page.getByText('Stacker settings', { exact: false }).first().click()
   const cfg = async () => ((await (await page.request.get('/api/stack')).json()) as { config: { multipoint: boolean; disc_mask: boolean; disc_scale: number } }).config
   const before = await cfg()
@@ -1081,6 +1105,7 @@ test.describe('use profiles: the words and the enabled tools follow what is imag
   test('what does not apply is greyed with its reason, and is still on the page', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('tab', { name: /^Record/ }).click()
+    await openRow(page, 'What to record')
     const prom = page.getByRole('radio', { name: '+ Prominence' })
     const hdr = page.getByRole('radio', { name: 'HDR lanes' })
     await expect(prom).toBeEnabled(); await expect(hdr).toBeEnabled()
@@ -1090,6 +1115,7 @@ test.describe('use profiles: the words and the enabled tools follow what is imag
     await setProfile(page, 'planet')
     await expect(prom).toBeDisabled(); await expect(hdr).toBeDisabled() // greyed, not removed
     await expect(page.getByText(/lanes bracket a bright and a dark scene/)).toBeVisible()
+    await doneSheet(page)
     await page.getByRole('tab', { name: /^Track/ }).click()
     await expect(page.getByRole('radio', { name: 'Disc edge' })).toBeDisabled()
     await expect(page.getByRole('radio', { name: 'Feature' })).toBeEnabled()
@@ -1102,8 +1128,10 @@ test.describe('use profiles: the words and the enabled tools follow what is imag
   test('the Sun profile still has everything enabled (what the app did before profiles)', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('tab', { name: /^Record/ }).click()
+    await openRow(page, 'What to record')
     await expect(page.getByRole('radio', { name: '+ Prominence' })).toBeEnabled()
     await expect(page.getByRole('radio', { name: 'HDR lanes' })).toBeEnabled()
+    await doneSheet(page)
     await page.getByRole('tab', { name: /^Track/ }).click()
     await expect(page.getByRole('radio', { name: 'Disc edge' })).toBeEnabled()
   })
@@ -1747,6 +1775,25 @@ test('More starts with a Ready to record card: one state per line, a tap opens i
   const d = page.locator('details.disc', { has: page.locator('.disc-title', { hasText: /^Storage$/ }) })
   await expect(d).toHaveJSProperty('open', true)
   await expect(d.locator('.disc-sum')).toContainText('free')
+test('the Record tab opens with what Start will record and one row per decision, each opening a sheet with only its fields; idle, it fits a tablet without scrolling', async ({ page }) => {
+  await page.setViewportSize({ width: 1180, height: 820 })
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^Record/ }).click()
+  await expect(page.locator('.rec-summary')).toContainText('Start will record:')
+  for (const t of ['What to record', 'How much and how often', 'After each burst', 'Saving to', 'Advanced', 'Single frame, prominence pair']) await expect(page.locator('.rec-row', { hasText: t })).toBeVisible()
+  // no field of the form is on the tab itself
+  await expect(page.getByRole('tabpanel').getByLabel('Frames', { exact: true })).toHaveCount(0)
+  const fits = await page.getByRole('tabpanel').evaluate((e) => e.scrollHeight <= e.clientHeight + 1)
+  expect(fits).toBe(true)
+  await openRow(page, 'How much and how often')
+  const dlg = page.getByRole('dialog', { name: 'How much and how often' })
+  await expect(dlg.getByLabel(/Repeat every/)).toBeVisible()
+  await expect(dlg.getByRole('radio', { name: 'Sequence' })).toHaveCount(0) // only this decision's fields
+  await page.keyboard.press('Escape')
+  await expect(dlg).toHaveCount(0)
+  await openRow(page, 'Single frame, prominence pair')
+  await expect(page.getByRole('button', { name: /Snap a single frame/ })).toBeVisible()
+  await doneSheet(page)
 })
 
 test('More has four groups, no Display row, one Advanced row and one Logs and folder names row; Display is a card on the picture', async ({ page }) => {
