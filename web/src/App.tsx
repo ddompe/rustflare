@@ -46,7 +46,7 @@ export function App() {
     return () => window.removeEventListener('rf:calibration', open)
   }, [])
   // Files opens in the folder it was last in, or in `path` when a screen sends you to one (the stacks)
-  const openFiles = (path?: string) => { if (path !== undefined) sessionStorage.setItem('rf-fm-cwd', path); setFilesOpen(true) }
+  const openFiles = (path?: string) => { if (typeof path === 'string') sessionStorage.setItem('rf-fm-cwd', path); setFilesOpen(true) }
   const [display, setDisplay, resetDisplay] = useDisplay()
   const [savedTab, setSavedTab] = useSetting<TabId>('ui.tab', 'camera')
   const [tab, setTabState] = useState<TabId>(TABS.some((x) => x.id === savedTab) ? savedTab : 'camera')

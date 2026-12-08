@@ -5301,7 +5301,7 @@
     },
     "/api/files/archive": {
       "get": {
-        "description": "the folder as one streamed `.tar` (known `Content-Length`); with `names` (a JSON array of names inside `path`) only those items, as `selection.tar`. 409 while a capture is running, except under `stacks/`; 400 if a name does not fit in tar",
+        "description": "the folder as one streamed `.tar` (known `Content-Length`); with `names` (a JSON array of names inside `path`) only those items, as `selection.tar`; with `token` (from the POST below) the prepared selection. 409 while a capture is running, except under `stacks/`; 400 if a name does not fit in tar; 404 for an unknown or expired token",
         "operationId": "get_api_files_archive",
         "responses": {
           "200": {
@@ -5326,7 +5326,50 @@
             "description": "Refused: the reason is in `error`."
           }
         },
-        "summary": "The folder as one streamed .tar (known Content-Length); with names (a JSON array of names inside path) only those items, as selection.tar",
+        "summary": "The folder, a selection (names) or a prepared token as one streamed .tar",
+        "tags": [
+          "read"
+        ],
+        "x-safety": "read"
+      },
+      "post": {
+        "description": "Body `{\"path\",\"names\":[...]}` (up to 100000 names inside `path`; no names = the whole folder). Does every check of the download (no `/` or duplicate names, 409 while a capture is running except under `stacks/`, names that do not fit in tar) and answers JSON errors, then keeps the plan 10 minutes in memory and answers `{token,size,files}`. Exists because a URL with a few hundred names is too long for HTTP/2 (431)",
+        "operationId": "post_api_files_archive",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "format": "binary",
+                  "type": "string"
+                }
+              }
+            },
+            "description": "The file (or an archive of the files)."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Prepares a .tar download of many items: answers a token",
         "tags": [
           "read"
         ],
