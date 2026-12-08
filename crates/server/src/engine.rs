@@ -91,24 +91,9 @@ struct FlipState {
     cal_gen0: u32,
     /// Since when the target has not been in view (after the slew), to stop waiting for it.
     not_in_view_since: Option<Instant>,
-    /// Where the GoTo was meant to land before the learned pier offset (RA hours, Dec degrees), the key of the offset and the one applied.
-    base: (f64, f64),
-    offset_key: String,
-    offset_applied: Option<rustflare_tracking::flip::PierOffset>,
     flags_before: Option<String>,
     /// Started by the automatic flip (which tries again when the mount did not turn over).
     auto: bool,
-}
-
-/// After a flip that turned the mount over, waiting for the target to be centred at its place (by the flip itself or by hand) to learn how far the
-/// mount's pointing differs between the two pier sides.
-struct FlipLearn {
-    pre: Value,
-    target_px: (f64, f64),
-    key: String,
-    mount_key: String,
-    expires: Instant,
-    stable_since: Option<Instant>,
 }
 
 /// The target out of view this long after the slew and the flip stops waiting for it.
@@ -838,7 +823,6 @@ pub struct Engine {
     auto_attempts: u32,
     auto_not_before: Option<Instant>,
     flip_auto: bool,
-    flip_learn: Option<FlipLearn>,
     /// What the last flip did, in words, for the status line.
     flip_summary: Option<String>,
     last_auto_check: Instant,
@@ -1095,7 +1079,6 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         auto_attempts: 0,
         auto_not_before: None,
         flip_auto: false,
-        flip_learn: None,
         flip_summary: None,
         last_auto_check: Instant::now(),
         last_auto_warn: None,
@@ -1257,7 +1240,6 @@ impl Engine {
             self.step_solver_data();
             self.step_flip();
             self.step_auto_flip();
-            self.step_flip_learn();
             self.step_resume();
             self.step_resume_after_drop();
             self.persist_resume();
@@ -1772,60 +1754,6 @@ impl Engine {
         self.status.sun.is_some() && !self.sun_held && !self.lost && !self.dark_now
     }
 
-    /// The mount's name without its device, as the key of what is learned about it.
-    fn mount_key(&self) -> Option<String> {
-        self.mount.as_ref().map(|m| m.info().split(" on ").next().unwrap_or("").to_string())
-    }
-
-    /// Where a flip recorded at `pre` is meant to land at `now_unix`: the recorded pointing carried along by the target's own motion.
-    fn flip_base(&self, pre: &Value, now_unix: f64) -> (f64, f64) {
-        let f = |k: &str| pre.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let body = pre.get("target").and_then(|v| v.as_str()).and_then(rustflare_tracking::bodies::Body::from_id);
-        let now = self.target_equatorial(Some(body), now_unix).unwrap_or_else(|| rustflare_tracking::solar::sun_equatorial(now_unix));
-        rustflare_tracking::flip::carried_target((f("ra_hours"), f("dec_deg")), (f("sun_ra_hours"), f("sun_dec_deg")), now)
-    }
-
-    /// After a flip that turned the mount over: once the target stands where it was (the flip centred it, or the owner did by hand) and stays
-    /// there, the mount's coordinates minus where the GoTo was meant to land are how far the two pier sides differ. Kept per mount, hemisphere and
-    /// direction in the settings file and added to the next flip's GoTo.
-    fn step_flip_learn(&mut self) {
-        let Some(l) = self.flip_learn.as_ref() else { return };
-        if self.flip.is_some() || Instant::now() > l.expires {
-            self.flip_learn = None;
-            return;
-        }
-        let busy = self.goto.is_some() || self.mount_state.slewing == Some(true) || Instant::now() < self.manual_slew_until;
-        let (w, h) = self.status.camera.as_ref().map(|c| (c.width as f64, c.height as f64)).unwrap_or((0.0, 0.0));
-        let near = self.status.sun.as_ref().is_some_and(|s| rustflare_tracking::flip::near_target(s.pos, Vec2::new(l.target_px.0, l.target_px.1), (0.06 * w.max(h)).max(40.0)));
-        if busy || !near || !self.target_in_view() {
-            if let Some(l) = self.flip_learn.as_mut() { l.stable_since = None; }
-            return;
-        }
-        let since = *self.flip_learn.as_mut().map(|l| l.stable_since.get_or_insert_with(Instant::now)).unwrap();
-        if since.elapsed() < Duration::from_secs(10) { return; }
-        // a reading of the mount taken after the picture settled
-        let Some(((ra, dec), at)) = self.mount_pointing else { return };
-        if at < since { return; }
-        let Some(l) = self.flip_learn.take() else { return };
-        let now_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-        let base = self.flip_base(&l.pre, now_unix);
-        match rustflare_tracking::flip::learn_offset(base, (ra, dec)) {
-            Some(o) => {
-                let cfg = self.storage.config_file();
-                let mut all = crate::config::read(cfg).get("flip_offsets").cloned().unwrap_or(json!({}));
-                all[&l.mount_key][&l.key] = json!({ "dra_hours": o.dra_hours, "ddec_deg": o.ddec_deg, "at_unix": now_unix });
-                let _ = crate::config::set(cfg, "flip_offsets", all);
-                if let Some(rec) = self.last_flip.as_mut() { rec["pier_offset_learned"] = json!({ "dra_hours": o.dra_hours, "ddec_deg": o.ddec_deg, "key": l.key }); }
-                self.event("flip_offset_learned", json!({ "dra_hours": o.dra_hours, "ddec_deg": o.ddec_deg, "key": l.key, "base": base, "landed": [ra, dec] }));
-                self.notice("info", format!("Learned how far this mount points off after a meridian flip ({:+.2} degrees in Dec, {:+.1} min in RA): the next flip adds it to its Go to so the {} lands in the picture.", o.ddec_deg, o.dra_hours * 60.0, self.noun()));
-            }
-            None => {
-                self.event("flip_offset_ignored", json!({ "base": base, "landed": [ra, dec], "limit_deg": rustflare_tracking::flip::MAX_PIER_OFFSET_DEG }));
-                log::warn!("flip: the offset between where the mount pointed after the flip and where it was sent is more than {} degrees: not learned", rustflare_tracking::flip::MAX_PIER_OFFSET_DEG);
-            }
-        }
-    }
-
     fn cancel_flip(&mut self, why: &str) {
         self.resume_after_flip = None;
         self.resume_at = None;
@@ -1870,23 +1798,11 @@ impl Engine {
             let attempt = if f.auto { self.auto_attempts.max(1) } else { 1 };
             let rec = json!({ "pre": f.pre, "slew_s": f.slew_s, "total_s": total, "image_turned_over": f.centre.map(|c| c.1), "turned_over": turned.map(|t| t.0), "turned_over_from": turned.map(|t| t.1),
                 "calibration": cal_txt, "summary": summary, "target_px": f.centre.map(|c| c.0), "post_error_px": post_error_px, "result": result,
-                "mount_flags_before": f.flags_before, "mount_flags_after": flags_after, "mount_hour_angle_h": f.mount_ha_h, "attempt": attempt,
-                "pier_offset_key": f.offset_key, "pier_offset_applied": f.offset_applied.map(|o| json!({ "dra_hours": o.dra_hours, "ddec_deg": o.ddec_deg })) });
+                "mount_flags_before": f.flags_before, "mount_flags_after": flags_after, "mount_hour_angle_h": f.mount_ha_h, "attempt": attempt });
             let _ = crate::config::set(self.storage.config_file(), "last_flip", rec.clone());
             self.event("flip_done", rec.clone());
             self.last_flip = Some(rec);
             self.flip_summary = Some(summary.clone());
-            if turned.is_some_and(|t| t.0) {
-                if let Some(mount_key) = self.mount_key() {
-                    let target_px = f.centre.map(|c| c.0).or_else(|| {
-                        let g = |k: &str| f.pre.get(k).and_then(|v| v.as_f64());
-                        Some(rustflare_tracking::flip::flipped_position(Vec2::new(g("sun_x")?, g("sun_y")?), g("frame_w")?, g("frame_h")?)).map(|p| (p.x, p.y))
-                    });
-                    if let Some(target_px) = target_px {
-                        self.flip_learn = Some(FlipLearn { pre: f.pre.clone(), target_px, key: f.offset_key.clone(), mount_key, expires: Instant::now() + Duration::from_secs(1800), stable_since: None });
-                    }
-                }
-            }
             if f.auto && turned.is_some_and(|t| !t.0) {
                 if self.auto_attempts < FLIP_ATTEMPTS {
                     retry = true;
@@ -2993,21 +2909,9 @@ impl Engine {
                 let rate = rate_of_body(pre_body);
                 let target_now = self.target_equatorial(Some(pre_body), now_unix).unwrap_or_else(|| rustflare_tracking::solar::sun_equatorial(now_unix));
                 let base = rustflare_tracking::flip::carried_target((f("ra_hours"), f("dec_deg")), (f("sun_ra_hours"), f("sun_dec_deg")), target_now);
-                // the pointing of this mount differs between the two pier sides: add what the last flip of this kind showed
                 let mount_ha_h = self.mount_meridian().map(|v| v.0);
-                let offset_key = rustflare_tracking::flip::offset_key(self.site.map_or(45.0, |st| st.latitude), mount_ha_h.unwrap_or(0.0));
-                let offset_applied = self.mount_key().and_then(|mk| {
-                    let v = crate::config::read(self.storage.config_file()).get("flip_offsets")?.get(&mk)?.get(&offset_key)?.clone();
-                    let o = rustflare_tracking::flip::PierOffset { dra_hours: v.get("dra_hours")?.as_f64()?, ddec_deg: v.get("ddec_deg")?.as_f64()? };
-                    // a stored value that is out of bounds (an old file, a hand edit) is not used
-                    rustflare_tracking::flip::learn_offset((0.0, 0.0), (o.dra_hours, o.ddec_deg)).map(|_| o)
-                });
-                let target = offset_applied.map_or(base, |o| rustflare_tracking::flip::apply_offset(base, o));
-                if let Some(o) = offset_applied {
-                    self.event("flip_offset_applied", json!({ "key": offset_key, "dra_hours": o.dra_hours, "ddec_deg": o.ddec_deg, "base": base, "target": target }));
-                }
+                let target = base;
                 let flags_before = self.mount.as_ref().and_then(|m| m.raw_flags());
-                self.flip_learn = None;
                 let auto = std::mem::take(&mut self.flip_auto);
                 let was_guiding = matches!(self.guide, GuideState::Guiding(_));
                 self.stop_guiding_quietly();
@@ -3017,9 +2921,9 @@ impl Engine {
                 }
                 self.mount.as_mut().ok_or("no mount connected")?.goto_equatorial(target.0, target.1).map_err(s)?;
                 self.mount_tracking = false;
-                self.last_flip = Some(json!({ "pre": pre, "started_unix": now_unix, "mount_hour_angle_h": mount_ha_h, "pier_offset_key": offset_key, "pier_offset_applied": offset_applied.map(|o| json!({ "dra_hours": o.dra_hours, "ddec_deg": o.ddec_deg })) }));
+                self.last_flip = Some(json!({ "pre": pre, "started_unix": now_unix, "mount_hour_angle_h": mount_ha_h}));
                 self.flip = Some(FlipState { started: Instant::now(), pre, moved: false, last_check: Instant::now(), slew_done_at: None, slew_s: None, phase: "slewing", centre: None, good_since: None, was_guiding, cal_gen: 0, rate,
-                    mount_ha_h, turned: None, cal_gen0: self.cal_generation, not_in_view_since: None, base, offset_key, offset_applied, flags_before, auto });
+                    mount_ha_h, turned: None, cal_gen0: self.cal_generation, not_in_view_since: None, flags_before, auto });
                 Ok(json!({ "target_ra_hours": target.0, "target_dec_deg": target.1 }))
             }
             Command::SetAutoFlip { enabled, record_min, flip_min } => {
@@ -5602,7 +5506,7 @@ impl Engine {
             "dead_reckoning": self.dead.is_some(), "unguided_drift_px_s": self.drift_model.drift().map(|d| [d.x, d.y]), "sun_held": self.sun_held, "learned_drift_px_s": self.sun_model.learned_drift().map(|d| [d.x, d.y]), "sun_for_mask": self.corona.lock().ok().and_then(|c| c.sun),
             "mount_tracking": self.mount_tracking, "fps": self.fps_ema, "save_lost_frames": self.save_lost, "lost_saved": self.lost_saved,
             "auto_flip": { "enabled": self.auto_flip.enabled, "recorded": self.auto_pre.is_some(), "done": self.auto_done, "late": self.auto_late },
-            "flip_phase": self.flip.as_ref().map(|f| f.phase), "mount_flags": self.mount.as_ref().and_then(|m| m.raw_flags()), "auto_flip_attempts": self.auto_attempts, "flip_learning": self.flip_learn.is_some(), "calibration_generation": self.cal_generation,
+            "flip_phase": self.flip.as_ref().map(|f| f.phase), "mount_flags": self.mount.as_ref().and_then(|m| m.raw_flags()), "auto_flip_attempts": self.auto_attempts, "calibration_generation": self.cal_generation,
         })
     }
 
