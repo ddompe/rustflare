@@ -800,7 +800,7 @@ impl Calibrator {
                 if !mv.ret {
                     if let (Some(f), Some(d), Some(d0)) = (self.field, self.edge_distance(pos), self.edge_distance(mv.from)) {
                         // a target whose centre began outside the frame (a partial Sun, its centre only estimated) is not at risk of leaving it
-                        if d0 > 0.0 && d < f.edge_margin && d < d0 { self.edge_hits += 1 } else { self.edge_hits = 0 }
+                        if f.edge_margin > 0.0 && d0 > 0.0 && d < f.edge_margin && d < d0 { self.edge_hits += 1 } else { self.edge_hits = 0 }
                         if self.edge_hits >= 2 {
                             let executed = elapsed.min(mv.issued);
                             self.cut = true;
@@ -1450,6 +1450,21 @@ mod tests {
         let events = c.take_events();
         assert!(!events.iter().any(|e| matches!(e, CalEvent::CutShort { .. })), "{events:?}");
         assert!(!c.report().cut_short);
+        assert!(cal.is_ok(), "{cal:?}");
+    }
+
+    #[test]
+    fn a_zero_margin_means_no_edge_guard_even_when_the_centre_starts_just_inside_the_frame() {
+        // 2026-12-08, the first auto flip on the real Sun: the Sun's centre (margin 0, a disc larger than the frame) started a few px inside the
+        // bottom edge and every move that carried it over the edge was cut short after 5 px
+        let (p, q) = axis_dirs();
+        let field = CalField { width: 496.0, height: 496.0, radius: Some(600.0), px_per_sec_1x: None, edge_margin: 0.0 };
+        let mut w = World::new(Vec2::default(), 0.3);
+        w.axes = Some((p * 5.0, q * 5.0));
+        w.pos = Vec2::new(248.0, 494.0);
+        let (cal, mut c, _) = calibrate_with(&mut w, Calibrator::for_field(field));
+        let events = c.take_events();
+        assert!(!events.iter().any(|e| matches!(e, CalEvent::CutShort { .. })), "{events:?}");
         assert!(cal.is_ok(), "{cal:?}");
     }
 
