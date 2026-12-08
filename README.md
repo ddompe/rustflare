@@ -53,6 +53,11 @@ Real pictures from real sessions, none of them simulated: the app on a tablet an
   <sub>Saturn, a single colour frame (cropped, no stacking) taken with RustFlare, 2026-12-06: ZWO ASI533MC Pro on a C11 with a 2x Barlow.</sub>
 </p>
 
+<p align="center">
+  <img src="docs/img/readme/sun-ha-processed.jpg" alt="The Sun in H-alpha: a partial disc with prominences on the limb and filaments, plages and an active region on the disc, in orange" width="900"><br>
+  <sub>The Sun in H-alpha, 2026-12-08: a stack from a RustFlare recording (Player One Apollo-M MINI on a Lunt solar telescope with a 3x Barlow, tracked and guided by RustFlare), processed with ImPPG and PixInsight by the owner.</sub>
+</p>
+
 ## Who it is for
 
 - You image the **Sun** (H-alpha or white light), the **Moon** or the **planets** with a small astronomy camera and a motorised mount, and you would rather stand next to the telescope with a phone than sit at a laptop.
