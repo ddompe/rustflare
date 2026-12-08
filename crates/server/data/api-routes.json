@@ -291,7 +291,7 @@
   "path": "/api/debug/mount-query",
   "tag": "debug",
   "summary": "A read-only question to the mount by name (ZWO: GAT why tracking is off, GTa meridian behaviour, GU status flags, GLC, GLH, GLL altitude limits ......",
-  "description": "a read-only question to the mount by name (ZWO: `GAT` why tracking is off, `GTa` meridian behaviour, `GU` status flags, `GLC`, `GLH`, `GLL` altitude limits ...), iOptron: `MountInfo`, `GLS`, `GUT`, `GEP`, `GAC`, `GTR`, `GPC`, `GSR`, `GAL`, `AG`, `GMT`, `FW1`, `FW2`), answered `{\"what\",\"reply\"}` (400 for a name the driver does not allow)"
+  "description": "a read-only question to the mount by name (ZWO: `GAT` why tracking is off, `GTa` meridian behaviour, `GU` status flags, `GLC`, `GLH`, `GLL` altitude limits, `GMGE` the stored site, `GMTI` the stored date and time ...), iOptron: `MountInfo`, `GLS`, `GUT`, `GEP`, `GAC`, `GTR`, `GPC`, `GSR`, `GAL`, `AG`, `GMT`, `FW1`, `FW2`), answered `{\"what\",\"reply\"}` (400 for a name the driver does not allow)"
  },
  {
   "method": "POST",

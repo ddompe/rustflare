@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn what_cannot_be_compared_is_not_called_different() {
-        // a ZWO mount: clock only
+        // a mount that does not report its place (a ZWO whose :GMGE# did not parse)
         let zwo = MountSiteTime { latitude_deg: None, longitude_east_deg: None, unix_secs: Some(50), utc_offset_minutes: Some(-360) };
         let c = compare(zwo, Some((40.0, -105.0)), 50.0, -360, 0);
         assert!(c.ok && c.place_ok.is_none() && c.place_diff_deg.is_none() && c.why.contains("does not report its place"), "{c:?}");

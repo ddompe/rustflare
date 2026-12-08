@@ -56,6 +56,8 @@ pub struct Zwo<P: Read + Write + Send> {
     /// Transport kind (`usb`/`ble`) and, for links that can drop, a flag the transport clears when it is lost.
     link_kind: &'static str,
     link_alive: Option<Arc<AtomicBool>>,
+    /// Set once `:GMGE#` was refused or unparsable: the place stays unknown and is not asked for again (one warning, no cost per read).
+    place_unreadable: bool,
 }
 
 impl Zwo<Box<dyn serialport::SerialPort>> {
@@ -101,7 +103,7 @@ impl<P: Read + Write + Send> Zwo<P> {
             Ok(flags) => !flags.contains(&b'n'),
             Err(_) => false,
         };
-        Ok(Zwo { port, model, device: device.into(), tracking, link_kind, link_alive })
+        Ok(Zwo { port, model, device: device.into(), tracking, link_kind, link_alive, place_unreadable: false })
     }
 
     fn cmd(&mut self, c: &str) -> Result<()> {
@@ -150,14 +152,31 @@ impl<P: Read + Write + Send> Mount for Zwo<P> {
     }
 
     /// The clock from `:GAST#` (`MM/DD/YY&HH:MM:SS&+06:00#...`: the mount's LOCAL date and time, and the offset with the opposite sign to the
-    /// usual one). Read-only. Only the time: the repo's ZWO protocol notes (docs/reference/hardware.md, `zwo-ble-protocol.md`) and the
-    /// getters this driver knows (`GLC`, `GLH`, `GLL` are altitude limits) document no command that reads the mount's site back, so the
-    /// latitude and longitude are reported as unknown rather than guessed from an undocumented command.
+    /// usual one) and the stored site from `:GMGE#` (`<lat>&<lon>#`, longitude west-positive; both read-only getters of the official app,
+    /// `docs/project/zwo-ble-protocol.md`). The reply of `:GMGE#` was not yet confirmed on a real mount: if it is refused or cannot be
+    /// parsed, one warning is logged, the place stays unknown and it is not asked for again; the clock read never fails because of it.
     fn read_site_time(&mut self) -> Result<Option<MountSiteTime>> {
         let r = send(&mut self.port, ":GAST#", Reply::Segments(END_CHAR, 3))?;
         let text = String::from_utf8_lossy(&r).to_string();
         let (unix_secs, utc_offset_minutes) = parse_gast_time(&text).ok_or_else(|| Error::Mount(format!(":GAST# answered {text:?}, expected date&time&offset first")))?;
-        Ok(Some(MountSiteTime { latitude_deg: None, longitude_east_deg: None, unix_secs: Some(unix_secs), utc_offset_minutes: Some(utc_offset_minutes) }))
+        let mut place = (None, None);
+        if !self.place_unreadable {
+            let what = match send(&mut self.port, ":GMGE#", Reply::EndsWith(END_CHAR)) {
+                Ok(b) => {
+                    let t = String::from_utf8_lossy(&b).to_string();
+                    match parse_gmge(&t) {
+                        Some((la, lo)) => { place = (Some(la), Some(lo)); None }
+                        None => Some(format!("answered {t:?}, which is not <lat>&<lon>")),
+                    }
+                }
+                Err(e) => Some(format!("failed: {e}")),
+            };
+            if let Some(w) = what {
+                self.place_unreadable = true;
+                eprintln!("warning: ZWO :GMGE# (the mount's stored place) {w}; the mount's place is reported as unknown");
+            }
+        }
+        Ok(Some(MountSiteTime { latitude_deg: place.0, longitude_east_deg: place.1, unix_secs: Some(unix_secs), utc_offset_minutes: Some(utc_offset_minutes) }))
     }
 
     /// `:SMGE<lat>&<lon>#` and `:SMTI<MM/DD/YY>&<hh:mm:ss>&<offset>#`, as the official app sends them. Longitude is
@@ -221,7 +240,7 @@ impl<P: Read + Write + Send> Mount for Zwo<P> {
 
     fn query(&mut self, what: &str) -> Result<String> {
         // read-only getters only (the protocol's `G` commands that take no argument)
-        const ALLOWED: [&str; 12] = ["GAT", "GTa", "GT", "GU", "Gps", "GVP", "GLC", "GLH", "GLL", "GR", "GD", "GAST"];
+        const ALLOWED: [&str; 14] = ["GAT", "GTa", "GT", "GU", "Gps", "GVP", "GLC", "GLH", "GLL", "GR", "GD", "GAST", "GMGE", "GMTI"];
         if !ALLOWED.contains(&what) {
             return Err(Error::Unsupported(format!("query {what}: allowed are {}", ALLOWED.join(", "))));
         }
@@ -340,6 +359,30 @@ fn parse_gast_time(reply: &str) -> Option<(i64, i32)> {
     let local = days_from_civil(2000 + yy, mo as u32, day as u32) * 86400 + h * 3600 + mi * 60 + sec;
     let utc_offset_minutes = -mount_off;
     Some((local - utc_offset_minutes as i64 * 60, utc_offset_minutes))
+}
+
+/// The `:GMGE#` reply, `<lat>&<lon>#` (`+09*55:12&+084*08:58#`, longitude WEST-positive), as (latitude, longitude east) in degrees.
+/// Tolerant: `*`, a degree sign, `:` or spaces between the parts, a sign or none, seconds or none, decimal degrees.
+fn parse_gmge(reply: &str) -> Option<(f64, f64)> {
+    let mut f = reply.split('#').next()?.split('&');
+    let (lat, lon) = (parse_dms(f.next()?)?, parse_dms(f.next()?)?);
+    if f.next().is_some() || lat.abs() > 90.0 || lon.abs() > 360.0 {
+        return None;
+    }
+    let east = -lon;
+    Some((lat, if east > 180.0 { east - 360.0 } else if east < -180.0 { east + 360.0 } else { east }))
+}
+
+/// `[+-]dd[*:°' ]mm[:' ]ss["]` with minutes and seconds optional, to degrees.
+fn parse_dms(text: &str) -> Option<f64> {
+    let t = text.trim();
+    let (neg, rest) = match t.as_bytes().first()? { b'-' => (true, &t[1..]), b'+' => (false, &t[1..]), _ => (false, t) };
+    let parts: Vec<f64> = rest.split(|c: char| matches!(c, '*' | ':' | '°' | '\'' | '"' | ' ' | 'd' | 'm' | 's')).filter(|p| !p.is_empty()).map(|p| p.parse::<f64>().ok()).collect::<Option<_>>()?;
+    if parts.is_empty() || parts.len() > 3 || parts.iter().any(|p| !p.is_finite() || *p < 0.0) || parts.iter().skip(1).any(|p| *p >= 60.0) {
+        return None;
+    }
+    let v = parts.iter().enumerate().map(|(i, p)| p / 60f64.powi(i as i32)).sum::<f64>();
+    Some(if neg { -v } else { v })
 }
 
 /// Days since 1970-01-01 of a civil date (the inverse of `civil`).
@@ -601,6 +644,58 @@ mod tests {
         let mut m = mount("1#");
         assert!(m.query(":Te").is_err() && m.query("SLD").is_err());
         assert_eq!(m.query("GAT").unwrap(), "1");
+        let mut m = mount("+09*55:12&+084*08:58#");
+        assert_eq!(m.query("GMGE").unwrap(), "+09*55:12&+084*08:58");
+        assert!(m.port.written.ends_with(":GMGE#"));
+    }
+
+    const GAST: &str = "11/22/26&11:42:07&+06:00#15:47:53&-19*58:26#nNHGM040400880#";
+
+    fn near(a: Option<f64>, b: f64) { assert!((a.unwrap() - b).abs() < 1e-3, "{a:?} vs {b}"); }
+
+    #[test]
+    fn the_place_is_read_from_gmge_west_positive() {
+        // Costa Rica: lat +9.92, lon east -84.15 is held as west +084*08:58 (84.1494 east -84.1494)
+        let mut m = mount(&format!("{GAST}+09*55:12&+084*08:58#"));
+        m.port.written.clear();
+        let r = m.read_site_time().unwrap().unwrap();
+        assert_eq!(m.port.written, ":GAST#:GMGE#");
+        near(r.latitude_deg, 9.92);
+        near(r.longitude_east_deg, -84.1494);
+        assert!(m.port.replies.is_empty());
+        // southern and eastern place: Sydney, -33.87 / +151.21 east is held as west -151*12:36
+        let mut m = mount(&format!("{GAST}-33*52:12&-151*12:36#"));
+        let r = m.read_site_time().unwrap().unwrap();
+        near(r.latitude_deg, -33.87);
+        near(r.longitude_east_deg, 151.21);
+        // what set_site_time writes round-trips
+        let (la, lo) = parse_gmge(&format!("{}&{}#", fmt_dms(9.92, 2), fmt_dms(84.15, 3))).unwrap();
+        assert!((la - 9.92).abs() < 1e-3 && (lo + 84.15).abs() < 1e-3);
+    }
+
+    #[test]
+    fn gmge_is_parsed_tolerantly() {
+        for t in ["+09*55:12&+084*08:58#", "9°55'12\"&84°8'58\"#", "+09:55:12&+084:08:58", "09*55&084*08#", "9.92&84.15#"] {
+            let (la, lo) = parse_gmge(t).unwrap_or_else(|| panic!("{t}"));
+            assert!((la - 9.92).abs() < 0.02 && (lo + 84.15).abs() < 0.02, "{t}: {la} {lo}");
+        }
+        for t in ["", "#", "1#", "0#", "garbage&more#", "+99*00:00&+010*00:00#", "+10*00:00#", "+10*75:00&+010*00:00#", "+10&+10&+10#"] {
+            assert_eq!(parse_gmge(t), None, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_garbled_or_refused_gmge_leaves_the_place_unknown_and_is_not_asked_again() {
+        for bad in ["garbage#", "0#", ""] {
+            let mut m = mount(&format!("{GAST}{bad}"));
+            let r = m.read_site_time().unwrap().expect("the clock is still read");
+            assert_eq!((r.latitude_deg, r.longitude_east_deg), (None, None), "{bad:?}");
+            assert!(r.unix_secs.is_some() && m.place_unreadable);
+            m.port.written.clear();
+            m.port.replies.extend(GAST.bytes());
+            m.read_site_time().unwrap().unwrap();
+            assert_eq!(m.port.written, ":GAST#", "{bad:?}: not asked again");
+        }
     }
 
     #[test]
@@ -609,10 +704,11 @@ mod tests {
         let mut m = mount("11/22/26&11:42:07&+06:00#15:47:53&-19*58:26#nNHGM040400880#");
         m.port.written.clear();
         let r = m.read_site_time().unwrap().expect("reads the clock");
-        assert_eq!(m.port.written, ":GAST#");
+        assert_eq!(m.port.written, ":GAST#:GMGE#");
         assert_eq!((r.utc_offset_minutes, r.unix_secs), (Some(-360), Some(1_795_369_327)));
-        // the site is not read: no documented command
+        // the mock has no answer to :GMGE#: the place stays unknown, the clock is still reported, and it is not asked again
         assert_eq!((r.latitude_deg, r.longitude_east_deg), (None, None));
+        assert!(m.place_unreadable);
         assert!(m.port.replies.is_empty(), "the whole three-part reply must be consumed");
         // what set_site_time writes is read back as the same instant: 2026-11-21 21:20:38 UTC at UTC-6
         assert_eq!(parse_gast_time("11/21/26&15:20:38&+06:00#"), Some((1_795_296_038, -360)));
