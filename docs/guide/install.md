@@ -111,7 +111,7 @@ It changes nothing and prints OK, WARN or FAIL for each item, with what to do ab
 
 ## 5B. The drive and a check (path B)
 
-Plug in the recording drive (a USB 3 SSD is fine here; the Pi's USB 2 advice does not apply), select it in *More, Storage* and set the RAM buffer in *More, RAM buffer* (4 to 8 GB on a 16 GB machine). Then run `rustflare-check`, which prints OK, WARN or FAIL for each item. The Pi-specific lines (the supply) only appear where `vcgencmd` exists; a warning about a Pi-only setting can be ignored. More in [A Linux computer](linux-computer.md).
+Plug in the recording drive (a USB 3 SSD is fine here; the Pi's USB 2 advice does not apply), select it in *More, Storage* and set the RAM buffer in *More, Advanced* (4 to 8 GB on a 16 GB machine). Then run `rustflare-check`, which prints OK, WARN or FAIL for each item. The Pi-specific lines (the supply) only appear where `vcgencmd` exists; a warning about a Pi-only setting can be ignored. More in [A Linux computer](linux-computer.md).
 
 ## 6. Connect the equipment and set up the site
 

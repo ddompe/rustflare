@@ -1,17 +1,13 @@
 import { ReactNode, useEffect, useState } from 'react'
-import { api, Status, reportError } from '../api'
-import { Display } from '../display'
-import { Disclosure, ErrorLine, Field, RangeField, Switch, useAction } from './ui'
+import { api, Status } from '../api'
+import { Disclosure, ErrorLine, Field, Switch, useAction } from './ui'
 import { FolderTags } from './FolderTags'
 import { Stacking, stackSummary, useStackInfo } from './Stacking'
 import { gb, StorageSettings, useStorage } from './Storage'
 import { ReadyCard } from './ReadyCard'
-import { useStretch } from '../stretch'
 import { SessionLog } from './SessionLog'
 import { EclipseSettings } from './EclipseSettings'
 import { useSetting } from '../settings'
-import { noun, profileOf, why } from '../profile'
-import { Why } from './Profile'
 import { OpticalSetupPicker } from './OpticalSetups'
 import { SamplingReport } from './SamplingReport'
 import { PowerSettings } from './PowerSettings'
@@ -38,49 +34,6 @@ function SiteSettings({ status }: { status: Status | null }) {
       {!secure && <p className="hint-text" role="note">Type the coordinates: using this device’s location needs HTTPS, and this page is plain http. See Phone setup in the guide (run <code>sudo rustflare-tls</code> on the Pi).</p>}
       <div className="hint-text">Clock: {ntp === true ? 'synchronised to a time server' : ntp === false ? 'NOT synchronised: the Sun position may be off' : 'unknown'}. The site stays on the Pi and is used for Go to Sun.</div>
       <ErrorLine error={err} />
-    </div>
-  )
-}
-
-function DisplaySettings({ d, set, reset, status }: { d: Display; set: (p: Partial<Display>) => void; reset: () => void; status: Status | null }) {
-  const [stretch, setStretch] = useStretch()
-  const prof = profileOf(status)
-  const noCorona = why(prof, 'corona')
-  const noCircle = why(prof, 'edgeCircle')
-  const Nn = noun(prof)[0].toUpperCase() + noun(prof).slice(1)
-  return (
-    <div>
-      <h2 className="subhead">Image</h2>
-      <Switch label="Auto-stretch" checked={stretch} onChange={setStretch} hint="Brightens dim 16-bit frames (everyone's preview)." />
-      <Switch label="Prominence view (software coronagraph)" checked={!!status?.coronagraph?.enabled} disabled={!status?.sun || !!noCorona} describedBy="why-corona" onChange={(on) => api('PUT', '/coronagraph', { enabled: on, scale: status?.coronagraph?.scale ?? 1.03 }).catch((e) => reportError(e, 'Prominence view'))} hint={status?.sun ? 'Blacks out the Sun disc in the live view so the faint prominences and limb show. Viewing only: recordings are untouched.' : 'Needs the Sun in view.'} />
-      <Why id="why-corona" text={noCorona} subject="Prominence view" />
-      {status?.coronagraph?.enabled && <RangeField label="Mask size" value={status.coronagraph.scale} min={0.9} max={1.2} step={0.005} show={`${Math.round(status.coronagraph.scale * 100)}% of the disc`} onChange={(v) => api('PUT', '/coronagraph', { enabled: true, scale: v }).catch((e) => reportError(e, 'Prominence view'))} />}
-      <RangeField label="Brightness" value={d.brightness} min={0.3} max={4} step={0.05} show={d.brightness.toFixed(2)} onChange={(v) => set({ brightness: v })} />
-      <RangeField label="Contrast" value={d.contrast} min={0.3} max={4} step={0.05} show={d.contrast.toFixed(2)} onChange={(v) => set({ contrast: v })} />
-      <RangeField label="Gamma" value={d.gamma} min={0.3} max={3} step={0.05} show={d.gamma.toFixed(2)} onChange={(v) => set({ gamma: v })} />
-      <Field label="Colour">
-        {(id) => (
-          <select id={id} value={d.tint} onChange={(e) => set({ tint: e.target.value as Display['tint'] })}>
-            <option value="none">Grayscale</option><option value="orange">H-alpha orange</option><option value="red">Deep red</option>
-          </select>
-        )}
-      </Field>
-      <Switch label="Invert" checked={d.invert} onChange={(on) => set({ invert: on })} />
-      <h2 className="subhead">Overlays</h2>
-      <Switch label="Crosshair" checked={d.crosshair} onChange={(on) => set({ crosshair: on })} />
-      <Switch label="Rule-of-thirds grid" checked={d.grid} onChange={(on) => set({ grid: on })} />
-      <Switch label="Show overlays" checked={d.overlays} onChange={(on) => set({ overlays: on })} hint="Off shows the bare image (also the eye button on the live view)." />
-      <Switch label={`${Nn} edge circle`} checked={d.sunOutline} disabled={!!noCircle} describedBy="why-circle" onChange={(on) => set({ sunOutline: on })} />
-      <Why id="why-circle" text={noCircle} subject={`${Nn} edge circle`} />
-      <Switch label={`${Nn} centre dot and arrow`} checked={d.sunCentre} onChange={(on) => set({ sunCentre: on })} />
-      <RangeField label="Bullseye rings" value={d.rings} min={0} max={8} step={1} show={d.rings ? String(d.rings) : 'off'} onChange={(v) => set({ rings: Math.round(v) })} />
-      <RangeField label="Ring size" value={d.ringSize} min={3} max={50} step={1} show={`${d.ringSize}%`} onChange={(v) => set({ ringSize: Math.round(v) })} />
-      <h2 className="subhead">Stream</h2>
-      <Field label="Preview fps" hint="Lower saves Wi-Fi.">
-        {(id) => <select id={id} value={d.fps} onChange={(e) => set({ fps: parseInt(e.target.value) })}>{[2, 5, 10, 15, 30].map((f) => <option key={f} value={f}>{f}</option>)}</select>}
-      </Field>
-      <p className="hint-text">Zoom: use the + and − buttons on the live view, or wheel to zoom, drag to pan, double-click to reset ({d.zoom.toFixed(1)}×).</p>
-      <button type="button" className="wide" onClick={reset}>Reset display</button>
     </div>
   )
 }
@@ -145,9 +98,13 @@ function Startup({ status }: { status: Status | null }) {
 }
 
 /** Everything that is set once and left alone, one collapsed line each. */
-export function MoreTab({ status, display, setDisplay, resetDisplay, focus, openFiles, openOptics, opticsOpen, openGuides }: { openGuides: () => void; status: Status | null; display: Display; setDisplay: (p: Partial<Display>) => void; resetDisplay: () => void; focus: { id: string; nonce: number } | null; openFiles: (path?: string) => void; openOptics: () => void; opticsOpen: boolean }) {
+export function MoreTab({ status, focus, openFiles, openOptics, opticsOpen, openGuides }: { openGuides: () => void; status: Status | null; focus: { id: string; nonce: number } | null; openFiles: (path?: string) => void; openOptics: () => void; opticsOpen: boolean }) {
   const [saved, setSaved] = useSetting('ui.more_open', '')
-  const [open, setOpen] = useState<string | null>(focus?.id ?? (saved || null))
+  // rows that were folded into others keep working for a remembered or requested id
+  const MOVED: Record<string, string> = { buffer: 'advanced', startup: 'advanced', sessionlog: 'foldernames', display: '' }
+  const norm = (id: string | null | undefined) => (id == null ? null : id in MOVED ? MOVED[id] || null : id)
+  const [open, setOpenRaw] = useState<string | null>(norm(focus?.id) ?? norm(saved))
+  const setOpen = (v: string | null | ((cur: string | null) => string | null)) => setOpenRaw((cur) => norm(typeof v === 'function' ? v(cur) : v))
   useEffect(() => { if (focus) setOpen(focus.id) }, [focus?.nonce]) // eslint-disable-line react-hooks/exhaustive-deps
   const [stackInfo, reloadStack] = useStackInfo()
   const { data: storage } = useStorage()
@@ -168,19 +125,20 @@ export function MoreTab({ status, display, setDisplay, resetDisplay, focus, open
         </div>
       )}
       <ReadyCard status={status} storage={storage} open={setOpen} />
-      {item('display', 'Display', `${display.tint === 'none' ? 'grayscale' : display.tint === 'orange' ? 'H-alpha orange' : 'deep red'} · ${display.rings ? `${display.rings} rings` : 'no rings'}`, <DisplaySettings d={display} set={setDisplay} reset={resetDisplay} status={status} />)}
+      <h2 className="more-group">Before you start (set once)</h2>
       {item('optics', 'Optical setup', (o?.setup?.active ? `${o.setup.active}${o.setup.modified ? ' (modified)' : ''} · ` : '') + (o && differs(o) ? `size check suggests ${o.suggested_multiplier!.toFixed(2)}× (entered ${o.focal_multiplier}×)` : mismatch ? 'check radius' : o?.focal_length_mm ? `${o.focal_length_mm}${o.focal_multiplier !== 1 ? ` × ${o.focal_multiplier}` : ''} mm${o.scale_arcsec_per_px ? ` · ${o.scale_arcsec_per_px.toFixed(2)}″/px` : ''}` : 'not set'), <OpticsSettings status={status} openOptics={openOptics} opticsOpen={opticsOpen} />)}
-      {item('site', 'Site', status?.site ? `${status.site.latitude.toFixed(2)}°, ${status.site.longitude.toFixed(2)}°` : 'not set', <SiteSettings status={status} />)}
-      {item('stacking', 'Stacking', stackSummary(stackInfo), <Stacking info={stackInfo} status={status} reload={reloadStack} onOpenFiles={() => openFiles('stacks')} />)}
+      {item('site', 'Site and clock', status?.site ? `${status.site.latitude.toFixed(2)}°, ${status.site.longitude.toFixed(2)}°` : 'not set', <SiteSettings status={status} />)}
       {item('storage', 'Storage', storage ? `${gb(storage.current.free)} free${storage.current.problem || storage.current.max_file_bytes != null ? ' · check' : ''}` : '', <StorageSettings status={status} />)}
-      {item('foldernames', 'Folder names', 'camera and setup tags in the names', <FolderTags />)}
-      {(pw?.battery || pw?.pi || pw?.can_sleep || pw?.has_lid) && item('power', 'Power and computer', pw.battery ? `battery ${Math.round(pw.battery.percent)}%${pw.battery.charging || pw.battery.on_ac ? ' · mains' : ''}` : pw.pi?.undervoltage_now ? 'under-voltage' : pw.pi?.input_v != null ? `${pw.pi.input_v.toFixed(2)} V` : pw.awake_held ? 'keeping awake' : '', <PowerSettings status={status} />)}
+      {item('stacking', 'Stacking', stackSummary(stackInfo), <Stacking info={stackInfo} status={status} reload={reloadStack} onOpenFiles={() => openFiles('stacks')} />)}
       {item('platesolve', 'Plate solving', status?.solver ? (status.solver.download.running ? `downloading ${Math.round(100 * status.solver.download.bytes_done / Math.max(1, status.solver.download.bytes_total))}%` : status.solver.ready ? 'ready' : status.solver.program ? 'needs index files' : 'solver not installed') : '', <PlateSolveSettings status={status} />)}
-      {item('buffer', 'RAM buffer', status?.capture ? `${status.capture.buffer_mb} MB` : '', <BufferSettings status={status} />)}
+      <h2 className="more-group">This session</h2>
       {item('eclipse', 'Eclipse', `${status?.eclipse_settings?.mode ?? 'auto'}${status?.eclipse ? ' · eclipse now' : ''}${status?.eclipse_settings?.trace_running ? ' · tracing' : ''}`, <EclipseSettings status={status} />)}
-      {item('sessionlog', 'Session log', status?.session_log?.enabled ? 'recording' : 'log off', <SessionLog status={status} />)}
+      <h2 className="more-group">Computer</h2>
+      {(pw?.battery || pw?.pi || pw?.can_sleep || pw?.has_lid) && item('power', 'Power and computer', pw.battery ? `battery ${Math.round(pw.battery.percent)}%${pw.battery.charging || pw.battery.on_ac ? ' · mains' : ''}` : pw.pi?.undervoltage_now ? 'under-voltage' : pw.pi?.input_v != null ? `${pw.pi.input_v.toFixed(2)} V` : pw.awake_held ? 'keeping awake' : '', <PowerSettings status={status} />)}
+      {item('advanced', 'Advanced', `RAM buffer ${status?.capture ? `${status.capture.buffer_mb} MB` : 'automatic'} · ${status?.startup.enabled ?? true ? 'reconnects at startup' : 'manual startup'}`, <div><p className="hint-text">Defaults that rarely need a change. A change applies when you press its button or leave the field.</p><h2 className="subhead">RAM buffer</h2><BufferSettings status={status} /><h2 className="subhead">Startup</h2><Startup status={status} /></div>)}
+      <h2 className="more-group">Help and records</h2>
       {item('guides', 'Guides and glossary', 'tours and the glossary', <div><p className="hint-text">Short tours that light up the control being explained, in order of complexity, and a glossary of the words the app uses. The ? in the header opens the same list.</p><button type="button" className="wide" onClick={openGuides}>Open the guides</button></div>)}
-      {item('startup', 'Startup', status?.startup.enabled ? 'reconnects' : 'manual', <Startup status={status} />)}
+      {item('foldernames', 'Logs and folder names', `${status?.session_log?.enabled ? 'log recording' : 'log off'} · tags in the names`, <div><h2 className="subhead">Session log</h2><SessionLog status={status} /><h2 className="subhead">Folder names</h2><FolderTags /></div>)}
     </>
   )
 }

@@ -7,7 +7,7 @@ The **live view** is on top with its overlays. The six **tabs** are at the botto
 3. [Aim](aim.md): connect the mount, Go to Sun, meridian flip.
 4. [Track](track.md): follow the Sun and correct drift.
 5. [Record](record.md): single frames, sequences, bursts, files.
-6. [More](more.md): display, optical setup, site, stacking, storage, RAM buffer, session log, startup.
+6. [More](more.md): the *Ready to record?* card, optical setup, site and clock, storage, stacking, eclipse, advanced settings, logs and folder names.
 
 A mark on a tab shows whether that step is ready (a check), needs attention (a warning) or has a problem; a recording shows on the Record tab. See [Under the picture](#under-the-picture).
 
@@ -32,11 +32,11 @@ Overlays (widgets) and the cards opened from the rail (Slew, Solve, Go to, Focus
 
 **Overlays** (rail) hides every drawn overlay (crosshair, rings, Sun marks) so you see the bare image. In display settings the Sun edge circle and the centre dot with its arrow are separate switches.
 
-**Display** (rail) opens the display settings (More > Display): auto-stretch, brightness, contrast, gamma, colour tint and bullseye. These change only what you see, never what is recorded.
+**Display** (rail) opens the Display card on the picture: auto-stretch, brightness, contrast, gamma, colour tint and bullseye. These change only what you see, never what is recorded.
 
 ## Prominence view
 
-**Prominence** (rail) (the Prominence view) blacks out the Sun's disc (display only). Raise exposure or gain and watch the faint structure at the limb appear, so you can judge the exposure you want for prominences. It does not stretch the image, so what you see is the real brightness. Turn on **Stretch** if you want it brightened: it is in the Tools sheet and has a switch in More > Display, and both show the same setting for everyone watching. [Record > + Prominence](record.md#what-to-record) then captures the disc and a longer exposure together.
+**Prominence** (rail) (the Prominence view) blacks out the Sun's disc (display only). Raise exposure or gain and watch the faint structure at the limb appear, so you can judge the exposure you want for prominences. It does not stretch the image, so what you see is the real brightness. Turn on **Stretch** if you want it brightened: it is in the Tools sheet and has a switch in the Display card, and both show the same setting for everyone watching. [Record > + Prominence](record.md#what-to-record) then captures the disc and a longer exposure together.
 
 ## Hide controls
 

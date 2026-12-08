@@ -353,7 +353,7 @@ test('the tags in folder names are listed, can be renamed, and a bad one is refu
     // the editor in More shows it
     await page.goto('/')
     await page.getByRole('tab', { name: /^More/ }).click()
-    await page.getByText('Folder names', { exact: true }).first().click()
+    await openMoreItem(page, 'Logs and folder names')
     await expect(page.getByLabel(cam.full)).toHaveValue('camx')
   } finally {
     await put(page, '/tags', { scope: 'camera', full: cam.full, tag: cam.tag })
@@ -836,7 +836,7 @@ test('direct writes can be switched on, are used for a recording, and the file i
   }
 })
 
-test('auto-stretch is a button on the live view and stays in step with More > Display', async ({ page }) => {
+test('auto-stretch is a button on the live view and stays in step with the Display card', async ({ page }) => {
   const stretch = async () => ((await (await page.request.get('/api/preview')).json()) as { stretch: boolean }).stretch
   await page.request.put('/api/preview', { data: { stretch: false } })
   await page.goto('/')
@@ -846,11 +846,9 @@ test('auto-stretch is a button on the live view and stays in step with More > Di
   await btn.click()
   await expect(btn).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(stretch).toBe(true)
-  await page.getByRole('tab', { name: /^More/ }).click()
-  await openMoreItem(page, 'Display') // the section that holds the switch
+  await page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('button', { name: 'Display' }).click() // the Display card holds the switch
   await expect(page.getByRole('switch', { name: 'Auto-stretch' })).toBeChecked()
   await page.getByRole('switch', { name: 'Auto-stretch' }).uncheck()
-  await page.getByRole('tab', { name: /^Camera/ }).click()
   await expect(btn).toHaveAttribute('aria-pressed', 'false')
   await expect.poll(stretch).toBe(false)
 })
@@ -1030,8 +1028,7 @@ test.describe('use profiles: the words and the enabled tools follow what is imag
     await expect(page.getByRole('radio', { name: 'Disc edge' })).toBeDisabled()
     await expect(page.getByRole('radio', { name: 'Feature' })).toBeEnabled()
     await expect(page.getByText(/no edge to fit/).first()).toBeVisible()
-    await page.getByRole('tab', { name: /^More/ }).click()
-    await openMoreItem(page, 'Display')
+    await page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('button', { name: 'Display' }).click()
     await expect(page.getByRole('switch', { name: 'Prominence view (software coronagraph)' })).toBeDisabled()
     await expect(page.getByRole('switch', { name: 'Planet edge circle' })).toBeDisabled()
   })
@@ -1684,4 +1681,19 @@ test('More starts with a Ready to record card: one state per line, a tap opens i
   const d = page.locator('details.disc', { has: page.locator('.disc-title', { hasText: /^Storage$/ }) })
   await expect(d).toHaveJSProperty('open', true)
   await expect(d.locator('.disc-sum')).toContainText('free')
+})
+
+test('More has four groups, no Display row, one Advanced row and one Logs and folder names row; Display is a card on the picture', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^More/ }).click()
+  for (const g of ['Before you start (set once)', 'This session', 'Help and records']) await expect(page.getByRole('heading', { name: g })).toBeVisible()
+  const titles = page.locator('details.disc > summary .disc-title')
+  await expect(titles.filter({ hasText: /^Display$/ })).toHaveCount(0)
+  for (const t of ['Advanced', 'Logs and folder names']) await expect(titles.filter({ hasText: new RegExp(`^${t}$`) })).toHaveCount(1)
+  for (const t of ['RAM buffer', 'Startup', 'Session log', 'Folder names']) await expect(titles.filter({ hasText: new RegExp(`^${t}$`) })).toHaveCount(0)
+  await openMoreItem(page, 'Advanced')
+  await expect(page.getByLabel('RAM buffer in MB')).toBeVisible()
+  // the picture's Display button opens a card with the settings
+  await page.getByRole('navigation', { name: 'Picture panels and tools' }).getByRole('button', { name: 'Display' }).click()
+  await expect(page.getByTestId('display-card').getByRole('switch', { name: 'Auto-stretch' })).toBeVisible()
 })

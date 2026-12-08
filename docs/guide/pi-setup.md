@@ -24,7 +24,7 @@ It changes nothing; it prints OK, WARN or FAIL for each item below and tells you
 
 Frames go into a RAM buffer and a separate thread writes them to the drive, so a slow drive does not slow the camera.
 
-| Pi | Buffer (More > RAM buffer) | Why |
+| Pi | Buffer (More > Advanced > RAM buffer) | Why |
 |---|---|---|
 | 8 GB | **4096 MB** | leaves about 3.5 GB for the system, the stacker (up to about 1 GB) and the page cache. At the camera's full rate it holds about 12 seconds of video |
 | 4 GB | 2048 MB | the same reasoning |

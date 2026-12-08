@@ -26,8 +26,8 @@ interface Item { key: string; label: string; name?: string; icon: ReactNode; tes
  * floating card or closes it again; Zoom and Stretch act at once. An icon that does not apply stays, greyed, and says why when it is touched.
  * When the rail is taller than its room it scrolls, and an arrow at the edge says that there is more.
  */
-export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, prominence, overlays, toggleOverlays, region, onDisplay }: { status: Status | null; zoom: number; zoomIn: () => void; zoomOut: () => void; stretch: boolean; toggleStretch: () => void; prominence: { on: boolean; why: string | null; toggle: () => void }; overlays: boolean; toggleOverlays: () => void; region: { why: string | null; start: () => void }; onDisplay: () => void }) {
-  const [slewOpen] = useCard('slew'), [solveOpen] = useCard('solve'), [gotoOpen] = useCard('goto'), [focusOpen] = useCard('focus'), [widgetsOpen] = useCard('widgets')
+export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, prominence, overlays, toggleOverlays, region }: { status: Status | null; zoom: number; zoomIn: () => void; zoomOut: () => void; stretch: boolean; toggleStretch: () => void; prominence: { on: boolean; why: string | null; toggle: () => void }; overlays: boolean; toggleOverlays: () => void; region: { why: string | null; start: () => void } }) {
+  const [displayOpen] = useCard('display'), [slewOpen] = useCard('slew'), [solveOpen] = useCard('solve'), [gotoOpen] = useCard('goto'), [focusOpen] = useCard('focus'), [widgetsOpen] = useCard('widgets')
   const [note, setNote] = useState<string | null>(null)
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(null), 5000); return () => clearTimeout(t) }, [note])
   const m = status?.mount
@@ -45,7 +45,7 @@ export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, pr
     { key: 'prominence', label: 'Prominence', icon: ICON.prominence, tour: 'prominence', on: prominence.on, why: prominence.why, press: prominence.toggle },
     { key: 'overlays', label: 'Overlays', icon: ICON.overlays, on: overlays, press: toggleOverlays },
     { key: 'region', label: 'Region', name: 'Region…', icon: ICON.region, why: region.why, press: region.start },
-    { key: 'display', label: 'Display', icon: ICON.display, press: onDisplay },
+    { key: 'display', label: 'Display', icon: ICON.display, testId: 'display-open', on: displayOpen, press: toggle('display', displayOpen) },
     { key: 'widgets', label: 'Widgets', name: 'Overlay widgets', icon: ICON.widgets, testId: 'widgets-open', tour: 'widgets', on: widgetsOpen, press: toggle('widgets', widgetsOpen) },
   ]
   const box = useRef<HTMLDivElement>(null)

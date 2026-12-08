@@ -1346,3 +1346,4 @@ button.ready-row { display: grid; grid-template-columns: .7rem 7.5rem 1fr; gap: 
 .ready-row.ok .ready-dot { background: #62e38f; }
 .ready-row.warn .ready-dot { background: #e0a030; }
 .ready-row.warn .ready-state { color: var(--fg); }
+.more-group { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: .9rem 0 .25rem; font-weight: 650; }

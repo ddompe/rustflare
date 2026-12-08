@@ -6,6 +6,7 @@ import { Display, cssFilter } from '../display'
 import { HudLayer, WidgetsPanel, useHudLayout } from './Hud'
 import { noun, profileOf, why } from '../profile'
 import { useCard } from '../pictureCard'
+import { DisplayCard } from './DisplayCard'
 import { PictureCard } from './PictureCard'
 import { RegionSelect } from './RegionSelect'
 import { RegionApi, regionWhy } from './RegionPanel'
@@ -24,7 +25,7 @@ function WidgetsCard({ hud }: { hud: ReturnType<typeof useHudLayout> }) {
   return <PictureCard id="widgets" title="Widgets" label="Overlay widgets" testId="widgets-card" home="right" onClose={closeIt}><WidgetsPanel api={hud} onClose={closeIt} /></PictureCard>
 }
 
-export function LiveView({ status, display, setDisplay, anchorPick, onPicked, onDisplay, region, full }: { full?: boolean; status: Status | null; display: Display; setDisplay: (p: Partial<Display>) => void; anchorPick: boolean; onPicked: () => void; onDisplay: () => void; region: RegionApi }) {
+export function LiveView({ status, display, setDisplay, resetDisplay, anchorPick, onPicked, region, full }: { full?: boolean; status: Status | null; display: Display; setDisplay: (p: Partial<Display>) => void; resetDisplay: () => void; anchorPick: boolean; onPicked: () => void; region: RegionApi }) {
   const [stretch, setStretch] = useStretch()
   const box = useRef<HTMLDivElement>(null)
   const inner = useRef<HTMLDivElement>(null)
@@ -78,9 +79,9 @@ export function LiveView({ status, display, setDisplay, anchorPick, onPicked, on
       stretch={stretch} toggleStretch={() => setStretch(!stretch)}
       prominence={{ on: !!status?.coronagraph?.enabled, why: (!status?.sun && !status?.coronagraph?.enabled) ? (why(profileOf(status), 'corona') ?? 'It needs the Sun in view.') : why(profileOf(status), 'corona'), toggle: () => api('PUT', '/coronagraph', { enabled: !status?.coronagraph?.enabled, scale: status?.coronagraph?.scale ?? 1.03 }).catch((e) => reportError(e, 'Prominence view')) }}
       overlays={d.overlays} toggleOverlays={() => setDisplay({ overlays: !d.overlays })}
-      region={{ why: regionWhy(status), start: region.start }} onDisplay={onDisplay} />
+      region={{ why: regionWhy(status), start: region.start }} />
   )
-  const widgetsCard = <WidgetsCard hud={hud} />
+  const widgetsCard = <><WidgetsCard hud={hud} /><DisplayCard status={status} display={display} setDisplay={setDisplay} reset={resetDisplay} /></>
   const cards = <Stage opacity={hud.opacity} full={full}>{!!cam && !selecting && <HudLayer status={status} api={hud} previewFps={d.fps} />}<SolveOverlay status={status} /><GotoCard status={status} /><SlewPad status={status} /><FocusCard status={status} />{widgetsCard}</Stage>
   if (!cam) return <div className="live-row">{rail}<div className="live-main"><div className="placeholder"><div><b>No camera open</b><br />Open a camera to see the {noun(profileOf(status))}.</div></div>{cards}</div></div>
   const W = cam.width, H = cam.height

@@ -3,7 +3,7 @@
 ![More tab](../img/manual/more.png)
 
 !!! note "Screenshot"
-    The picture is from 2026-11-21. The tab now starts with a *Ready to record?* card, then has these sections, each a line that opens: Display, Optical setup, Site, Stacking, Storage, RAM buffer, Session log and Startup. The text below is current.
+    The picture is from 2026-11-21. The tab now starts with a *Ready to record?* card, then has these sections, each a line that opens, under four headings. *Before you start (set once)*: Optical setup, Site and clock, Storage, Stacking, Plate solving. *This session*: Eclipse. *Computer*: Power and computer (only where there is something to show) and Advanced. *Help and records*: Guides and glossary, and Logs and folder names. The picture's display settings are no longer here: they are the Display card on the picture. The text below is current.
 
 Settings you change rarely. The section you opened last stays open.
 
@@ -76,7 +76,7 @@ Pick the drive for captures under **Save to** (a USB stick appears automatically
 
 ## Display
 
-Stretch, brightness, contrast, gamma, tint, bullseye and the overlays. See [The screen](screen.md#overlays).
+The display settings are not in More any more: **Display** on the picture's rail opens a card on the picture (so the picture stays in view while you adjust it) with stretch, brightness, contrast, gamma, tint, bullseye, the overlays and the preview rate. See [The screen](screen.md#overlays).
 
 ## Stacking
 
@@ -86,11 +86,15 @@ The settings of the separate stacker program (on or off, when it runs, how many 
 
 The longest focal length you will solve at and the storage you can spare for the star index files, what that comes to, and a **background download** that continues where it stopped, pauses during a recording and picks up after a restart. How plate solving works and how to use the button on the picture: [Plate solving](plate-solving.md).
 
-## RAM buffer
+## Advanced
+
+Defaults that rarely need a change, in one row; its line reads the state (*RAM buffer 1024 MB · reconnects at startup*). A change applies when you press its button or leave the field.
+
+### RAM buffer
 
 The size of the RAM buffer that recordings pass through (default 1 GB, at most 70 % of the free memory), how many frames it holds at the current frame size, and whether the stacker is connected. It cannot be changed while a recording runs.
 
-## Startup
+### Startup
 
 *Reconnect camera and mount at startup* (on by default): the service reopens the last camera and mount after a restart. Mount tracking is never switched on automatically.
 
@@ -107,7 +111,11 @@ More, Eclipse holds how the app handles an eclipse of the Sun and the trace to k
 - **The ephemeris needs the site** (More, Site) and the Pi's clock to be right. It is good to about a minute in time and 0.01 degree in position: a gate and a depth, not a measurement of the edge.
 - **Collect a debug trace (recommended, on by default).** When an eclipse becomes possible the app starts a session log by itself (a line a second: what the tracker, the guider, the Moon model, the ephemeris and the darkness rule saw and believed, and a small picture every 5 s) and keeps key frames at full resolution, each with a note, at first contact, when the Moon is carried on, when it is measured again and every 90 s (at most 24). It stops 5 minutes after the eclipse. A session log you started yourself is never stopped by it. **After an eclipse, keep the trace and send it if anything looked wrong**: it is the only record of what the software saw. It is in the `logs` folder of the day on the capture drive (Files, the drive, `logs`, then download the day as a zip); [debugging](../reference/debugging.md#an-eclipse-post-mortem) says what is in it.
 
-## Session log
+## Logs and folder names
+
+One row for the two things that are about records of a session: the session log and the folder names.
+
+### Session log
 
 An opt-in log of what the tracker and guider saw, plus small frames. Useful when reporting a problem. It writes into a `logs` folder on the capture drive and stops at 200 MB. Every guide pulse in it says whether frames were being recorded at that moment (`capturing`) and in which burst. Nothing identifying is logged.
 
@@ -116,6 +124,6 @@ An opt-in log of what the tracker and guider saw, plus small frames. Useful when
 There is no Updates section: RustFlare does not update itself. The installed version is shown at the right of the status bar at the bottom of every screen. See [Updating](updating.md).
 
 
-## Folder names
+### Folder names
 
-More > **Folder names** lists the short tags that go into folder and file names, one per camera and one per optical setup: a recording of Saturn with the ASI533MC Pro on the setup "C11 + Barlow 2x" goes to `saturn_ASI533MC-Pro_C11-Barlow-2x`. The app makes a tag the first time it sees a name (the camera's name without the maker, the setup's name as a short slug) and keeps it. Type another and press Save or Enter: letters, digits and dashes, up to 24, and not one that another camera or setup uses. A rename applies to new folders and files only; the ones already on the drive keep their names.
+More > **Logs and folder names** lists the short tags that go into folder and file names, one per camera and one per optical setup: a recording of Saturn with the ASI533MC Pro on the setup "C11 + Barlow 2x" goes to `saturn_ASI533MC-Pro_C11-Barlow-2x`. The app makes a tag the first time it sees a name (the camera's name without the maker, the setup's name as a short slug) and keeps it. Type another and press Save or Enter: letters, digits and dashes, up to 24, and not one that another camera or setup uses. A rename applies to new folders and files only; the ones already on the drive keep their names.
