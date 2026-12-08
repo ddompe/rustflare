@@ -8012,7 +8012,7 @@ mod calibration_load_and_stop_tests {
         h.call(Command::CaptureStop).await.unwrap();
         // a second Stop is accepted while the buffer is still being written, and refused cleanly once everything is saved
         match h.call(Command::CaptureStop).await {
-            Ok(v) => assert_eq!(v["already_stopped"], true),
+            Ok(v) => assert_eq!(v["waiting"], true),
             Err(e) => assert!(e.contains("nothing is being captured"), "{e}"),
         }
         until(&h, 20.0, "saved", |s| s.capture.state == "idle" && s.capture.stopping.is_none()).await;
