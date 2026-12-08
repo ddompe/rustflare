@@ -51,8 +51,82 @@ pub fn carried_target(pointing: (f64, f64), sun_then: (f64, f64), sun_now: (f64,
     ((pointing.0 + (sun_now.0 - sun_then.0)).rem_euclid(24.0), (pointing.1 + (sun_now.1 - sun_then.1)).clamp(-90.0, 90.0))
 }
 
+/// The biggest pointing offset between the two pier sides that is believed, degrees. A real one is a cone or Dec-zero error of a degree or two;
+/// more is a Sun that was found by hand somewhere else, or a mount that was synced in between.
+pub const MAX_PIER_OFFSET_DEG: f64 = 5.0;
+
+/// How far the mount points from where it was told to after a flip, as it landed (what the next flip adds to its GoTo): the mount's own
+/// coordinates of the Sun centred where it was before, minus the coordinates the GoTo was meant to reach.
+#[derive(Copy, Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PierOffset {
+    pub dra_hours: f64,
+    pub ddec_deg: f64,
+}
+
+/// The offset between where the flip was meant to land (`base`: RA hours, Dec degrees) and where the Sun was found centred (`landed`).
+/// `None` when it is absurd (more than [`MAX_PIER_OFFSET_DEG`] on the sky) or not a number.
+pub fn learn_offset(base: (f64, f64), landed: (f64, f64)) -> Option<PierOffset> {
+    let mut dra = landed.0 - base.0;
+    while dra > 12.0 { dra -= 24.0; }
+    while dra < -12.0 { dra += 24.0; }
+    let ddec = landed.1 - base.1;
+    let on_sky = dra * 15.0 * base.1.to_radians().cos();
+    if !(dra.is_finite() && ddec.is_finite()) || ddec.abs() > MAX_PIER_OFFSET_DEG || on_sky.abs() > MAX_PIER_OFFSET_DEG {
+        return None;
+    }
+    Some(PierOffset { dra_hours: dra, ddec_deg: ddec })
+}
+
+/// The GoTo target with a learned offset added.
+pub fn apply_offset(target: (f64, f64), o: PierOffset) -> (f64, f64) {
+    ((target.0 + o.dra_hours).rem_euclid(24.0), (target.1 + o.ddec_deg).clamp(-90.0, 90.0))
+}
+
+/// Which learned offset a flip uses: the hemisphere (the sign of a cone error reverses with it) and the direction (a flip made past the
+/// meridian, the usual one, or one made before it). `pre_hour_angle_h`: the mount's hour angle when the flip starts.
+pub fn offset_key(latitude_deg: f64, pre_hour_angle_h: f64) -> String {
+    format!("{}_{}", if latitude_deg >= 0.0 { "north" } else { "south" }, if pre_hour_angle_h > 0.0 { "after_meridian" } else { "before_meridian" })
+}
+
+/// A mount that is past its meridian when it is sent to the position it was already at turns over: the firmware puts it on the other side.
+/// Used when the Sun cannot be seen after the flip (the image cannot say), and nothing in the mount's reply is known to say it.
+pub fn expect_turn_over(mount_hour_angle_h: f64) -> bool {
+    mount_hour_angle_h > 0.0
+}
+
+/// True when `sun` is within `tol_px` of the place `target` in the picture.
+pub fn near_target(sun: Vec2, target: Vec2, tol_px: f64) -> bool {
+    (sun - target).len() <= tol_px
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pier_offset_is_what_the_goto_missed_and_is_guarded() {
+        // the owner's flip: sent to Dec -22 28, the Sun was found at -20 43
+        let o = learn_offset((17.0767, -22.4667), (17.0767, -20.725)).unwrap();
+        assert!((o.ddec_deg - 1.7417).abs() < 1e-3 && o.dra_hours.abs() < 1e-9);
+        let t = apply_offset((17.1, -22.4), o);
+        assert!((t.1 + 20.6583).abs() < 1e-3 && (t.0 - 17.1).abs() < 1e-9);
+        assert!(learn_offset((17.0, -22.0), (17.0, -10.0)).is_none(), "12 degrees is a Sun found somewhere else");
+        assert!(learn_offset((17.0, 0.0), (17.5, 0.0)).is_none(), "7.5 degrees of RA");
+        assert!(learn_offset((17.0, 0.0), (f64::NAN, 0.0)).is_none());
+        let w = learn_offset((23.99, 10.0), (0.01, 10.0)).unwrap();
+        assert!((w.dra_hours - 0.02).abs() < 1e-9, "RA wraps over midnight");
+        assert!((apply_offset((23.99, 10.0), w).0 - 0.01).abs() < 1e-9);
+    }
+
+    #[test]
+    fn offsets_are_kept_per_hemisphere_and_direction_and_a_mount_past_its_meridian_turns_over() {
+        assert_ne!(offset_key(45.0, -0.1), offset_key(-33.0, -0.1));
+        assert_ne!(offset_key(45.0, -0.1), offset_key(45.0, 0.1));
+        assert!(expect_turn_over(0.05) && !expect_turn_over(-0.03), "2.7 minutes short of its meridian the mount did not turn over");
+        assert!(near_target(Vec2::new(484.0, 8.0), Vec2::new(540.0, -12.0), 100.0));
+        assert!(!near_target(Vec2::new(1358.0, 1485.0), Vec2::new(540.0, -12.0), 100.0));
+    }
+
     use super::*;
 
     #[test]

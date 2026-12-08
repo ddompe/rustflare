@@ -71,7 +71,7 @@ The **Slew** icon in the rail at the left of the picture (on every tab) opens th
 
 Aim tab > Meridian flip. The panel shows how long until the Sun crosses the meridian (it needs the site set).
 
-**Flip automatically** does it for you. About 5 minutes before the meridian it records where the mount points and where the Sun sits in the picture; about 1 minute after the meridian (or as soon as the mount stops tracking by itself) it:
+**Flip automatically** does it for you. About 5 minutes before the meridian it records where the mount points and where the Sun sits in the picture; about 1 minute after the meridian (or as soon as the mount stops tracking by itself) it flips. Both times are measured from the **mount's own** meridian (its hour angle), not the Sun's: if you frame the limb of a Sun larger than the frame, the mount points minutes away from the Sun's centre, and it is the mount that stops tracking and turns over. The flip:
 
 **Switch it on before the meridian.** It only acts when it recorded the position beforehand. If you switch it on after the Sun has crossed (more than the flip delay past the meridian), it says so and does nothing until the next crossing, because the mount cannot tell which side of the pier it is on: a mount you already flipped by hand would be turned back, and the Sun lost.
 
@@ -81,6 +81,10 @@ Aim tab > Meridian flip. The panel shows how long until the Sun crosses the meri
 4. recalibrates the guider if it was guiding, and goes back to guiding.
 
 The status bar and the **Meridian flip** overlay say which step it is on. Both timings can be changed under the switch. If anything goes wrong the recording is *not* resumed and the status bar says why.
+
+**What it tells you afterwards.** The message and a notice say whether the mount turned over, and what happened to the guiding calibration: turned over (both directions reversed, so guiding works at once), measured again, or unchanged. If the Sun is in view the picture decides whether the mount turned over (the Sun is where the 180-degree rotation says). If the mount did not turn over, the automatic flip tries again 2 minutes later, up to three tries, then raises an error notice (flip by hand; the recording stays stopped). If the Sun is **not in view** 20 seconds after the slew (the mount points more than a field away, a dark frame, cloud), the flip does not wait or act on the old position: it stops, says *the Sun is not in view after the flip: centre it by hand, then press Hold position*, does not resume the recording, and assumes the mount turned over when it was past its meridian (it says "assumed"). The guiding calibration is turned over in that case too, so Hold position works after you centre the Sun by hand.
+
+**It learns the pointing difference between the two pier sides.** A mount sent to the same coordinates after turning over often points a degree or two away (cone and Dec-zero error). When the Sun then stands where it was (the flip centred it, or you did by hand) and stays for 10 seconds, the flip stores the mount's coordinates minus the coordinates it was sent to (per mount, per hemisphere and per direction of flip, in the settings file under `flip_offsets`), adds it to the next flip's Go to, writes the event `flip_offset_learned` and a notice, and shows it in `status.last_flip` (`pier_offset_learned`, `pier_offset_applied`). Differences of more than 5 degrees are ignored (`flip_offset_ignored`). The learned value replaces the old one, so it follows the last flip. Tested on the simulators only; the mount's own pier-side flag is not decoded (the ZWO `:GU#` text is kept in `last_flip.mount_flags_before/after` and in `/api/debug/state` as `mount_flags`).
 
 Without the automatic mode:
 

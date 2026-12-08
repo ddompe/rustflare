@@ -126,6 +126,9 @@ pub trait Mount: Send {
     fn query(&mut self, _what: &str) -> Result<String> { Err(crate::Error::Unsupported("query".into())) }
     /// Why the mount is not tracking, in words, if it can tell (the ZWO mounts can: below the horizon, past the meridian limit...).
     fn why_not_tracking(&mut self) -> Option<String> { None }
+    /// The mount's own status flags as it last reported them, verbatim (a ZWO `:GU#` reply such as `NGM010000211`), for the debug state and the
+    /// flip's log: one of its characters changes when the mount turns over the pier, but which one is not documented, so nothing decides on it.
+    fn raw_flags(&self) -> Option<String> { None }
     /// Moves to the home (zero) position. Moves the mount.
     fn go_home(&mut self) -> Result<()> { Err(crate::Error::Unsupported("go home".into())) }
 
