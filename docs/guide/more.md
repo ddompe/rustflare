@@ -5,7 +5,7 @@
 !!! note "Screenshot"
     The picture is from 2026-11-21. The tab now starts with a *Ready to record?* card, then has these sections, each a line that opens, under four headings. *Before you start (set once)*: Optical setup, Site and clock, Storage, Stacking, Plate solving. *This session*: Eclipse. *Computer*: Power and computer (only where there is something to show) and Advanced. *Help and records*: Guides and glossary, and Logs and folder names. The picture's display settings are no longer here: they are the Display card on the picture. The text below is current.
 
-Settings you change rarely. The section you opened last stays open.
+Settings you change rarely. The section you opened last stays open. Switches and choices apply as soon as you touch them; fields with numbers (the site, the RAM buffer, plate solving) have a **Save** button and say *Saved* when it worked. The phone's Auto-Lock hint is one line in the Ready card until you tap *Got it*, and stays in Guides and glossary.
 
 ## Ready to record?
 

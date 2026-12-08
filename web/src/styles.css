@@ -1372,3 +1372,5 @@ fieldset.locked:disabled { opacity: .55; }
 .sbar-detail { font-weight: 400; opacity: .92; }
 .sbar-msg-actions { display: flex; gap: 1rem; }
 .sbar-msg-actions .link { min-height: 44px; }
+.ready-note { border-top: 1px solid var(--line-soft); margin-top: .25rem; padding-top: .35rem; color: var(--muted); }
+.ready-note button.quiet { min-height: 32px; }

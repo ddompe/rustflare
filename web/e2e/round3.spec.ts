@@ -571,7 +571,7 @@ test.describe('P3c: one name for each thing', () => {
       if (!(await d.evaluate((e) => (e as HTMLDetailsElement).open))) await d.locator('summary').click()
     }
     await open('Advanced')
-    await reasoned('Set buffer')
+    await reasoned(/^Save$/)
     await open('Storage')
     await reasoned('Use this drive')
   })

@@ -19,18 +19,20 @@ function SiteSettings({ status }: { status: Status | null }) {
   const [lat, setLat] = useState(status?.site ? String(status.site.latitude) : '')
   const [lon, setLon] = useState(status?.site ? String(status.site.longitude) : '')
   const { err, busy, run } = useAction()
-  const save = () => run(() => api('PUT', '/site', { latitude: parseFloat(lat), longitude: parseFloat(lon) }))
+  const [saved, setSaved] = useState(false)
+  const save = () => run(async () => { await api('PUT', '/site', { latitude: parseFloat(lat), longitude: parseFloat(lon) }); setSaved(true) })
   const here = () => run(async () => { const p = await locate(); setLat(p.latitude.toFixed(5)); setLon(p.longitude.toFixed(5)) })
   const secure = canLocate()
   const ntp = status?.clock?.ntp_synchronized
   return (
     <div>
-      <Field label="Latitude (degrees, north positive)">{(id) => <input id={id} inputMode="decimal" value={lat} onChange={(e) => setLat(e.target.value)} />}</Field>
-      <Field label="Longitude (degrees, east positive)">{(id) => <input id={id} inputMode="decimal" value={lon} onChange={(e) => setLon(e.target.value)} />}</Field>
+      <Field label="Latitude (degrees, north positive)">{(id) => <input id={id} inputMode="decimal" value={lat} onChange={(e) => { setLat(e.target.value); setSaved(false) }} />}</Field>
+      <Field label="Longitude (degrees, east positive)">{(id) => <input id={id} inputMode="decimal" value={lon} onChange={(e) => { setLon(e.target.value); setSaved(false) }} />}</Field>
       <div className="btnrow tight">
         {secure && <button type="button" onClick={here}>Use this device's location</button>}
-        <button type="button" className="grow" disabled={busy || isNaN(parseFloat(lat)) || isNaN(parseFloat(lon))} onClick={save}>Save site</button>
+        <button type="button" className="grow" disabled={busy || isNaN(parseFloat(lat)) || isNaN(parseFloat(lon))} onClick={save}>Save</button>
       </div>
+      {saved && <p className="hint-text" role="status">Saved</p>}
       {!secure && <p className="hint-text" role="note">Type the coordinates: using this device’s location needs HTTPS, and this page is plain http. See Phone setup in the guide (run <code>sudo rustflare-tls</code> on the Pi).</p>}
       <div className="hint-text">Clock: {ntp === true ? 'synchronised to a time server' : ntp === false ? 'NOT synchronised: the Sun position may be off' : 'unknown'}. The site stays on the Pi and is used for Go to Sun.</div>
       <ErrorLine error={err} />
@@ -59,6 +61,7 @@ function OpticsSettings({ status, openOptics, opticsOpen }: { status: Status | n
 
 function BufferSettings({ status }: { status: Status | null }) {
   const [bufMb, setBufMb] = useState('')
+  const [saved, setSaved] = useState(false)
   const { err, run } = useAction()
   const c = status?.capture
   const cam = status?.camera
@@ -68,10 +71,11 @@ function BufferSettings({ status }: { status: Status | null }) {
   return (
     <div>
       <div className="btnrow tight">
-        <div className="numwrap grow"><input className="num" inputMode="numeric" aria-label="RAM buffer in MB" value={bufMb || String(c?.buffer_mb ?? 1024)} onChange={(e) => setBufMb(e.target.value)} /><span className="unit" aria-hidden="true">MB</span></div>
-        <button type="button" disabled={busy || !bufMb} aria-describedby={busy || !bufMb ? 'why-set-buffer' : undefined} onClick={() => run(async () => { await api('PUT', '/capture/buffer', { mb: parseFloat(bufMb) }); setBufMb('') })}>Set buffer</button>
+        <div className="numwrap grow"><input className="num" inputMode="numeric" aria-label="RAM buffer in MB" value={bufMb || String(c?.buffer_mb ?? 1024)} onChange={(e) => { setBufMb(e.target.value); setSaved(false) }} /><span className="unit" aria-hidden="true">MB</span></div>
+        <button type="button" disabled={busy || !bufMb} aria-describedby={busy || !bufMb ? 'why-set-buffer' : undefined} onClick={() => run(async () => { await api('PUT', '/capture/buffer', { mb: parseFloat(bufMb) }); setBufMb(''); setSaved(true) })}>Save</button>
       </div>
-      {(busy || !bufMb) && <p className="hint-text gate-why" id="why-set-buffer" role="note">{busy ? 'Set buffer is off while a recording runs.' : 'Set buffer is off until you type a new size in MB.'}</p>}
+      {(busy || !bufMb) && <p className="hint-text gate-why" id="why-set-buffer" role="note">{busy ? 'Save is off while a recording runs.' : 'Save is off until you type a new size in MB.'}</p>}
+      {saved && <p className="hint-text" role="status">Saved</p>}
       <p className="hint-text">
         Frames are captured into memory and written to storage in the background. {c?.ram_available_mb ? `${c.ram_available_mb} MB of RAM free; the buffer is capped to 70% of that. ` : ''}
         {bufFrames > 0 && `Holds ≈ ${bufFrames} frames at the current size.`}
@@ -118,13 +122,7 @@ export function MoreTab({ status, focus, openFiles, openOptics, opticsOpen, open
   )
   return (
     <>
-      {!lockSeen && (
-        <div className="needs" role="note">
-          At the telescope: set the phone's Auto-Lock to Never (Settings, Display and Brightness) for the session, and use Share, Add to Home Screen for a full-screen app.
-          <div className="btnrow tight"><button type="button" className="grow" onClick={() => setLockSeen(true)}>Got it</button></div>
-        </div>
-      )}
-      <ReadyCard status={status} storage={storage} open={setOpen} />
+      <ReadyCard status={status} storage={storage} open={setOpen} extra={!lockSeen && <div className="ready-note" role="note">At the telescope: set the phone's Auto-Lock to Never for the session. <button type="button" className="quiet" onClick={() => setLockSeen(true)}>Got it</button></div>} />
       <h2 className="more-group">Before you start (set once)</h2>
       {item('optics', 'Optical setup', (o?.setup?.active ? `${o.setup.active}${o.setup.modified ? ' (modified)' : ''} · ` : '') + (o && differs(o) ? `size check suggests ${o.suggested_multiplier!.toFixed(2)}× (entered ${o.focal_multiplier}×)` : mismatch ? 'check radius' : o?.focal_length_mm ? `${o.focal_length_mm}${o.focal_multiplier !== 1 ? ` × ${o.focal_multiplier}` : ''} mm${o.scale_arcsec_per_px ? ` · ${o.scale_arcsec_per_px.toFixed(2)}″/px` : ''}` : 'not set'), <OpticsSettings status={status} openOptics={openOptics} opticsOpen={opticsOpen} />)}
       {item('site', 'Site and clock', status?.site ? `${status.site.latitude.toFixed(2)}°, ${status.site.longitude.toFixed(2)}°` : 'not set', <SiteSettings status={status} />)}
@@ -135,9 +133,9 @@ export function MoreTab({ status, focus, openFiles, openOptics, opticsOpen, open
       {item('eclipse', 'Eclipse', `${status?.eclipse_settings?.mode ?? 'auto'}${status?.eclipse ? ' · eclipse now' : ''}${status?.eclipse_settings?.trace_running ? ' · tracing' : ''}`, <EclipseSettings status={status} />)}
       <h2 className="more-group">Computer</h2>
       {(pw?.battery || pw?.pi || pw?.can_sleep || pw?.has_lid) && item('power', 'Power and computer', pw.battery ? `battery ${Math.round(pw.battery.percent)}%${pw.battery.charging || pw.battery.on_ac ? ' · mains' : ''}` : pw.pi?.undervoltage_now ? 'under-voltage' : pw.pi?.input_v != null ? `${pw.pi.input_v.toFixed(2)} V` : pw.awake_held ? 'keeping awake' : '', <PowerSettings status={status} />)}
-      {item('advanced', 'Advanced', `RAM buffer ${status?.capture ? `${status.capture.buffer_mb} MB` : 'automatic'} · ${status?.startup.enabled ?? true ? 'reconnects at startup' : 'manual startup'}`, <div><p className="hint-text">Defaults that rarely need a change. A change applies when you press its button or leave the field.</p><h2 className="subhead">RAM buffer</h2><BufferSettings status={status} /><h2 className="subhead">Startup</h2><Startup status={status} /></div>)}
+      {item('advanced', 'Advanced', `RAM buffer ${status?.capture ? `${status.capture.buffer_mb} MB` : 'automatic'} · ${status?.startup.enabled ?? true ? 'reconnects at startup' : 'manual startup'}`, <div><p className="hint-text">Defaults that rarely need a change. A change applies when you press Save or leave the field.</p><h2 className="subhead">RAM buffer</h2><BufferSettings status={status} /><h2 className="subhead">Startup</h2><Startup status={status} /></div>)}
       <h2 className="more-group">Help and records</h2>
-      {item('guides', 'Guides and glossary', 'tours and the glossary', <div><p className="hint-text">Short tours that light up the control being explained, in order of complexity, and a glossary of the words the app uses. The ? in the header opens the same list.</p><button type="button" className="wide" onClick={openGuides}>Open the guides</button></div>)}
+      {item('guides', 'Guides and glossary', 'tours and the glossary', <div><p className="hint-text">At the telescope: set the phone's Auto-Lock to Never (Settings, Display and Brightness) for the session, and use Share, Add to Home Screen for a full-screen app.</p><p className="hint-text">Short tours that light up the control being explained, in order of complexity, and a glossary of the words the app uses. The ? in the header opens the same list.</p><button type="button" className="wide" onClick={openGuides}>Open the guides</button></div>)}
       {item('foldernames', 'Logs and folder names', `${status?.session_log?.enabled ? 'log recording' : 'log off'} · tags in the names`, <div><h2 className="subhead">Session log</h2><SessionLog status={status} /><h2 className="subhead">Folder names</h2><FolderTags /></div>)}
     </>
   )
