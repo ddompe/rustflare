@@ -35,7 +35,7 @@ With a number of repeats or cycles set (or a single recording), the Record tab s
 
 ## Pause, resume and stop
 
-While a sequence or lane recording runs, **Pause** (on this tab, and on the bar under the picture on the other tabs) stops writing and remembers what was left: the cycles or bursts not yet done. **Resume recording** carries on with them in new files in the same style, named `…-resumed`. **Discard** forgets the paused recording. **Stop recording** ends it for good.
+While a sequence or lane recording runs, **Pause** (on this tab, and on the bar under the picture on the other tabs) stops writing and remembers what was left: the cycles or bursts not yet done. **Resume recording** carries on with them in new files in the same style, named `…-resumed`. **Discard** forgets the paused recording. **Stop recording** ends it for good. Stop also works while the last frames are still being written to the drive or the last stacks are running: nothing is cancelled and no frame is discarded, no new burst starts, and the screen says what it is waiting for until the recording is safe.
 
 The automatic [meridian flip](aim.md#meridian-flip) pauses a running recording the same way and resumes it by itself after a clean flip (files named `…-after-flip`).
 

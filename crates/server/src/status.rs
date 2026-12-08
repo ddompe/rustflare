@@ -115,7 +115,7 @@ pub struct PointingStatus {
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct Notice {
     pub id: u64,
-    /// `error` (data may be lost) or `warning` (something did not go as asked, nothing is lost).
+    /// `error` (data may be lost), `warning` (something did not go as asked, nothing is lost) or `info` (good news worth a line).
     pub level: &'static str,
     pub text: String,
     pub at: String,
@@ -224,6 +224,19 @@ pub struct CaptureStatus {
     pub home_when_done: bool,
     /// Direct writes (O_DIRECT) for recordings: the setting, and whether the last recording used them.
     pub direct_io: DirectIoStatus,
+    /// Stop was pressed while the buffer was still being written or stacks were still running: nothing is cancelled and no new burst starts;
+    /// this says what is being waited for. Null otherwise (cleared when both counts reach 0).
+    pub stopping: Option<StoppingStatus>,
+}
+
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct StoppingStatus {
+    /// Frames still queued for the disk (null when no buffer is known).
+    pub writing_frames: Option<usize>,
+    /// Bursts still being stacked.
+    pub stacks_pending: usize,
+    /// Seconds since Stop was pressed.
+    pub since_s: f64,
 }
 
 #[derive(Clone, Serialize, Default, schemars::JsonSchema)]
@@ -527,6 +540,8 @@ pub struct FlatsStatus {
     pub name: Option<String>,
     /// What differs between the settings the flat was taken with and the camera's now (empty when it fits or when not known).
     pub differs: Vec<&'static str>,
+    /// The saved flat could not be read (the drive is away) and is tried again: why. Null when there is nothing pending.
+    pub load_error: Option<String>,
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -595,6 +610,8 @@ pub struct DarksStatus {
     pub matches_camera: bool,
     /// What differs between the settings the dark was taken with and the camera's now: camera, region, bit depth, gain, offset, exposure, temperature.
     pub differs: Vec<&'static str>,
+    /// The saved dark could not be read (the drive is away) and is tried again: why. Null when there is nothing pending.
+    pub load_error: Option<String>,
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -731,13 +748,13 @@ impl Default for Status {
             session_log: SessionLogStatus { lost_frames: true, lost_saved: 0, enabled: false, lines: 0, frames: 0, bytes: 0, file: None },
             roi: None,
             perf: PerfStatus::default(),
-            darks: DarksStatus { available: false, applied: false, name: None, exposure_us: None, gain: None, matches_camera: false, differs: vec![] },
+            darks: DarksStatus { available: false, applied: false, name: None, exposure_us: None, gain: None, matches_camera: false, differs: vec![], load_error: None },
             coronagraph: CoronagraphStatus { enabled: false, scale: 1.03 },
             focus: FocusStatus::default(),
             colour: ColourStatus { mode: "auto", r: 1.0, b: 1.0, applied: [1.0; 3] },
             profile: "sun_ha",
             guide_params: GuideParamsStatus { window_s: 10.0, deadband_px: 3.0, gain: 0.7, speed: 0.2, fast_speed: 0.8, fast_above_px: 20.0, pause_while_recording: false },
-            flats: FlatsStatus { available: false, applied: false, name: None, differs: vec![] },
+            flats: FlatsStatus { available: false, applied: false, name: None, differs: vec![], load_error: None },
             site: None,
             sky_sun: None,
             target: None,
@@ -760,7 +777,7 @@ impl Default for Status {
             eclipse: None,
             tracking: None,
             guiding: GuidingStatus { state: "off", calibration: None, calibration_from: None, target: None, error_px: None, held: false, dead_reckoning: false, pulses_capturing: 0, pulses_between: 0, pulses_held: 0, pulses_forced: 0, correction_held: false, last_forced: None },
-            capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, home_when_done: false, direct_io: DirectIoStatus::default() },
+            capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, home_when_done: false, direct_io: DirectIoStatus::default(), stopping: None },
             after_burst: AfterBurstStatus::default(),
             notices: Vec::new(),
             error: None,
