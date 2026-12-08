@@ -18,7 +18,7 @@ export function ReadyCard({ status, storage: data, open, extra }: { status: Stat
 
   checks.push(o?.setup?.active
     ? { id: 'optics', label: 'Optical setup', state: `${o.setup.active}${o.setup.modified ? ' (modified)' : ''}`, tone: 'ok' }
-    : o?.focal_length_mm ? { id: 'optics', label: 'Optical setup', state: `${o.focal_length_mm} mm, not saved under a name`, tone: 'ok' }
+    : o?.focal_length_mm ? { id: 'optics', label: 'Optical setup', state: `${o.focal_length_mm} mm, no setup name`, tone: 'ok' }
     : { id: 'optics', label: 'Optical setup', state: 'not set', tone: 'warn' })
 
   const ntp = status?.clock?.ntp_synchronized

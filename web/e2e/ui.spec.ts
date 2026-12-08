@@ -152,7 +152,12 @@ test('flats and darks are one row in the Camera tab that opens a sheet with the 
   await expect(dlg.getByRole('button', { name: /Capture darks/ })).toBeVisible()
   // a dark taken now is listed with a match tag and is the automatic pick
   await post(page, '/capture/darks', { frames: 3 })
-  await expect(dlg.getByText('Matches').first()).toBeVisible({ timeout: 60_000 })
+  // the sheet closes while darks are taken (the picture is needed free): open it again when they are done
+  await expect.poll(async () => (await (await page.request.get('/api/status')).json()).darks.available, { timeout: 60_000 }).toBe(true)
+  await expect.poll(async () => (await (await page.request.get('/api/status')).json()).capture.state, { timeout: 60_000 }).toBe('idle')
+  if ((await dlg.count()) === 0) await row.getByRole('button', { name: 'Manage' }).click()
+  await dlg.getByRole('radio', { name: 'Darks' }).click()
+  await expect(dlg.getByText('Matches').first()).toBeVisible({ timeout: 15_000 })
   await expect(dlg.getByText('Automatic pick')).toBeVisible()
   const lib = await (await page.request.get('/api/calibration')).json()
   expect(lib.dark.match).toBe('exact')
