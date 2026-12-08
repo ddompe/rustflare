@@ -27,7 +27,7 @@ In *Stack only* and *Best frames + stack*, a burst's frames wait in the ring whi
 ## It is never quiet when it cannot do what you asked
 
 - **The stacker is not running** and you choose *Stack only* or *Best frames + stack*: the choice is refused with the reason, and a recording that would depend on it is not started. With *Video and stack* the recording starts, writes video, and says so.
-- **A burst is too big for the RAM buffer** to hold while it is stacked: it is recorded as video, with a notice saying why. Raise the buffer in More > RAM buffer, or shorten the burst.
+- **A burst is too big for the RAM buffer** to hold while it is stacked: it is recorded as video, with a notice saying why. Raise the buffer in More > Advanced, or shorten the burst.
 - **A stack might not finish before the camera overwrites the burst**: the recorder plans each stack at its measured time multiplied by a **safety margin** (default 2, range 1 to 5, under *Safety margin*). If a stack is not going to make it, that burst's video is written instead and a notice says so. A larger margin gives up sooner.
 - **The stacker stops or fails** in the middle of a recording, or a stack fails for any reason: every burst waiting for it is written as video, and the rest of the recording is video.
 

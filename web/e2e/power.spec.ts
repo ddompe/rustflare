@@ -34,7 +34,7 @@ test('a machine with no battery, no sleep and no Pi supply has no Power section'
   await sim(page, { can_sleep: false, has_lid: false })
   await page.goto('/')
   await page.getByRole('tab', { name: /^More/ }).click()
-  await expect(page.locator('details.disc > summary .disc-title', { hasText: /^RAM buffer$/ })).toBeVisible()
+  await expect(page.locator('details.disc > summary .disc-title', { hasText: /^Advanced$/ })).toBeVisible()
   await expect(summaryOf(page, 'Power and computer')).toHaveCount(0)
 })
 

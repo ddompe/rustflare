@@ -144,7 +144,7 @@ export function App() {
       </header>
       <section className="view" aria-label="Live view" data-tour="picture">
         <div className="live-slot">
-          <LiveView full={full} status={status} display={display} setDisplay={setDisplay} anchorPick={anchorPick} onPicked={() => setAnchorPick(false)} onDisplay={() => openMore('display')} region={region} />
+          <LiveView full={full} status={status} display={display} setDisplay={setDisplay} resetDisplay={resetDisplay} anchorPick={anchorPick} onPicked={() => setAnchorPick(false)} region={region} />
         </div>
         <StatusStrip status={status} goto={goto} onStop={stopCapture} hideRec={tab === 'record'} clockOpen={clockOpen && tab === 'aim'} hide={tab === 'aim' ? ['sun'] : []} saved={saved} onSavedOpen={() => { openFiles(saved?.dir ?? ''); }} onSavedDismiss={dismissSaved} setup={tab !== 'camera' ? <SetupStrip status={status} onStep={onSetupStep} variant="pill" /> : undefined} />
       </section>
@@ -185,7 +185,7 @@ export function App() {
         {!region.active && tab === 'aim' && <AimTab status={status} next={() => goto('track')} openMore={openMore} focus={aimFocus} onClockOpen={setClockOpen} />}
         {!region.active && tab === 'track' && <TrackTab status={status} anchorPick={anchorPick} setAnchorPick={setAnchorPick} goto={() => goto('aim')} next={() => goto('record')} toCamera={() => setTab('camera')} />}
         {!region.active && tab === 'record' && <RecordTab status={status} goto={(_t, f) => openMore(f)} openFiles={openFiles} saved={saved} dismissSaved={dismissSaved} toCamera={() => setTab('camera')} />}
-        {!region.active && tab === 'more' && <MoreTab status={status} display={display} setDisplay={setDisplay} resetDisplay={resetDisplay} focus={focus} openFiles={openFiles} openOptics={() => setOpticsOpen(true)} opticsOpen={opticsOpen} openGuides={() => setGuide('menu')} />}
+        {!region.active && tab === 'more' && <MoreTab status={status} focus={focus} openFiles={openFiles} openOptics={() => setOpticsOpen(true)} opticsOpen={opticsOpen} openGuides={() => setGuide('menu')} />}
       </main>
       <StatusBar status={status} connected={connected} />
       {full && status && status.capture.state !== 'idle' && (

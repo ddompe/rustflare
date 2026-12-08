@@ -9,7 +9,7 @@ RustFlare runs on a Raspberry Pi, and equally on an **x86-64 Linux computer**: a
 
 **Debian 12 or newer, Ubuntu 22.04 or newer** (and Raspberry Pi OS Bookworm or newer for a Pi): any Debian-family system with glibc 2.35 or later. The packages are for **amd64** (a normal PC) and **arm64** (a Pi and other 64-bit ARM boards). Another distribution (Fedora, Arch) has no package: build from source ([development guide](../project/development.md)).
 
-A mini PC or a laptop is a stronger observatory computer than a Pi: real USB 3 ports, a fast internal drive, more memory. The RAM buffer is set in *More, RAM buffer* (the default is 1 GB, capped at 70 percent of the free memory); with 16 GB, 4 to 8 GB is comfortable.
+A mini PC or a laptop is a stronger observatory computer than a Pi: real USB 3 ports, a fast internal drive, more memory. The RAM buffer is set in *More, Advanced* (the default is 1 GB, capped at 70 percent of the free memory); with 16 GB, 4 to 8 GB is comfortable.
 
 ## Install
 

@@ -94,7 +94,7 @@ Progress is in `/var/lib/rustflare/stack-status.json` (state, what it is working
 
 ## Telemetry: how it behaves next to a recording
 
-The stacker keeps a record of its own behaviour so you can review later how it coexisted with a real recording. It is on by default (`"telemetry": false` in `stack.json` turns it off) and written as JSON lines to `/var/lib/rustflare/logs/<date>/stack.jsonl`, next to the recorder's logs (same size and age limits; the debug API serves them: *More > Session log* and [Debugging](../reference/debugging.md)):
+The stacker keeps a record of its own behaviour so you can review later how it coexisted with a real recording. It is on by default (`"telemetry": false` in `stack.json` turns it off) and written as JSON lines to `/var/lib/rustflare/logs/<date>/stack.jsonl`, next to the recorder's logs (same size and age limits; the debug API serves them: *More > Logs and folder names* and [Debugging](../reference/debugging.md)):
 
 - **start:** the limits it was given (cgroup `cpu.max`, `cpu.weight`, memory limit, the cores it may run on, nice value, systemd's CPU quota, I/O class and weight), and the config.
 - **state:** every change between idle, working and paused, with the reason and what the recorder was doing at that moment.
