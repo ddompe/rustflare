@@ -1775,6 +1775,8 @@ test('More starts with a Ready to record card: one state per line, a tap opens i
   const d = page.locator('details.disc', { has: page.locator('.disc-title', { hasText: /^Storage$/ }) })
   await expect(d).toHaveJSProperty('open', true)
   await expect(d.locator('.disc-sum')).toContainText('free')
+})
+
 test('the Record tab opens with what Start will record and one row per decision, each opening a sheet with only its fields; idle, it fits a tablet without scrolling', async ({ page }) => {
   await page.setViewportSize({ width: 1180, height: 820 })
   await page.goto('/')
