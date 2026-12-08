@@ -47,7 +47,7 @@ Same syntax as the USB serial protocol: `:` + command + `#`. Replies are shown a
 | `:GV#` | `1.8.8#` | firmware version |
 | `:GMA#` | `<12 hex digits>#` | the mount's Bluetooth address |
 | `:GBu#` | `0#` | unknown (possibly buzzer) |
-| `:GMGE#` | `<lat>&<lon>#` | stored site: `±dd*mm:ss&±ddd*mm:ss`; longitude is **west-positive** (LX200 style). **Read by the driver; reply format not yet confirmed on a real AM3: run `/api/debug/mount-query?what=GMGE` and record it here.** |
+| `:GMGE#` | `<lat>&<lon>#` | stored site: `±dd*mm:ss&±ddd*mm:ss`; longitude is **west-positive** (LX200 style). **Read by the driver. Confirmed on a real AM3 (firmware 1.8.8, 2026-12-08): the reply was `+09*55:28&+084*08:58` for a site at 9.924 N, 84.149 W, and the app showed "matches" against the Pi's place (difference 0.0001 degree). `:GMTI#` answered `12/08/26&10:08:33&+06:00` for local time 10:08 at UTC-6.** |
 | `:GMTI#` | `MM/DD/YY&hh:mm:ss&±hh:mm#` | stored local date, time and UTC offset (**sign inverted**: a site at UTC−6 was sent as `+06:00`) |
 | `:GAST#` | `<date&time&offset>#<RA&Dec>#<flags>#` | **everything in one reply**, polled once a second by the app (see §5) |
 | `:GU#` | `<flags>#` | status flags only (e.g. `NGM010400281#`) |
