@@ -472,8 +472,8 @@
   "method": "POST",
   "path": "/api/capture/stop",
   "tag": "session",
-  "summary": "Also forgets a paused recording",
-  "description": "also forgets a paused recording"
+  "summary": "Also forgets a paused recording; works while the buffer is written or stacks run",
+  "description": "Stops a recording and forgets a paused one or a scheduled resume. While the RAM buffer is still being written or stacks are running it cancels nothing and discards no frame: no new burst starts, and `capture.stopping` ({writing_frames, stacks_pending, since_s}) says what is awaited until both reach 0. Answers `{\"already_stopped\":true,\"waiting\":true,...}` on a repeat; an error when nothing is capturing, writing or stacking"
  },
  {
   "method": "POST",

@@ -541,6 +541,17 @@
               "null"
             ]
           },
+          "stopping": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoppingStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Stop was pressed while the buffer was still being written or stacks were still running: nothing is cancelled and no new burst starts; this says what is being waited for. Null otherwise (cleared when both counts reach 0)."
+          },
           "total": {
             "format": "uint32",
             "minimum": 0.0,
@@ -803,6 +814,13 @@
               "null"
             ]
           },
+          "load_error": {
+            "description": "The saved dark could not be read (the drive is away) and is tried again: why. Null when there is nothing pending.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "matches_camera": {
             "description": "The camera's current exposure and gain equal the ones the dark was taken at (otherwise it does not help).",
             "type": "boolean"
@@ -1007,6 +1025,13 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "load_error": {
+            "description": "The saved flat could not be read (the drive is away) and is tried again: why. Null when there is nothing pending.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "name": {
             "type": [
@@ -1656,7 +1681,7 @@
             "type": "integer"
           },
           "level": {
-            "description": "`error` (data may be lost) or `warning` (something did not go as asked, nothing is lost).",
+            "description": "`error` (data may be lost), `warning` (something did not go as asked, nothing is lost) or `info` (good news worth a line).",
             "type": "string"
           },
           "text": {
@@ -3080,6 +3105,35 @@
         "title": "Status",
         "type": "object"
       },
+      "StoppingStatus": {
+        "properties": {
+          "since_s": {
+            "description": "Seconds since Stop was pressed.",
+            "format": "double",
+            "type": "number"
+          },
+          "stacks_pending": {
+            "description": "Bursts still being stacked.",
+            "format": "uint",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "writing_frames": {
+            "description": "Frames still queued for the disk (null when no buffer is known).",
+            "format": "uint",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "since_s",
+          "stacks_pending"
+        ],
+        "type": "object"
+      },
       "SunLocation": {
         "description": "Where the Sun is in a frame, independent of any running tracker (for centring aids).",
         "properties": {
@@ -4169,7 +4223,7 @@
     },
     "/api/capture/stop": {
       "post": {
-        "description": "also forgets a paused recording",
+        "description": "Stops a recording and forgets a paused one or a scheduled resume. While the RAM buffer is still being written or stacks are running it cancels nothing and discards no frame: no new burst starts, and `capture.stopping` ({writing_frames, stacks_pending, since_s}) says what is awaited until both reach 0. Answers `{\"already_stopped\":true,\"waiting\":true,...}` on a repeat; an error when nothing is capturing, writing or stacking",
         "operationId": "post_api_capture_stop",
         "requestBody": {
           "content": {
@@ -4202,7 +4256,7 @@
             "description": "Refused: the reason is in `error`."
           }
         },
-        "summary": "Also forgets a paused recording",
+        "summary": "Also forgets a paused recording; works while the buffer is written or stacks run",
         "tags": [
           "session"
         ],

@@ -115,7 +115,7 @@ export interface Status {
   seq: number
 }
 /** Something to know about, shown until dismissed. */
-export interface Notice { id: number; level: 'error' | 'warning'; text: string; at: string; acked: boolean }
+export interface Notice { id: number; level: 'error' | 'warning' | 'info'; text: string; at: string; acked: boolean }
 export type AfterMode = 'video' | 'video_stack' | 'stack_only' | 'best_frames'
 /** What happens after each burst, and whether the stacker is there to do it. */
 export interface AfterBurst { mode: AfterMode; stack_keep_percent: number; raw_keep_percent: number; margin: number; stacker_connected: boolean; stacking: number; stacked: number; last: string | null; stack_s_per_frame: number }

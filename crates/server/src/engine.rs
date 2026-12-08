@@ -821,6 +821,15 @@ pub struct Engine {
     /// The user's choice of direct writes (saved); whether it is in use is decided per recording against the drive.
     direct_io: bool,
     stack_jobs: std::collections::HashMap<u64, StackJob>,
+    /// Saved masters that could not be read (the drive was away) and are tried again, and the camera whose masters are loaded.
+    pending_cal: Vec<PendingCal>,
+    pending_cal_at: Instant,
+    cal_camera: Option<String>,
+    /// When each "stacks made without a dark/flat" warning was last raised (once per 10 minutes per reason), and whether the "library has none" note was given.
+    uncalibrated_warned: std::collections::HashMap<String, Instant>,
+    no_library_noted: bool,
+    /// Stop was pressed while the buffer was still draining or stacks were running: when, and whether it is reported done.
+    stopping_since: Option<Instant>,
     job_no: u64,
     sink_counter: u64,
     ring_sent: Option<u64>,
@@ -1065,6 +1074,12 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         direct_io: crate::config::read(storage.config_file()).get("direct_io").and_then(|v| v.as_bool()).unwrap_or(false),
         after: AfterBurst::load(&crate::config::read(storage.config_file()).get("after_burst").cloned().unwrap_or(Value::Null)),
         stack_jobs: Default::default(),
+        pending_cal: Vec::new(),
+        pending_cal_at: Instant::now(),
+        cal_camera: None,
+        uncalibrated_warned: Default::default(),
+        no_library_noted: false,
+        stopping_since: None,
         job_no: 0,
         sink_counter: 0,
         ring_sent: None,
@@ -1183,6 +1198,8 @@ impl Engine {
         loop {
             self.poll_sink();
             self.poll_stack();
+            self.retry_calibration();
+            self.step_stopping();
             self.auto_connect_tick();
             self.poll_mount();
             self.poll_focuser();
@@ -1856,8 +1873,8 @@ impl Engine {
                 (Some(t), Some(n)) => crate::calkey::differences(t, n, crate::calkey::Kind::Flat),
                 _ => Vec::new(),
             };
-            self.status.darks = DarksStatus { available: s.dark.is_some(), applied: s.dark_enabled && s.dark.is_some(), name: s.dark_name.clone(), exposure_us: s.dark_exposure_us, gain: s.dark_gain, matches_camera: dark_differs.is_empty(), differs: dark_differs };
-            self.status.flats = FlatsStatus { available: s.field.is_some(), applied: s.enabled && s.field.is_some(), name: s.name.clone(), differs: flat_differs };
+            self.status.darks = DarksStatus { available: s.dark.is_some(), applied: s.dark_enabled && s.dark.is_some(), name: s.dark_name.clone(), exposure_us: s.dark_exposure_us, gain: s.dark_gain, matches_camera: dark_differs.is_empty(), differs: dark_differs, load_error: self.pending_cal.iter().find(|p| p.kind == "dark").map(|p| p.why.clone()) };
+            self.status.flats = FlatsStatus { available: s.field.is_some(), applied: s.enabled && s.field.is_some(), name: s.name.clone(), differs: flat_differs, load_error: self.pending_cal.iter().find(|p| p.kind == "flat").map(|p| p.why.clone()) };
         }
         let gp = self.guide_params;
         self.status.guide_params = GuideParamsStatus { window_s: gp.window.as_secs_f64(), deadband_px: gp.deadband_px, gain: gp.gain, speed: gp.speed, fast_speed: gp.fast_speed, fast_above_px: gp.fast_above_px, pause_while_recording: self.pause_guide_while_recording };
@@ -3391,13 +3408,55 @@ impl Engine {
                 self.resume_after_flip = None;
                 self.resume_at = None;
                 if matches!(self.job, Job::Idle) {
-                    return Err("nothing is being captured".into());
+                    // nothing is capturing, but the buffer may still be written or stacks running: Stop then means "no new bursts" (cancelled
+                    // above) and the engine reports what it waits for; nothing is discarded
+                    if self.draining.is_none() && self.stack_jobs.is_empty() {
+                        return Err("nothing is being captured".into());
+                    }
+                    let first = self.stopping_since.is_none();
+                    self.begin_stopping();
+                    return Ok(json!({ "already_stopped": !first, "waiting": true, "writing_frames": self.draining.as_ref().map(|d| d.queued()), "stacks_pending": self.stack_jobs.len() }));
                 }
                 self.last_capture = None;
                 self.resume_after_flip = None;
                 self.abort_job("stopped by user");
+                self.begin_stopping();
                 Ok(json!({}))
             }
+        }
+    }
+
+    /// Stop was pressed (or a recording was stopped) with frames still queued for the disk or stacks still running: start reporting `capture.stopping`.
+    fn begin_stopping(&mut self) {
+        let queued = self.draining.as_ref().map(|d| d.queued());
+        if queued.unwrap_or(0) == 0 && self.stack_jobs.is_empty() {
+            return;
+        }
+        if self.stopping_since.is_none() {
+            self.stopping_since = Some(Instant::now());
+            self.event("capture_stop_waiting", json!({ "writing_frames": queued, "stacks_pending": self.stack_jobs.len() }));
+        }
+        self.step_stopping();
+    }
+
+    /// Keeps `capture.stopping` up to date and ends it when the buffer is written and the stacks are done (or when something new has started).
+    fn step_stopping(&mut self) {
+        let Some(since) = self.stopping_since else { return };
+        let queued = self.draining.as_ref().map(|d| d.queued());
+        let stacks = self.stack_jobs.len();
+        let done = self.draining.is_none() && stacks == 0;
+        if done || !matches!(self.job, Job::Idle) {
+            self.stopping_since = None;
+            self.status.capture.stopping = None;
+            if done {
+                self.event("capture_stopped_after_drain", json!({ "waited_s": since.elapsed().as_secs_f64() }));
+            }
+            self.publish();
+            return;
+        }
+        self.status.capture.stopping = Some(crate::status::StoppingStatus { writing_frames: queued, stacks_pending: stacks, since_s: since.elapsed().as_secs_f64() });
+        if self.last_publish.elapsed() >= Duration::from_millis(200) {
+            self.publish();
         }
     }
 
@@ -6438,11 +6497,13 @@ impl Engine {
     }
 
     /// Loads the flat and dark remembered for the camera that was just opened, and none of another camera's. A master saved before there was
-    /// one per camera is taken over only when its note says it was made with this camera.
+    /// one per camera is taken over only when its note says it was made with this camera. A live master is cleared only when the camera is a
+    /// different one and is otherwise kept until a saved one has loaded in its place; a saved master that cannot be read (the drive is away) is
+    /// remembered and tried again (`retry_calibration`).
     fn load_calibration_for_camera(&mut self) {
         let Some(cs) = self.status.camera.as_ref() else { return };
         let (key, name) = (format!("{}/{}", cs.driver, cs.id), cs.name.clone());
-        {
+        if self.cal_camera.as_deref() != Some(key.as_str()) {
             let mut s = self.flat.lock().unwrap();
             s.field = None;
             s.name = None;
@@ -6450,6 +6511,9 @@ impl Engine {
             s.dark_name = None;
             s.dark_exposure_us = None;
             s.dark_gain = None;
+            drop(s);
+            self.pending_cal.clear();
+            self.cal_camera = Some(key.clone());
         }
         let cfg = crate::config::read(self.storage.config_file());
         let saved = cfg.get("calibration").and_then(|c| c.get(&key)).cloned();
@@ -6463,20 +6527,73 @@ impl Engine {
                 },
             };
             let Some(rel) = entry.get("master").and_then(|v| v.as_str()) else { continue };
-            let enabled = entry.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true);
-            let res = if kind == "flat" {
-                load_flat(&self.storage, &self.flat, rel, enabled)
-            } else {
-                load_dark(&self.storage, &self.flat, rel, enabled, entry.get("exposure_us").and_then(|v| v.as_f64()), entry.get("gain").and_then(|v| v.as_f64()))
+            let p = PendingCal {
+                kind: if kind == "flat" { "flat" } else { "dark" },
+                rel: rel.to_string(),
+                enabled: entry.get("enabled").and_then(|v| v.as_bool()).unwrap_or(true),
+                exposure_us: entry.get("exposure_us").and_then(|v| v.as_f64()),
+                gain: entry.get("gain").and_then(|v| v.as_f64()),
+                why: String::new(),
             };
-            match res {
-                Ok(()) => log::info!("{kind}: loaded {rel} for {key}"),
-                Err(e) => log::warn!("{kind}: cannot load {rel}: {e}"),
-            }
+            self.try_load_master(p, &key);
         }
         if migrated {
             self.save_flat_choice();
         }
+    }
+
+    /// Loads one saved master; on failure it is remembered for a retry and the owner is told (once per master and reason), on success any
+    /// earlier failure is cleared and the owner told it loaded.
+    fn try_load_master(&mut self, mut p: PendingCal, key: &str) {
+        let res = if p.kind == "flat" {
+            load_flat(&self.storage, &self.flat, &p.rel, p.enabled)
+        } else {
+            load_dark(&self.storage, &self.flat, &p.rel, p.enabled, p.exposure_us, p.gain)
+        };
+        let label = p.kind;
+        let was = self.pending_cal.iter().position(|q| q.kind == p.kind);
+        match res {
+            Ok(()) => {
+                log::info!("{label}: loaded {} for {key}", p.rel);
+                if let Some(i) = was {
+                    self.pending_cal.remove(i);
+                    self.notice("info", format!("Your {label} was loaded: {}.", p.rel));
+                    self.event("calibration_loaded", json!({ "kind": label, "master": p.rel, "camera": key }));
+                }
+            }
+            Err(e) => {
+                p.why = e;
+                // a live master of this kind that is the one named is not missing anything
+                let live_same = { let s = self.flat.lock().unwrap(); if p.kind == "flat" { s.name.as_deref() == Some(p.rel.as_str()) } else { s.dark_name.as_deref() == Some(p.rel.as_str()) } };
+                if live_same {
+                    if let Some(i) = was { self.pending_cal.remove(i); }
+                    return;
+                }
+                let told = was.map_or(false, |i| self.pending_cal[i].rel == p.rel && self.pending_cal[i].why == p.why);
+                if let Some(i) = was { self.pending_cal.remove(i); }
+                if !told {
+                    log::warn!("{label}: cannot load {}: {}", p.rel, p.why);
+                    self.notice("warning", format!("Your {label} could not be loaded: {}. It is retried when the drive is back.", p.why));
+                    self.event("calibration_load_failed", json!({ "kind": label, "master": p.rel, "camera": key, "why": p.why }));
+                }
+                self.pending_cal.push(p);
+            }
+        }
+    }
+
+    /// Tries the saved masters that could not be read again, every 5 seconds while any is pending (a stat of a missing file is cheap), so a drive
+    /// that comes back is noticed within seconds.
+    fn retry_calibration(&mut self) {
+        if self.pending_cal.is_empty() || self.pending_cal_at.elapsed() < Duration::from_secs(5) {
+            return;
+        }
+        self.pending_cal_at = Instant::now();
+        let Some(key) = self.cal_camera.clone() else { return };
+        let todo: Vec<PendingCal> = self.pending_cal.iter().map(|p| PendingCal { kind: p.kind, rel: p.rel.clone(), enabled: p.enabled, exposure_us: p.exposure_us, gain: p.gain, why: String::new() }).collect();
+        for p in todo {
+            self.try_load_master(p, &key);
+        }
+        self.publish();
     }
 
     /// Installs a freshly captured master flat and turns the correction on.
@@ -6656,7 +6773,18 @@ struct CurStack {
 }
 
 /// A burst handed to the stacker that has not been answered yet.
+struct PendingCal {
+    kind: &'static str,
+    rel: String,
+    enabled: bool,
+    exposure_us: Option<f64>,
+    gain: Option<f64>,
+    why: String,
+}
+
 struct StackJob {
+    /// Why this burst is stacked without a dark and/or flat although the library has masters for the camera (None: calibrated, or nothing to use).
+    uncalibrated: Option<String>,
     sink_no: u64,
     burst_id: u64,
     first: u64,
@@ -6784,18 +6912,33 @@ impl Engine {
         let (exposure, gain) = (ctl(CTRL_EXPOSURE_US), ctl("gain"));
         // the library dark and flat that fit this burst, as the catalog of a recording on disk would name them: the stacker has no catalog entry
         // for a burst it stacks from memory and, with nothing configured in stack.json, used to stack it with no dark and no flat at all
+        let mut uncalibrated: Option<String> = None;
         let calibration = self.cal_key().map(|k| {
             let lib = self.scan_library();
-            let one = |kind| {
+            let mut why: Vec<String> = vec![];
+            let mut one = |kind: crate::calkey::Kind, label: &str| {
                 let c = crate::catalog::choose(&lib, &k, kind);
+                match c.quality {
+                    "nearest" => why.push(format!("the {label} differs ({})", c.differs.join(", "))),
+                    "none" if lib.iter().any(|f| f.kind == kind && f.key.camera == k.camera) => why.push(format!("no {label} in the library fits these settings")),
+                    _ => {}
+                }
                 match &c.file { Some(f) => json!({ "file": f, "match": c.quality, "differs": c.differs, "size": c.size }), None => json!({ "file": null, "match": "none" }) }
             };
-            json!({ "dark": one(crate::calkey::Kind::Dark), "flat": one(crate::calkey::Kind::Flat) })
+            let v = json!({ "dark": one(crate::calkey::Kind::Dark, "dark"), "flat": one(crate::calkey::Kind::Flat, "flat") });
+            // only when the library holds masters for this camera at all: with none, nothing was expected
+            if !why.is_empty() {
+                uncalibrated = Some(why.join("; "));
+            } else if !self.no_library_noted && !lib.iter().any(|f| f.key.camera == k.camera) {
+                self.no_library_noted = true;
+                self.notice("info", "Stacks are made without a dark or flat: the library has none for this camera. Take them in the Camera tab to calibrate stacks.".into());
+            }
+            v
         });
         self.job_no += 1;
         let no = self.job_no;
         let est_s = count as f64 * self.stack_s_per_frame;
-        self.stack_jobs.insert(no, StackJob { sink_no: job.sink_no, burst_id: id, first, count, stem: stem.to_path_buf(), rel: rel_name.clone(), mode: cur.mode, deferred: cur.deferred, sent: Instant::now(), est_s });
+        self.stack_jobs.insert(no, StackJob { uncalibrated, sink_no: job.sink_no, burst_id: id, first, count, stem: stem.to_path_buf(), rel: rel_name.clone(), mode: cur.mode, deferred: cur.deferred, sent: Instant::now(), est_s });
         let sent = count >= 4
             && self.bridge.connected()
             && (self.ring_sent == Some(job.sink_no) || job.sink.ring_fd().is_some_and(|fd| {
@@ -6879,7 +7022,13 @@ impl Engine {
             self.stacked_count += 1;
             let output = v["output"].as_str().unwrap_or("").to_string();
             self.last_stack_note = Some(format!("{output} ({} of {} frames, {secs:.1} s)", v["kept"], v["frames"]));
-            self.event("stack_done", json!({ "burst": j.rel, "output": output, "seconds": secs, "frames": j.count, "mode": j.mode.id() }));
+            self.event("stack_done", json!({ "burst": j.rel, "output": output, "seconds": secs, "frames": j.count, "mode": j.mode.id(), "calibration": j.uncalibrated.as_deref().map_or("applied".to_string(), |w| format!("not applied: {w}")) }));
+            if let Some(w) = &j.uncalibrated {
+                if self.uncalibrated_warned.get(w).map_or(true, |t| t.elapsed() >= Duration::from_secs(600)) {
+                    self.uncalibrated_warned.insert(w.clone(), Instant::now());
+                    self.notice("warning", format!("Stacks are being made without a dark/flat: {w}. Take a dark/flat for these settings in the Camera tab."));
+                }
+            }
             let side = j.stem.with_extension("json");
             if let Some(mut sc) = std::fs::read_to_string(&side).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) {
                 sc["details"]["stack"] = json!({ "output": output, "kept": v["kept"], "seconds": secs, "video": match j.mode { AfterMode::StackOnly => "not written", AfterMode::BestFrames => "best frames only", _ => "written" } });
@@ -7789,5 +7938,127 @@ mod calibration_return_tests {
         assert_eq!(st.pulses_capturing, 0, "counts {} {} {} {}", st.pulses_capturing, st.pulses_between, st.pulses_held, st.pulses_forced);
         assert!(st.pulses_between >= 1 && st.pulses_forced == 0, "counts {} {} {} {}", st.pulses_capturing, st.pulses_between, st.pulses_held, st.pulses_forced);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod calibration_load_and_stop_tests {
+    use super::*;
+
+    fn engine(name: &str) -> (Handle, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rustflare-calload-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        (spawn_in(&dir), dir)
+    }
+
+    fn spawn_in(dir: &std::path::Path) -> Handle {
+        let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
+        spawn(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default())).0
+    }
+
+    async fn until<F: Fn(&Status) -> bool>(h: &Handle, secs: f64, what: &str, f: F) {
+        let t0 = Instant::now();
+        while t0.elapsed().as_secs_f64() < secs {
+            if f(&h.status.borrow()) { return; }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        panic!("{what}: not within {secs} s");
+    }
+
+    fn write_master(dir: &std::path::Path, rel: &str) {
+        let path = dir.join("data").join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let m = Frame::new(4, 4, rustflare_core::PixelFormat::Mono16, vec![0x10; 32]);
+        write_png(&path, &m).unwrap();
+    }
+
+    fn saved_dark(rel: &str) -> String {
+        json!({ "calibration": { "simulator/sim0": { "dark": { "master": rel, "enabled": true, "exposure_us": 1000.0, "gain": 1.0 } } } }).to_string()
+    }
+
+    fn fresh_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rustflare-calload-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// 2026-12-08: the drive was away when the camera was reopened, the saved dark failed to load and nothing tried again.
+    #[tokio::test]
+    async fn a_saved_master_that_cannot_be_read_is_loaded_when_the_drive_is_back() {
+        let dir = fresh_dir("pending");
+        let rel = "calibration/darks/test_master.png";
+        std::fs::write(dir.join("cfg.json"), saved_dark(rel)).unwrap();
+        let h = spawn_in(&dir);
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        until(&h, 5.0, "the warning", |s| s.notices.iter().any(|n| n.level == "warning" && n.text.contains("Your dark could not be loaded"))).await;
+        let s = h.status.borrow().clone();
+        assert!(!s.darks.available);
+        assert!(s.darks.load_error.is_some(), "the readout says why");
+
+        // the drive comes back: the dark is loaded by itself and the owner is told
+        write_master(&dir, rel);
+        until(&h, 20.0, "the dark loads", |s| s.darks.available).await;
+        until(&h, 5.0, "the info notice", |s| s.notices.iter().any(|n| n.level == "info" && n.text.contains("Your dark was loaded"))).await;
+        let s = h.status.borrow().clone();
+        assert_eq!(s.darks.name.as_deref(), Some(rel));
+        assert!(s.darks.load_error.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A live master is not thrown away because reloading the saved one failed (the camera was reopened, or the binning changed).
+    #[tokio::test]
+    async fn a_live_master_survives_a_failed_reload_of_the_same_camera() {
+        let dir = fresh_dir("live");
+        let rel = "calibration/darks/live_master.png";
+        write_master(&dir, rel);
+        std::fs::write(dir.join("cfg.json"), saved_dark(rel)).unwrap();
+        let h = spawn_in(&dir);
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        assert!(h.status.borrow().darks.available, "loaded at open");
+        // the drive goes away, the camera is reopened
+        std::fs::remove_file(dir.join("data").join(rel)).unwrap();
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        let s = h.status.borrow().clone();
+        assert!(s.darks.available, "the live dark is kept");
+        assert!(s.darks.load_error.is_none(), "nothing is missing: the live master is the saved one");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Stop with nothing capturing, writing or stacking is still an error; while the buffer drains it is accepted, nothing is lost.
+    #[tokio::test]
+    async fn stop_works_while_the_buffer_drains_and_answers_when_idle() {
+        let (h, dir) = engine("stop");
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        assert!(h.call(Command::CaptureStop).await.unwrap_err().contains("nothing is being captured"));
+        let t0 = Instant::now();
+        loop {
+            match h.call(Command::CaptureBursts { name: Some("stopdrain".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: None, home_when_done: false }).await {
+                Ok(_) => break,
+                Err(e) if e.contains("no frame received yet") && t0.elapsed().as_secs() < 15 => tokio::time::sleep(Duration::from_millis(200)).await,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        h.call(Command::CaptureStop).await.unwrap();
+        // a second Stop is accepted while the buffer is still being written, and refused cleanly once everything is saved
+        match h.call(Command::CaptureStop).await {
+            Ok(v) => assert_eq!(v["waiting"], true),
+            Err(e) => assert!(e.contains("nothing is being captured"), "{e}"),
+        }
+        until(&h, 20.0, "saved", |s| s.capture.state == "idle" && s.capture.stopping.is_none()).await;
+        let sers: Vec<_> = walk(&dir.join("data")).into_iter().filter(|p| p.extension().is_some_and(|e| e == "ser")).collect();
+        assert!(!sers.is_empty() && sers.iter().all(|p| std::fs::metadata(p).map_or(0, |m| m.len()) > 178), "the recording is on disk");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn walk(d: &std::path::Path) -> Vec<PathBuf> {
+        let mut out = vec![];
+        for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() { out.extend(walk(&p)) } else { out.push(p) }
+        }
+        out
     }
 }
