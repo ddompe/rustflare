@@ -43,7 +43,6 @@ export function AfterBurst({ status, nFrames, frameBytes, burstSecs, everySecs, 
 
   return (
     <Disclosure tour="after-burst" title="After each burst" summary={MODES.find((m) => m.id === a.mode)?.title}>
-      <p className="hint-text">A burst is one run of frames, the number you set above. This is what happens to it once it is captured.</p>
       <div className="mode-cards" role="group" aria-label="After each burst">
         {MODES.map((m) => (
           <button key={m.id} type="button" className="mode-card" aria-pressed={a.mode === m.id} disabled={!!noStack && m.id !== 'video' && a.mode !== m.id} onClick={() => set({ mode: m.id })}>
@@ -58,13 +57,6 @@ export function AfterBurst({ status, nFrames, frameBytes, burstSecs, everySecs, 
           <Field label="Keep best (%): stacked from memory">{(id) => <input id={id} inputMode="decimal" value={keep} onChange={(e) => setKeep(e.target.value)} onBlur={() => { const v = parseFloat(keep); if (v !== a.stack_keep_percent) void set({ stack_keep_percent: v }) }} />}</Field>
           {a.mode === 'best_frames' && <Field label="Keep best (%): saved as video">{(id) => <input id={id} inputMode="decimal" value={raw} onChange={(e) => setRaw(e.target.value)} onBlur={() => { const v = parseFloat(raw); if (v !== a.raw_keep_percent) void set({ raw_keep_percent: v }) }} />}</Field>}
         </div>
-      )}
-      {stacking && (
-        <p className={`hint-text ${a.stacker_connected ? '' : 'err'}`} role={a.stacker_connected ? undefined : 'alert'}>
-          {a.stacker_connected
-            ? `Stacker ready${a.stacking ? `, ${a.stacking} burst(s) being stacked` : ''}${a.last ? `. Last: ${a.last}` : ''}.`
-            : 'The stacker is not running, so bursts are saved as video for now. RustFlare tries to restart it by itself; if it stays off, restart the Pi (More > Stacking has details).'}
-        </p>
       )}
       {nFrames > 0 && stacking && (
         <p className="hint-text plan">

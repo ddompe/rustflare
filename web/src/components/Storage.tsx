@@ -60,21 +60,18 @@ export function StorageLine({ status, onChange }: { status: Status | null; onCha
   const { data } = useStorage()
   if (!data) return null
   const cur = data.current
-  const { minutes, limit } = recordingMinutes(cur, status)
+  const { minutes } = recordingMinutes(cur, status)
   const cam = status?.camera
   return (
     <div className="store-line">
       <div className="store-main">
         <span><b>Saving to {cur.label}</b>{' '}
           {cur.available
-            ? <span className="muted">{gb(cur.free)} free{minutes != null ? ` · ≈ ${minutes >= 120 ? `${(minutes / 60).toFixed(1)} h` : `${minutes.toFixed(0)} min`} at ${cam!.fps.toFixed(0)} fps` : ''}</span>
+            ? <span className="muted">{cur.warning ? <b className="tag warn-text">USB 3</b> : null} {gb(cur.free)} free{minutes != null ? ` · ≈ ${minutes >= 120 ? `${(minutes / 60).toFixed(1)} h` : `${minutes.toFixed(0)} min`} at ${cam!.fps.toFixed(0)} fps` : ''}</span>
             : <span className="bad-text">not available: {cur.problem}</span>}
         </span>
         <button type="button" className="quiet small" onClick={onChange}>Change</button>
       </div>
-      <UsbWarning cur={cur} />
-      <Fat32Warning cur={cur} limit={limit} />
-      <InternalNote cur={cur} />
     </div>
   )
 }

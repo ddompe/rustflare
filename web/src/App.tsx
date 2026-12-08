@@ -1,5 +1,5 @@
 import { KeyboardEvent, useEffect, useRef, useState } from 'react'
-import { api, Status, useStatus, reportError, useUiError, explainStatus, isCalibrationFailure } from './api'
+import { api, useStatus, reportError, isCalibrationFailure } from './api'
 import { useDisplay } from './display'
 import { useSetting } from './settings'
 import { LiveView } from './components/LiveView'
@@ -17,6 +17,8 @@ import { ToneIcon, Tone } from './components/ui'
 import { SetupStrip, SetupStepId } from './components/SetupStrip'
 import { useHold } from './hold'
 import { useSaved } from './saved'
+import { useStorage } from './components/Storage'
+import { StatusBar } from './components/StatusBar'
 import { RegionDone, RegionPanel, useRegion } from './components/RegionPanel'
 import { FirstRun, GuidesMenu, Tour, TourLevel } from './components/Tour'
 
@@ -33,6 +35,7 @@ const TABS: { id: TabId; label: string }[] = [
 
 export function App() {
   const { status, connected } = useStatus()
+  const { data: storage } = useStorage()
   const [anchorPick, setAnchorPick] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
   const [opticsOpen, setOpticsOpen] = useState(false)
@@ -73,7 +76,7 @@ export function App() {
   const panelRef = useRef<HTMLElement>(null)
   useEffect(() => { panelRef.current?.scrollTo(0, 0) }, [tab])
   const cam = status?.camera
-  const [saved, dismissSaved] = useSaved(status)
+  const [saved] = useSaved(status)
 
   const goto = (t: TabId, f?: string) => { if (f && t === 'aim') setAimFocus({ id: f, nonce: Date.now() }); setTab(t) }
   const openMore = (id: string) => { setFocus({ id, nonce: Date.now() }); setTab('more') }
@@ -146,7 +149,7 @@ export function App() {
         <div className="live-slot">
           <LiveView full={full} status={status} display={display} setDisplay={setDisplay} resetDisplay={resetDisplay} anchorPick={anchorPick} onPicked={() => setAnchorPick(false)} region={region} />
         </div>
-        <StatusStrip status={status} goto={goto} onStop={stopCapture} hideRec={tab === 'record'} clockOpen={clockOpen && tab === 'aim'} hide={tab === 'aim' ? ['sun'] : []} saved={saved} onSavedOpen={() => { openFiles(saved?.dir ?? ''); }} onSavedDismiss={dismissSaved} setup={tab !== 'camera' ? <SetupStrip status={status} onStep={onSetupStep} variant="pill" /> : undefined} />
+        <StatusStrip status={status} storage={storage?.current ?? null} goto={goto} onStop={stopCapture} clockOpen={clockOpen && tab === 'aim'} hide={tab === 'aim' ? ['sun'] : []} setup={tab !== 'camera' ? <SetupStrip status={status} onStep={onSetupStep} variant="pill" /> : undefined} />
       </section>
 
       <nav className="tabs" role="tablist" aria-label="Session steps" data-tour="tabs" onKeyDown={onKey}>
@@ -184,10 +187,10 @@ export function App() {
         {!region.active && tab === 'focus' && <FocusTab status={status} />}
         {!region.active && tab === 'aim' && <AimTab status={status} next={() => goto('track')} openMore={openMore} focus={aimFocus} onClockOpen={setClockOpen} />}
         {!region.active && tab === 'track' && <TrackTab status={status} anchorPick={anchorPick} setAnchorPick={setAnchorPick} goto={() => goto('aim')} next={() => goto('record')} toCamera={() => setTab('camera')} />}
-        {!region.active && tab === 'record' && <RecordTab status={status} goto={(_t, f) => openMore(f)} openFiles={openFiles} saved={saved} dismissSaved={dismissSaved} toCamera={() => setTab('camera')} />}
+        {!region.active && tab === 'record' && <RecordTab status={status} goto={(_t, f) => openMore(f)} openFiles={openFiles} toCamera={() => setTab('camera')} />}
         {!region.active && tab === 'more' && <MoreTab status={status} focus={focus} openFiles={openFiles} openOptics={() => setOpticsOpen(true)} opticsOpen={opticsOpen} openGuides={() => setGuide('menu')} />}
       </main>
-      <StatusBar status={status} connected={connected} />
+      <StatusBar status={status} connected={connected} storage={storage?.current ?? null} saved={saved} onRecordTab={tab === 'record'} onAction={(a) => { if (a.go === 'files') openFiles(a.path ?? ''); else if (a.go === 'camera') setTab('camera'); else openMore(a.go) }} />
       {full && status && status.capture.state !== 'idle' && (
         <button type="button" className="fullrec" onClick={() => api('POST', '/capture/stop').catch((e) => reportError(e, 'Stop'))}><ToneIcon tone="rec" size={12} /> {status.capture.state === 'flushing' ? 'Saving' : 'Recording'}{status.capture.total ? ` ${status.capture.done}/${status.capture.total}` : ` ${status.capture.done}`} · Stop</button>
       )}
@@ -198,67 +201,6 @@ export function App() {
       {filesOpen && <FileManagerScreen status={status} onClose={() => setFilesOpen(false)} />}
       {calOpen && <CalibrationModal status={status} start={calOpen} onClose={() => setCalOpen(null)} />}
       {opticsOpen && <OpticalSetupsModal status={status} onClose={() => setOpticsOpen(false)} />}
-    </div>
-  )
-}
-
-/**
- * One reserved line at the bottom for messages (errors, lost target, connection), so showing or hiding one never moves the
- * controls. Tap a long message to read all of it (it opens upwards over the page, it does not push anything).
- */
-function StatusBar({ status, connected }: { status: Status | null; connected: boolean }) {
-  const [open, setOpen] = useState(false)
-  const lost = !!status?.tracking?.lost
-  const held = !!status?.guiding?.held
-  let tone: 'bad' | 'warn' | '' = ''
-  let text = ''
-  // things the user has to know about stay until dismissed, newest first
-  const notices = (status?.notices ?? []).filter((n) => !n.acked).reverse()
-  const [uiError, clearUiError] = useUiError()
-  const dismiss = (id?: number) => api('POST', '/notices/ack', id === undefined ? {} : { id }).catch((e) => reportError(e, 'Dismissing the message'))
-  // the messages the server's state gives rise to, most important first; each can be dismissed. A dismissed one stays away only while it reads the same
-  // and has not ended: when the condition ends, or the words change (a new cause), it shows again.
-  const derived: { tone: 'bad' | 'warn'; text: string }[] = []
-  if (status?.error && !(lost && /^tracking lost/i.test(status.error))) derived.push({ tone: 'bad', text: explainStatus(status.error) })
-  if (status?.auto_flip?.message && (status.auto_flip.stage === 'flipping' || status.auto_flip.stage === 'done')) derived.push({ tone: 'warn', text: status.auto_flip.message }) // an active flip explains everything else
-  if (status?.capture?.stopped_early) derived.push({ tone: 'bad', text: status.capture.stopped_early })
-  if (lost && status?.guiding?.dead_reckoning) derived.push({ tone: 'warn', text: 'Sun not visible: guiding goes on from the measured drift to keep the framing.' })
-  else if (lost) derived.push({ tone: 'bad', text: held ? 'Target lost: guiding is paused and resumes by itself when the limb is back in view.' : 'Target lost: slew it back into view (Aim) or restart tracking.' })
-  else if (held) derived.push({ tone: 'warn', text: 'Guiding is paused until the target is found again.' })
-  else if (status?.sun_held) derived.push({ tone: 'warn', text: 'Sun hidden or unclear (cloud?): holding its last position.' })
-  if (status?.auto_flip?.message && status.auto_flip.stage !== 'off') derived.push({ tone: 'warn', text: status.auto_flip.message })
-  const [barGone, setBarGone] = useState<string[]>(() => { try { return JSON.parse(sessionStorage.getItem('rf.barGone') ?? '[]') } catch { return [] } })
-  const derivedKey = derived.map((d) => d.text).join('\n')
-  useEffect(() => {
-    if (!status) return
-    const keep = barGone.filter((g) => derived.some((d) => d.text === g))
-    if (keep.length !== barGone.length) { setBarGone(keep); sessionStorage.setItem('rf.barGone', JSON.stringify(keep)) }
-  }, [derivedKey, !!status]) // eslint-disable-line react-hooks/exhaustive-deps
-  const shown = derived.find((d) => !barGone.includes(d.text))
-  const dismissDerived = (text: string) => { const next = [...barGone, text]; setBarGone(next); sessionStorage.setItem('rf.barGone', JSON.stringify(next)) }
-  if (!connected && !status) { tone = 'warn'; text = 'Connecting to the RustFlare server…' }
-  else if (uiError) { tone = 'bad'; text = uiError }
-  else if (notices.length) { tone = notices.some((n) => n.level === 'error') ? 'bad' : 'warn'; text = notices[0].text + (notices.length > 1 ? ` (+${notices.length - 1} more)` : '') }
-  else if (shown) { tone = shown.tone; text = shown.text }
-  const count = (uiError ? 1 : 0) + notices.length + derived.filter((d) => !barGone.includes(d.text)).length
-  const closeDismiss = (f: () => void) => () => { setOpen(false); f() }
-  return (
-    <div className={`sbar ${tone}`} role="status" aria-live="polite">
-      {text ? (
-        <button type="button" className="sbar-btn" aria-expanded={open} data-open={open} aria-label={`${text}. ${count > 1 ? `${count} messages. ` : ''}Tap to read all of it.`} onClick={() => setOpen(!open)}>
-          <i aria-hidden="true" /><span aria-hidden="true">{text}</span>
-          {count > 1 && <b className="sbar-count" aria-hidden="true">{count}</b>}
-          <svg className="sbar-chev" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" focusable="false"><path d="M3 10.5l5-5 5 5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
-        </button>
-      ) : <span className="sbar-btn"><span className="sbar-idle">Ready</span></span>}
-      {status?.version && <span className="sbar-ver" title="RustFlare version">v{status.version}</span>}
-      {uiError && <button type="button" className="sbar-dismiss" onClick={() => { setOpen(false); clearUiError() }}>Dismiss</button>}
-      {!uiError && notices.length === 0 && shown && text === shown.text && <button type="button" className="sbar-dismiss" title="Hide this message (it comes back if it happens again)" onClick={() => { setOpen(false); dismissDerived(shown.text) }}>Dismiss</button>}
-      {!uiError && notices.length > 0 && <button type="button" className="sbar-dismiss" onClick={() => { setOpen(false); void dismiss() }}>{notices.length > 1 ? 'Dismiss all' : 'Dismiss'}</button>}
-      {open && text && (notices.length
-        ? <div className="sbar-pop">{notices.map((n) => <p key={n.id} className={n.level}><b>{n.at}</b> {n.text} <button type="button" className="link" onClick={() => void dismiss(n.id)}>Dismiss</button></p>)}</div>
-        : <div className="sbar-pop"><p className={tone === 'bad' ? 'error' : 'warning'} onClick={() => setOpen(false)}>{text}</p>
-          {uiError ? <button type="button" className="link" onClick={closeDismiss(clearUiError)}>Dismiss</button> : shown && text === shown.text ? <button type="button" className="link" onClick={closeDismiss(() => dismissDerived(shown.text))}>Dismiss</button> : null}</div>)}
     </div>
   )
 }

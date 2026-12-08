@@ -105,8 +105,15 @@
         {
           "id": "start",
           "title": "Start",
-          "text": "Start is always on screen. Its second line says what the recording keeps.",
+          "text": "Start is always on screen. Its second line says what the recording keeps. While it records, this place becomes the recording bar on every tab: the ring stops it (after asking), Pause is beside it.",
           "target": ".quick",
+          "tab": "record"
+        },
+        {
+          "id": "messages",
+          "title": "Messages",
+          "text": "Warnings and advice (a USB 3 drive, a stacker that is off, frames lost) appear here, short. Tap the bar to read all of it; Dismiss hides one until it changes.",
+          "target": ".sbar",
           "tab": "record"
         },
         {
