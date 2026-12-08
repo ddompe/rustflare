@@ -5,6 +5,7 @@ import { clipping, profileOf } from '../profile'
 import { api, CameraInfo, Control, Status } from '../api'
 import { Disclosure, ErrorLine, Section, Switch, useAction } from './ui'
 import { useSetting } from '../settings'
+import { calibrationLine } from './CalibrationModal'
 import { Histogram } from './Histogram'
 import { DeviceCard } from './DeviceCard'
 import { RoiControl } from './RoiControl'
@@ -160,7 +161,7 @@ function Slider({ c, marks }: { c: Control; marks?: { v: number; label: string; 
 const PRIMARY = ['exposure_us', 'gain']
 
 /** Step 1: open the camera, then get a good exposure (histogram, no clipping). */
-export function CameraTab({ status, region, next, setup, openOptics }: { status: Status | null; region: RegionApi; next: () => void; /** opens the Optical setups dialog */ openOptics: () => void; /** the first-session strip: below the exposure, so the first screen stays the picture, Start, profile and exposure */ setup?: ReactNode }) {
+export function CameraTab({ status, region, next, setup, openOptics, openCalibration }: { status: Status | null; region: RegionApi; next: () => void; /** opens Flats and darks */ openCalibration: () => void; /** opens the Optical setups dialog */ openOptics: () => void; /** the first-session strip: below the exposure, so the first screen stays the picture, Start, profile and exposure */ setup?: ReactNode }) {
   const [list, setList] = useState<CameraInfo[]>([])
   const [sel, setSel] = useSetting('camera.selected', '')
   const { err, busy, run } = useAction()
@@ -247,6 +248,10 @@ export function CameraTab({ status, region, next, setup, openOptics }: { status:
       <Disclosure tour="frame-size" title="Frame size" summary={((status?.camera?.binning_modes?.length ?? 0) > 1 ? `binning ${status?.camera?.binning && status.camera.binning > 1 ? `${status.camera.binning}×${status.camera.binning}` : 'off'} · ` : '') + (status?.roi ? regionLabel({ x: status.roi.x, y: status.roi.y, w: status.roi.width, h: status.roi.height }, { w: status.roi.sensor_width, h: status.roi.sensor_height }, status.roi.limits, status.camera?.binning ?? 1) : '')}>
         <RoiControl status={status} region={region} />
       </Disclosure>
+      <div className="cal-row" data-tour="flats-darks">
+        <div className="cal-line"><b>Flats and darks</b><span className="hint-text" role="status">{calibrationLine(status)}</span></div>
+        <button type="button" onClick={openCalibration}>Manage</button>
+      </div>
       <DeviceCard kind="camera" data={sheet} />
       {askClose && (
         <div className="confirm" role="alertdialog" aria-label="Close the camera">

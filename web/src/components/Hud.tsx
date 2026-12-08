@@ -247,8 +247,8 @@ export function HudLayer({ status, api, previewFps }: { status: Status | null; a
           {gn && <><dt>Gain</dt><dd><b>{Math.round(gn.value)}</b></dd></>}
           {cam.temperature_c != null && <><dt>Sensor</dt><dd>{cam.cooler?.on && <Snow />}<b>{cam.temperature_c.toFixed(1)}</b> °C</dd></>}
           {mountText && <><dt>Mount</dt><dd><b>{mountText}</b></dd></>}
-          <dt>Flat</dt><dd className={flats ? 'ok' : 'muted'}>{flats ? 'applied' : 'none'}</dd>
-          <dt>Dark</dt><dd className={status.darks?.applied ? 'ok' : 'muted'}>{status.darks?.applied ? (status.darks.matches_camera ? 'applied' : 'mismatch') : 'none'}</dd>
+          <dt>Flat</dt><dd className={flats ? 'ok' : 'muted'}><button type="button" className="hud-link" aria-label="Flat: opens Flats and darks" onClick={() => window.dispatchEvent(new CustomEvent('rf:calibration', { detail: 'flat' }))}>{flats ? 'applied' : 'none'}</button></dd>
+          <dt>Dark</dt><dd className={status.darks?.applied ? (status.darks.matches_camera ? 'ok' : 'warn-text') : 'muted'}><button type="button" className="hud-link" aria-label="Dark: opens Flats and darks" onClick={() => window.dispatchEvent(new CustomEvent('rf:calibration', { detail: 'dark' }))}>{status.darks?.applied ? (status.darks.matches_camera ? 'applied' : 'mismatch') : 'none'}</button></dd>
         </dl>
       </Widget>,
     )

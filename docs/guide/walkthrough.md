@@ -65,7 +65,7 @@ Bursts, what happens after each, stacking and the limits of the drive. Needs lev
 1. **Bursts.** Repeat a recording on a schedule, for example 100 frames every 30 seconds. Each burst is another chance at good seeing.
 2. **Will the drive keep up?.** This line says how big the recording is and after how long the RAM buffer is full against the drive's speed.
 3. **After each burst.** Keep the video, stack it, stack only or keep the best frames and stack. A trade between disk space and processor time (stacking, lucky imaging).
-4. **The stacker.** Stacking runs in a separate low-priority program. Its settings live in More.
+4. **The stacker.** Stacking runs in a separate low-priority program. Its settings live in More, and so does what calibrated the last stack: the library chooses the dark and flat, and a near match is never applied.
 5. **Results.** Files groups recordings by target, camera and setup, and shows stacks as thumbnails.
 
 ## 6. Calibrated data
@@ -73,8 +73,8 @@ Bursts, what happens after each, stacking and the limits of the drive. Needs lev
 Darks, flats, black level and how files and calibration are organised. Needs level 5.
 
 1. **Black level.** Set the offset first: a dark taken at another offset does not fit.
-2. **Darks.** Cap on, the exposure and gain you will use, then capture. Each camera keeps its own dark and the app says what differs from the camera now.
-3. **Flats.** An evenly lit surface or diffuser on the telescope. A flat belongs to the whole optical train, so take one for each.
+2. **Darks.** Flats and darks have one row here: Manage opens the camera's library. For a dark: cap on, the exposure and gain you will use, then capture. Each camera keeps its own library and every master says whether it matches the camera now.
+3. **Flats.** An evenly lit surface or diffuser on the telescope. A flat belongs to the whole optical train, so take one for each. Recordings and stacks pick the best matching master from the library by themselves.
 4. **Folders.** Recordings go to a folder per target, camera and setup; darks and flats to a library per camera. The folder names carry the tags.
 5. **Folder names.** The camera and setup parts of the names can be renamed here. Each folder also has a catalog naming its dark and flat.
 

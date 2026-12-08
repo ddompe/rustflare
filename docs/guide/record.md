@@ -48,10 +48,6 @@ The buffer size (default 1 GB) is set here. The panel shows whether a burst fits
 
 **Will the drive keep up?** Under the frame count the plan line says what the recording writes at full speed and what the drive manages (read from its USB link: about 28 MB/s on USB 2, an estimate of 250 MB/s on USB 3). When the recording is longer than the RAM buffer lasts it says after how long the buffer is full and what happens then: the camera slows to the drive's speed (*Never lose frames*) or frames are dropped (*Keep camera speed*). 8-bit, a smaller region or shorter bursts avoid it.
 
-## Flats and darks
-
-Flats and darks are everyday work, so they are on this tab, below the recording options (the how-to is in [Camera](camera.md#flats)). Recordings always stay raw.
-
 ## One Start button
 
 ## Power off the Pi when the recording finishes
@@ -67,7 +63,7 @@ There is also a separate switch, **Switch the camera's cooler off when the recor
 - The Pi **cannot be switched on again from here**: use its power button (or the plug).
 - The switch needs the permission the package installs (a polkit rule for the recorder's account that allows powering off and nothing else: no reboot); without it the switch is greyed with the reason.
 
-There is a single **Start** button, a round red record control with the **Video / Still** switch beside it. While a recording or a sequence runs the circle becomes a stop square inside a ring that fills with the share of the whole sequence done; tap it to stop. It sits under the live picture on every tab, so a recording can be started from where you are, and it always starts the recording set up on this tab. Its second line says what happens to the frames: *Keep video*, *Video + stack*, *Stack only* or *Best frames + stack*. If the mode needs the stacker and the stacker is not running it turns amber and says *Stacker off, saves video*. It is greyed while the mount calibrates. In Video mode the strip also has **Snap**, which saves a single frame (see [The screen](screen.md#the-start-strip)). Site and optics, which rarely change, are in More; Go to, flats, darks and recording are on the tabs.
+There is a single **Start** button, a round red record control with the **Video / Still** switch beside it. While a recording or a sequence runs the circle becomes a stop square inside a ring that fills with the share of the whole sequence done; tap it to stop. It sits under the live picture on every tab, so a recording can be started from where you are, and it always starts the recording set up on this tab. Its second line says what happens to the frames: *Keep video*, *Video + stack*, *Stack only* or *Best frames + stack*. If the mode needs the stacker and the stacker is not running it turns amber and says *Stacker off, saves video*. It is greyed while the mount calibrates. In Video mode the strip also has **Snap**, which saves a single frame (see [The screen](screen.md#the-start-strip)). Site and optics, which rarely change, are in More; flats and darks are in the Camera tab (*Flats and darks > Manage*); Go to and recording are on their tabs.
 
 ## Files (file manager)
 

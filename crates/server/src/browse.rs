@@ -80,7 +80,9 @@ fn stack_links(root: &Path) -> StackLinks {
     for m in rustflare_stack::session::manifest_values(&root.join("stacks")) {
         let (Some(src), Some(out)) = (m["source"].as_str(), m["output"].as_str()) else { continue };
         let out = format!("stacks/{out}");
-        let info = json!({ "frames": m["frames"], "kept": m["kept"], "seconds": m["seconds"], "dark": m["dark_applied"], "flat": m["flat_applied"] });
+        // the manifest's own words on which dark and flat the stack used and why ("dark: <file> (exact match, from catalog.json)")
+        let note = |kind: &str| m["notes"].as_array().and_then(|a| a.iter().filter_map(|n| n.as_str()).find(|n| n.starts_with(&format!("{kind}: ")))).map(|n| n[kind.len() + 2..].to_string());
+        let info = json!({ "frames": m["frames"], "kept": m["kept"], "seconds": m["seconds"], "dark": m["dark_applied"], "flat": m["flat_applied"], "dark_note": note("dark"), "flat_note": note("flat") });
         l.by_source.insert(src.to_string(), json!({ "output": out, "info": info }));
         l.by_output.insert(out, json!({ "source": src, "info": info }));
     }

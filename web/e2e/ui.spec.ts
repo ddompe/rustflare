@@ -136,17 +136,30 @@ test('record a short sequence, check it, delete it', async ({ page }) => {
   await expect(fm).toHaveCount(0)
 })
 
-test('flats and darks live in the Record tab, with the other everyday work', async ({ page }) => {
+test('flats and darks are one row in the Camera tab that opens a sheet with the camera library; the Record tab has none', async ({ page }) => {
   await page.goto('/')
   await page.getByRole('tab', { name: /^Record/ }).click()
-  await expect(page.getByText('Flats', { exact: true })).toBeVisible()
-  await page.getByText('Flats', { exact: true }).click()
-  await expect(page.getByRole('button', { name: /Start flats/ })).toBeVisible()
-  await expect(page.getByText('Darks', { exact: true })).toBeVisible()
-  for (const t of [/^Camera/, /^More/]) {
-    await page.getByRole('tab', { name: t }).click()
-    await expect(page.getByText('Flats', { exact: true })).toHaveCount(0)
-  }
+  await expect(page.getByText('Flats', { exact: true })).toHaveCount(0)
+  await expect(page.getByText('Darks', { exact: true })).toHaveCount(0)
+  await page.getByRole('tab', { name: /^Camera/ }).click()
+  const row = page.locator('[data-tour="flats-darks"]')
+  await expect(row).toContainText('Flats and darks')
+  await row.getByRole('button', { name: 'Manage' }).click()
+  const dlg = page.getByRole('dialog', { name: 'Flats and darks' })
+  await expect(dlg.getByText('Automatic: best match')).toBeVisible()
+  await expect(dlg.getByRole('button', { name: /Start flats/ })).toBeVisible()
+  await dlg.getByRole('radio', { name: 'Darks' }).click()
+  await expect(dlg.getByRole('button', { name: /Capture darks/ })).toBeVisible()
+  // a dark taken now is listed with a match tag and is the automatic pick
+  await post(page, '/capture/darks', { frames: 3 })
+  await expect(dlg.getByText('Matches').first()).toBeVisible({ timeout: 60_000 })
+  await expect(dlg.getByText('Automatic pick')).toBeVisible()
+  const lib = await (await page.request.get('/api/calibration')).json()
+  expect(lib.dark.match).toBe('exact')
+  expect(lib.files.some((f: { kind: string; chosen: boolean }) => f.kind === 'dark' && f.chosen)).toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(dlg).toHaveCount(0)
+  await put(page, '/darks/applied', { enabled: false })
 })
 
 test('Prominence view toggles from the live view tools', async ({ page }) => {
@@ -513,6 +526,9 @@ test('Stacking: the stacker, its settings, and the stacks it made are looked at 
   await section.locator('summary').click()
   // not running here (no service): says it restarts by itself, no shell command
   await expect(section.getByText(/starts it again by itself/)).toBeVisible()
+  // calibration is read-only here: the library decides, the old pickers are a collapsed fallback
+  await expect(section.getByText('off · the library decides')).toBeVisible()
+  await expect(section.getByRole('combobox', { name: 'Flat' })).toBeHidden()
   // the panel does not list the stacks: it counts them and opens Files in the stacks folder, where they are shown and downloaded
   await expect(section.locator('.stack-card')).toHaveCount(0)
   await expect(section.getByText(/\d+ stacks so far/)).toBeVisible({ timeout: 10_000 })

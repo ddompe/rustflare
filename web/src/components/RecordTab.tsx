@@ -4,8 +4,6 @@ import { AfterBurst } from './AfterBurst'
 import { Disclosure, Empty, endsText, Field, Section, Segmented, Switch, ToneIcon, useAction, afterText } from './ui'
 import { StorageLine } from './Storage'
 import { FileManagerButton } from './FileManager'
-import { Flats } from './Flats'
-import { Darks } from './Darks'
 import { ProminencePair } from './ProminencePair'
 import { LaneEditor, parseLanes, PRESETS } from './BracketLanes'
 import { useSetting } from '../settings'
@@ -194,12 +192,6 @@ export function RecordTab({ status, goto, openFiles, saved, dismissSaved, toCame
         <p className="hint-text">The Start button above starts exactly this recording, on any tab.</p>
       </Section>
       {c.last_file && <div className="hint-text lastfile">Last: <a href={`/files/${c.last_file}`}>{c.last_file}</a> ({c.phase}{c.disk_mb_s > 0 ? `, written at ${c.disk_mb_s.toFixed(0)} MB/s` : ''})</div>}
-      <Disclosure tour="flats" title="Flats" summary={status?.flats?.applied ? 'applied' : 'not applied'}>
-        <Flats status={status} />
-      </Disclosure>
-      <Disclosure tour="darks" title="Darks" summary={status?.darks?.applied ? 'applied' : 'not applied'}>
-        <Darks status={status} />
-      </Disclosure>
       <Disclosure title="Stills" summary="single frames, prominence pair">
         <button type="button" className="wide" onClick={() => run(() => api('POST', '/capture/single', { name: nm }))}>Snap a single frame (PNG)</button>
         <p className="hint-text">Prominence pair: the disc and a much longer exposure as PNGs plus a composite (processed, for a quick look; use the + Prominence recording for raw data).</p>

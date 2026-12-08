@@ -12,6 +12,7 @@ import { RecordTab } from './components/RecordTab'
 import { MoreTab } from './components/MoreTab'
 import { FileManagerScreen } from './components/FileManager'
 import { OpticalSetupsModal } from './components/OpticalSetups'
+import { CalibrationModal } from './components/CalibrationModal'
 import { ToneIcon, Tone } from './components/ui'
 import { SetupStrip, SetupStepId } from './components/SetupStrip'
 import { useHold } from './hold'
@@ -35,6 +36,12 @@ export function App() {
   const [anchorPick, setAnchorPick] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
   const [opticsOpen, setOpticsOpen] = useState(false)
+  const [calOpen, setCalOpen] = useState<'flat' | 'dark' | null>(null)
+  useEffect(() => {
+    const open = (e: Event) => setCalOpen((e as CustomEvent).detail === 'dark' ? 'dark' : 'flat')
+    window.addEventListener('rf:calibration', open)
+    return () => window.removeEventListener('rf:calibration', open)
+  }, [])
   // Files opens in the folder it was last in, or in `path` when a screen sends you to one (the stacks)
   const openFiles = (path?: string) => { if (path !== undefined) sessionStorage.setItem('rf-fm-cwd', path); setFilesOpen(true) }
   const [display, setDisplay, resetDisplay] = useDisplay()
@@ -173,7 +180,7 @@ export function App() {
       <main ref={panelRef} className={`panel${region.active ? ' choosing' : ''}`} id="panel" role="tabpanel" aria-label={region.active ? 'Choose the region' : TABS.find((x) => x.id === tab)?.label} tabIndex={-1}>
         {region.active && <RegionPanel region={region} />}
         {!region.active && <RegionDone region={region} />}
-        {!region.active && tab === 'camera' && <CameraTab status={status} region={region} next={() => goto('aim')} openOptics={() => setOpticsOpen(true)} setup={<SetupStrip status={status} onStep={onSetupStep} variant="bar" />} />}
+        {!region.active && tab === 'camera' && <CameraTab status={status} region={region} next={() => goto('aim')} openOptics={() => setOpticsOpen(true)} openCalibration={() => setCalOpen('flat')} setup={<SetupStrip status={status} onStep={onSetupStep} variant="bar" />} />}
         {!region.active && tab === 'focus' && <FocusTab status={status} />}
         {!region.active && tab === 'aim' && <AimTab status={status} next={() => goto('track')} openMore={openMore} focus={aimFocus} onClockOpen={setClockOpen} />}
         {!region.active && tab === 'track' && <TrackTab status={status} anchorPick={anchorPick} setAnchorPick={setAnchorPick} goto={() => goto('aim')} next={() => goto('record')} toCamera={() => setTab('camera')} />}
@@ -189,6 +196,7 @@ export function App() {
       {guide === 'menu' && <GuidesMenu done={tourDone} onStart={startTour} onClose={() => setGuide('none')} />}
       {tour && <Tour levels={tour} setTab={setTab} onLevelDone={finishLevel} onClose={() => setTour(null)} />}
       {filesOpen && <FileManagerScreen status={status} onClose={() => setFilesOpen(false)} />}
+      {calOpen && <CalibrationModal status={status} start={calOpen} onClose={() => setCalOpen(null)} />}
       {opticsOpen && <OpticalSetupsModal status={status} onClose={() => setOpticsOpen(false)} />}
     </div>
   )
