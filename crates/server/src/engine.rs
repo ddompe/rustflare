@@ -8032,7 +8032,8 @@ mod calibration_return_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
-        let (h, _jh) = spawn_with_sky(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()), SimSky::new());
+        let sky = SimSky::new();
+        let (h, _jh) = spawn_with_sky(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default()), sky.clone());
         h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
         h.call(Command::SetProfile { id: "sun_ha".into() }).await.unwrap();
         h.call(Command::SetOptics { focal_length_mm: Some(242.0), focal_multiplier: 1.0, pixel_size_um: None, binning: 1 }).await.unwrap();
@@ -8055,7 +8056,15 @@ mod calibration_return_tests {
         h.call(Command::StartGuiding { center: false }).await.unwrap();
         // a push off the target now and then makes the guider work; bursts of 3 s every 12 s
         h.call(Command::CaptureBursts { name: Some("pause".into()), frames: None, seconds: Some(3.0), interval_s: Some(12.0), bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false }).await.unwrap();
-        tokio::time::sleep(Duration::from_secs(75)).await;
+        // push the Sun 25 px off the target every 6 s (at any moment of a burst or a gap) until a correction has been sent between bursts
+        let t0 = Instant::now();
+        let mut n = 0u32;
+        while h.status.borrow().guiding.pulses_between < 1 || n < 4 {
+            assert!(t0.elapsed().as_secs() < 240, "no correction was sent between bursts within 240 s");
+            sky.nudge(Vec2::new(if n % 2 == 0 { 25.0 } else { -25.0 }, 0.0));
+            n += 1;
+            tokio::time::sleep(Duration::from_secs(6)).await;
+        }
         let st = h.status.borrow().guiding.clone();
         h.call(Command::SetSessionLog { enabled: false, frame_every_s: None }).await.unwrap(); // flushes
         h.call(Command::CaptureStop).await.unwrap();
