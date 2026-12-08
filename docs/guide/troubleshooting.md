@@ -108,4 +108,4 @@ Pulling the USB drive during a recording stops the recording cleanly and keeps w
 - **"was unplugged without being ejected"**: the mount is left over from the removed drive. Plug the drive in again; if it appears under a new name the app finds it by its label, otherwise choose it in More > Storage.
 - **"is mounted read-only: the filesystem has errors"**: the kernel found errors in the drive's filesystem, which is what a pulled drive comes back as. Nothing can be recorded to it until it is checked: unmount it and run `sudo fsck.vfat -a /dev/sdX1` on the Pi (the message gives the device), then plug it in again.
 
-Use **Eject drive safely** (More > Storage) to avoid all of this.
+Use **Eject drive** (More > Storage) to avoid all of this.

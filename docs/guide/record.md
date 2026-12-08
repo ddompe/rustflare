@@ -94,4 +94,4 @@ More > Storage > *Save to* lists **Internal storage (SD card)** next to your USB
 
 ## Safe eject
 
-Use **Eject drive safely** (More > Storage) before pulling a USB drive. It is refused while recording.
+Use **Eject drive** (More > Storage, beside the drive's name and free space) before pulling a USB drive. It flushes and unmounts the drive; when it is done the section says **Safe to unplug** and keeps saying it until the drive is back. It is refused with a one-line reason while a recording runs or frames are still being written or stacked (stop the recording first). RustFlare closes its own session log first; if something else still has the drive open, the message names the program.

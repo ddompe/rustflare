@@ -72,7 +72,7 @@ Pick the drive for captures under **Save to** (a USB stick appears automatically
 - A removed drive is never silently replaced by the SD card: recording refuses to start until it is back.
 - FAT32 sticks work, but a file cannot exceed 4 GB, so long recordings continue in `_part2`, `_part3` files.
 - Use a USB 3 (blue) port for the stick and a different blue port for a USB 3 camera, so they do not share a controller.
-- **Eject drive safely** flushes and unmounts the stick (and powers it off) before you pull it.
+- **Eject drive** (beside the drive's name) flushes and unmounts the stick (and powers it off) before you pull it.
 
 ## Display
 

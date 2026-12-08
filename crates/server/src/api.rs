@@ -880,7 +880,7 @@ struct EjectBody { mount_point: String }
 /// Flush, unmount and power off a removable drive. Refused while anything is being recorded or written.
 async fn storage_eject(State(st): State<AppState>, Json(b): Json<EjectBody>) -> Res {
     if st.engine.status.borrow().capture.state != "idle" {
-        return (StatusCode::CONFLICT, Json(json!({ "error": "a capture is running or still writing: wait until it finishes" }))).into_response();
+        return (StatusCode::CONFLICT, Json(json!({ "error": "not now: a recording is running, or frames are still being written or stacked. Wait until it finishes (or stop it), then eject." }))).into_response();
     }
     // our own open files first: the session log keeps a file on the drive open while it is on
     if st.engine.status.borrow().session_log.enabled {

@@ -365,7 +365,11 @@ impl Storage {
         run("udisksctl", &["unmount", "-b", &m.device])
             .or_else(|_| run("sudo", &["-n", "umount", &m.point.display().to_string()]))
             .map_err(|e| {
-                let busy = if e.contains("busy") { " Something still has the drive open: a terminal whose current folder is on the drive (type `cd ~` there), a file viewer, or another program. RustFlare closes its own logs before ejecting." } else { "" };
+                let busy = if e.contains("busy") {
+                    let who = open_by(&m.point);
+                    if who.is_empty() { " Something still has the drive open (a terminal whose folder is on the drive: type `cd ~` there; a file viewer).".to_string() }
+                    else { format!(" Still open by: {}. Close it (a terminal: type `cd ~`) and try again.", who.join(", ")) }
+                } else { String::new() };
                 format!("could not unmount: {e}.{busy}")
             })?;
         // best effort: power off the whole device so it can be pulled safely
@@ -423,6 +427,31 @@ pub fn guard(free: Option<u64>, internal: bool, reserve: u64, pending: u64) -> O
         (f < STOP_FREE_BYTES).then(|| format!("disk full ({} MB left)", f / 1_000_000))
     }
 }
+
+/// Names of the programs that have a file or their working folder on the mount (Linux: from /proc), other than this one.
+#[cfg(target_os = "linux")]
+fn open_by(point: &Path) -> Vec<String> {
+    let me = std::process::id().to_string();
+    let mut names = std::collections::BTreeSet::new();
+    let Ok(rd) = std::fs::read_dir("/proc") else { return vec![] };
+    for e in rd.flatten() {
+        let pid = e.file_name().to_string_lossy().to_string();
+        if !pid.bytes().all(|b| b.is_ascii_digit()) || pid == me { continue; }
+        let dir = e.path();
+        let mut hit = std::fs::read_link(dir.join("cwd")).is_ok_and(|l| l.starts_with(point));
+        if !hit {
+            if let Ok(fds) = std::fs::read_dir(dir.join("fd")) {
+                hit = fds.flatten().any(|f| std::fs::read_link(f.path()).is_ok_and(|l| l.starts_with(point)));
+            }
+        }
+        if hit {
+            names.insert(std::fs::read_to_string(dir.join("comm")).map(|s| s.trim().to_string()).unwrap_or(pid));
+        }
+    }
+    names.into_iter().collect()
+}
+#[cfg(not(target_os = "linux"))]
+fn open_by(_point: &Path) -> Vec<String> { vec![] }
 
 fn perm_hint(e: &std::io::Error) -> &'static str {
     if e.kind() == std::io::ErrorKind::PermissionDenied { PERM_HINT } else { "" }

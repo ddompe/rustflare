@@ -933,7 +933,7 @@ test('the Pi\'s own disk can be recorded to, and always keeps a reserve free', a
   await page.goto('/')
   await page.getByRole('tab', { name: /^More/ }).click()
   await openMoreItem(page, 'Storage')
-  await expect(page.locator('summary', { hasText: 'Recording to the SD card' })).toBeVisible()
+  await expect(page.locator('summary', { hasText: 'SD card: short bursts only' })).toBeVisible()
   await expect(page.getByLabel('Keep this much free (GB)')).toHaveValue('5')
   await put(page, '/storage/reserve', { gb: 2 })
 })
@@ -1010,6 +1010,28 @@ test('USB trouble older than an hour is not shown', async ({ page }) => {
   await expect(page.locator('.sbar')).not.toContainText('USB trouble')
 })
 
+
+test('More, Storage: Eject drive sits beside the drive name, says what it does, and "Safe to unplug" stays after it worked', async ({ page }) => {
+  const st = { ejected: false }
+  const drive = { path: '/media/x/DRIVE/rustflare', label: 'DRIVE', mount_point: '/media/x/DRIVE', fstype: 'exfat', total: 1e12, free: 5e11, max_file_bytes: null, available: true, problem: null as string | null, internal: false, reserve_bytes: 0, link_mbps: 5000 }
+  await page.route('**/api/storage', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const gone = { ...drive, available: false, problem: 'not mounted', mount_point: null }
+    await route.fulfill({ json: { current: st.ejected ? gone : drive, candidates: st.ejected ? [] : [drive] } })
+  })
+  await page.route('**/api/storage/eject', async (route) => { st.ejected = true; await route.fulfill({ json: { message: 'Safe to remove the drive.' } }) })
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^More/ }).click()
+  await openMoreItem(page, 'Storage')
+  const eject = page.getByRole('button', { name: 'Eject drive', exact: true })
+  await expect(eject).toBeVisible()
+  await expect(page.getByText('flushes and unmounts the drive so you can unplug it')).toBeVisible()
+  await eject.click()
+  await expect(page.getByRole('status').filter({ hasText: 'Safe to unplug' })).toBeVisible()
+  await expect(eject).toHaveCount(0)
+  await page.waitForTimeout(4500) // the next refresh: the message stays while the drive is away
+  await expect(page.getByRole('status').filter({ hasText: 'Safe to unplug' })).toBeVisible()
+})
 
 test('the stacker settings are on the Record tab too, and change the same settings', async ({ page }) => {
   await page.goto('/')
