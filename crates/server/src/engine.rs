@@ -6642,6 +6642,16 @@ impl Engine {
         let rel_name = format!("{}.ser", rel(&self.data_dir(), stem));
         let ctl = |c: &str| self.status.camera.as_ref().and_then(|cam| cam.controls.iter().find(|x| x.id == c)).map(|x| x.value);
         let (exposure, gain) = (ctl(CTRL_EXPOSURE_US), ctl("gain"));
+        // the library dark and flat that fit this burst, as the catalog of a recording on disk would name them: the stacker has no catalog entry
+        // for a burst it stacks from memory and, with nothing configured in stack.json, used to stack it with no dark and no flat at all
+        let calibration = self.cal_key().map(|k| {
+            let lib = self.scan_library();
+            let one = |kind| {
+                let c = crate::catalog::choose(&lib, &k, kind);
+                match &c.file { Some(f) => json!({ "file": f, "match": c.quality, "differs": c.differs, "size": c.size }), None => json!({ "file": null, "match": "none" }) }
+            };
+            json!({ "dark": one(crate::calkey::Kind::Dark), "flat": one(crate::calkey::Kind::Flat) })
+        });
         self.job_no += 1;
         let no = self.job_no;
         let est_s = count as f64 * self.stack_s_per_frame;
@@ -6657,7 +6667,7 @@ impl Engine {
                 ok
             }))
             && self.bridge.send_burst(&json!({ "t": "burst", "ring": job.sink_no, "id": no, "first": first, "count": count, "stem": rel_name,
-                "keep_percent": self.after.stack_keep_percent, "exposure_us": exposure, "gain": gain,
+                "keep_percent": self.after.stack_keep_percent, "exposure_us": exposure, "gain": gain, "calibration": calibration,
                 "disc": if job.disc_track.is_empty() { Value::Null } else { json!(job.disc_track) } }));
         if !sent {
             self.fallback(no, if count < 4 { "the burst has too few frames" } else { "the stacker could not be reached" }, Some(&job.sink));

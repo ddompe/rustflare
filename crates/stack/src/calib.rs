@@ -207,6 +207,12 @@ pub struct CatalogChoice {
 /// Reads the entry of `recording_name` from a parsed catalog; `dir` is the catalog's folder (the paths in it are relative to it).
 pub fn choice_from_catalog(catalog: &serde_json::Value, dir: &Path, recording_name: &str) -> Option<CatalogChoice> {
     let rec = catalog.get("recordings")?.as_array()?.iter().find(|r| r.get("file").and_then(|f| f.as_str()) == Some(recording_name))?;
+    Some(choice_from_record(rec, dir, "catalog.json"))
+}
+
+/// The dark and flat named by one record (`{"dark": {"file","match","differs"}, "flat": {...}}`: a catalog entry, or what the recorder sends
+/// with a burst handed over in memory); `dir` is what its paths are relative to, `from` names the source in the notes.
+pub fn choice_from_record(rec: &serde_json::Value, dir: &Path, from: &str) -> CatalogChoice {
     let mut out = CatalogChoice { dark: None, flat: None, notes: Vec::new() };
     for kind in ["dark", "flat"] {
         let e = &rec[kind];
@@ -217,10 +223,10 @@ pub fn choice_from_catalog(catalog: &serde_json::Value, dir: &Path, recording_na
             (Some(f), "exact") => {
                 let p = dir.join(f);
                 if p.exists() {
-                    out.notes.push(format!("{kind}: {label} (exact match, from catalog.json)"));
+                    out.notes.push(format!("{kind}: {label} (exact match, from {from})"));
                     Some(p)
                 } else {
-                    out.notes.push(format!("{kind}: {label} is named in catalog.json but is not there: not applied"));
+                    out.notes.push(format!("{kind}: {label} is named in {from} but is not there: not applied"));
                     None
                 }
             }
@@ -229,11 +235,14 @@ pub fn choice_from_catalog(catalog: &serde_json::Value, dir: &Path, recording_na
                 out.notes.push(format!("{kind}: {label} is only a nearest match (differs: {differs}): not applied"));
                 None
             }
-            _ => None,
+            _ => {
+                out.notes.push(format!("{kind}: none in the library fits these settings: not applied"));
+                None
+            }
         };
         if kind == "dark" { out.dark = path } else { out.flat = path }
     }
-    Some(out)
+    out
 }
 
 impl CalSet {
@@ -275,4 +284,32 @@ pub fn catalog_choice(src: &Path) -> Option<CatalogChoice> {
     let text = std::fs::read_to_string(dir.join("catalog.json")).ok()?;
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     choice_from_catalog(&v, dir, &src.file_name()?.to_string_lossy())
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn a_burst_handed_over_in_memory_gets_the_dark_and_flat_the_recorder_names() {
+        let dir = std::env::temp_dir().join(format!("rf-calrec-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("calibration/cam/darks")).unwrap();
+        std::fs::write(dir.join("calibration/cam/darks/d.ser"), b"x").unwrap();
+        let rec = json!({
+            "dark": { "file": "calibration/cam/darks/d.ser", "match": "exact", "differs": [] },
+            "flat": { "file": "calibration/cam/flats/f.ser", "match": "nearest", "differs": ["gain"] },
+        });
+        let c = choice_from_record(&rec, &dir, "the recorder");
+        assert_eq!(c.dark, Some(dir.join("calibration/cam/darks/d.ser")));
+        assert_eq!(c.flat, None, "a nearest match is never applied");
+        assert!(c.notes.iter().any(|n| n.contains("d.ser (exact match, from the recorder)")), "{:?}", c.notes);
+        assert!(c.notes.iter().any(|n| n.contains("only a nearest match (differs: gain)")), "{:?}", c.notes);
+        // named but gone, and nothing in the library: each says so
+        let gone = choice_from_record(&json!({ "dark": { "file": "calibration/cam/darks/gone.ser", "match": "exact" }, "flat": { "file": null, "match": "none" } }), &dir, "the recorder");
+        assert_eq!((gone.dark, gone.flat), (None, None));
+        assert!(gone.notes.iter().any(|n| n.contains("is named in the recorder but is not there")), "{:?}", gone.notes);
+        assert!(gone.notes.iter().any(|n| n.contains("none in the library fits")), "{:?}", gone.notes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

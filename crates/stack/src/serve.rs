@@ -129,7 +129,22 @@ fn burst(state_dir: &Path, v: &Value, rings: &HashMap<u64, Ring>, tlog: &Log, ca
     let (before, t) = (Counters::take(), Instant::now());
     let out = root.join("stacks");
     let track = crate::disc::parse(&v["disc"]);
-    let result = session::stack_source(&root, &out, &root.join(stem), &src, settings, track.as_deref(), &opts, &cals.as_ref().unwrap().1, cfg.float);
+    // the recorder says which library dark and flat fit this burst (it knows the camera's settings and the library, as the catalog does for a
+    // recording on disk); a burst that comes without that choice uses the configured ones
+    let mut cal_notes: Vec<String> = Vec::new();
+    let mut chosen: Option<CalSet> = None;
+    if v["calibration"].is_object() {
+        let choice = crate::calib::choice_from_record(&v["calibration"], &root, "the recorder");
+        cal_notes = choice.notes.clone();
+        if choice.dark.is_some() || choice.flat.is_some() {
+            match CalSet::from_catalog(&choice, settings) {
+                Ok(set) => chosen = Some(set),
+                Err(e) => cal_notes.push(format!("the recorder's dark and flat could not be loaded ({e}): the configured ones were used")),
+            }
+        }
+    }
+    let result = session::stack_source(&root, &out, &root.join(stem), &src, settings, track.as_deref(), &opts, chosen.as_ref().unwrap_or(&cals.as_ref().unwrap().1), cfg.float)
+        .map(|(mut e, s)| { cal_notes.append(&mut e.notes); e.notes = cal_notes; (e, s) });
     // frames the camera overwrote while we worked make the stack unusable: say so rather than hand back a torn one
     let result = result.and_then(|r| if src.intact() { Ok(r) } else { Err("part of the burst was overwritten in the ring while it was being stacked".to_string()) });
     let mut job = before.delta(&Counters::take());
