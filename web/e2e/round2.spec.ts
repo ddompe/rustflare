@@ -306,7 +306,7 @@ test.describe('the Start strip says what the stacker will do (P2d)', () => {
   test('one vocabulary in the cards and in the strip, and a stacker that is off says so', async ({ page }) => {
     await page.goto('/')
     await tab(page, 'Record')
-    await page.getByText('After each burst').first().click()
+    await page.locator('.rec-row', { hasText: 'After each burst' }).click()
     const names = ['Keep video', 'Video + stack', 'Stack only', 'Best frames + stack']
     for (const n of names) await expect(page.getByRole('button', { name: new RegExp(`^${n.replace('+', '\\+')}`) })).toBeVisible()
     const stackerUp = (await status(page)).after_burst.stacker_connected

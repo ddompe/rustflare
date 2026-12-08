@@ -5,7 +5,7 @@
 !!! note "Screenshot"
     The picture is from 2026-11-21 and shows an older layout (before the single Record form, After each burst, Stills and Files, and before the recording bar moved out of this tab). The text is current.
 
-This tab is for setting up a recording. Pause, Stop and everything that changes while it runs are on the [recording bar](#the-recording-bar) under the picture, on every tab, and the warnings and hints are short, dismissable messages in the [status bar](screen.md#the-status-bar). While a recording runs the form is greyed with one line, *Locked while recording. These settings apply to the next recording.*
+This tab opens with one card, *Start will record: 300 frames, every 60 s, 600 times* (with when it ends and the size of a burst), and one row for each decision: **What to record**, **How much and how often**, **After each burst**, **Saving to**, **Advanced** and **Single frame, prominence pair**. Each row shows its value and opens a sheet with only that decision's fields; **Done** closes it. Everything below that describes a field is in the sheet of the row named above it. This tab is for setting up a recording. Pause, Stop and everything that changes while it runs are on the [recording bar](#the-recording-bar) under the picture, on every tab, and the warnings and hints are short, dismissable messages in the [status bar](screen.md#the-status-bar). While a recording runs the form is greyed with one line, *Locked while recording. These settings apply to the next recording.*
 
 Frames go into a RAM buffer and are written to disk in the background, so the camera does not slow down for the disk until the buffer is full. Under **After each burst** you can also have each burst stacked from memory, and choose whether the video is kept: see [After each burst](recording-modes.md).
 
@@ -31,7 +31,7 @@ For both lane kinds your exposure and gain are restored at the end, and the fram
 
 ## When will it end, and sending the mount home
 
-With a number of repeats or cycles set (or a single recording), the Record tab shows **Ends about HH:MM (in 1 h 12 min)** under the plan, from the frame rate and exposures; while it records, the bar shows the same estimate from what has really happened. It is approximate: a recording that runs until you stop it has no end time.
+With a number of repeats or cycles set (or a single recording), the summary card shows **Ends about HH:MM (in 1 h 12 min)**, from the frame rate and exposures; while it records, the bar shows the same estimate from what has really happened. It is approximate: a recording that runs until you stop it has no end time.
 
 **Send the mount home when the recording finishes** (a switch above *File format*, off by default, needs the mount connected): when the recording ends by itself, guiding stops and the mount slews to its home position, which suits an unattended plan. Stopping the recording, pausing it, or an error never moves the mount, and it does nothing for a recording that runs until stopped. Keep the cables and counterweight clear.
 
@@ -60,7 +60,7 @@ The buffer size (default 1 GB) is set in More. The plan line names the first pro
 
 ## Power off the Pi when the recording finishes
 
-The **Power off the Pi when the recording finishes by itself** switch (Record tab, above *Advanced*) is for a night when you go to bed before the recording ends. When a recording with a set number of repeats, cycles, frames or time finishes **by itself**: the mount goes home, the stacking and the writing of the files finish, a **60 second countdown** starts (a chip on the picture says *Power off in N s*, and switching the switch off cancels it) and the Pi powers off.
+The **Power off the Pi when the recording finishes by itself** switch (Record tab, under the rows) is for a night when you go to bed before the recording ends. When a recording with a set number of repeats, cycles, frames or time finishes **by itself**: the mount goes home, the stacking and the writing of the files finish, a **60 second countdown** starts (a chip on the picture says *Power off in N s*, and switching the switch off cancels it) and the Pi powers off.
 
 There is also a separate switch, **Switch the camera's cooler off when the recording finishes by itself** (shown with a cooled camera): the same gentle warm-up and switch-off, and the Pi stays on. Pressing Stop leaves the cooler as it is.
 

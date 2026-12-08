@@ -18,7 +18,7 @@ const gb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${Math.max
  * What happens to each burst once it is captured. The plan line says what it costs on disk and whether the stacker can keep up
  * with the gaps between bursts; a mode that cannot be honoured is never quiet (the status bar says so, until dismissed).
  */
-export function AfterBurst({ status, nFrames, frameBytes, burstSecs, everySecs, bufFrames, onMoreStacking }: { status: Status; nFrames: number; frameBytes: number; burstSecs: number; everySecs: number; bufFrames: number; onMoreStacking?: () => void }) {
+export function AfterBurst({ bare, status, nFrames, frameBytes, burstSecs, everySecs, bufFrames, onMoreStacking }: { bare?: boolean; status: Status; nFrames: number; frameBytes: number; burstSecs: number; everySecs: number; bufFrames: number; onMoreStacking?: () => void }) {
   const a: AfterBurstState | undefined = status.after_burst
   const { err, run } = useAction()
   const [stackInfo, reloadStack] = useStackInfo()
@@ -41,8 +41,8 @@ export function AfterBurst({ status, nFrames, frameBytes, burstSecs, everySecs, 
   const stackSecs = nFrames * a.stack_s_per_frame
   const gap = everySecs > 0 ? everySecs - burstSecs : 0
 
-  return (
-    <Disclosure tour="after-burst" title="After each burst" summary={MODES.find((m) => m.id === a.mode)?.title}>
+  const body = (
+    <>
       <div className="mode-cards" role="group" aria-label="After each burst">
         {MODES.map((m) => (
           <button key={m.id} type="button" className="mode-card" aria-pressed={a.mode === m.id} disabled={!!noStack && m.id !== 'video' && a.mode !== m.id} onClick={() => set({ mode: m.id })}>
@@ -79,6 +79,7 @@ export function AfterBurst({ status, nFrames, frameBytes, burstSecs, everySecs, 
         <Field label="Plan a stack to take this many times its measured time" hint="If a stack might not finish before the camera overwrites the burst in memory, the burst is written as video instead. A larger margin gives up sooner.">{(id) => <input id={id} inputMode="decimal" defaultValue={a.margin} onBlur={(e) => { const v = parseFloat(e.target.value); if (v !== a.margin) void set({ margin: v }) }} />}</Field>
       </Disclosure>
       <ErrorLine error={err} />
-    </Disclosure>
+    </>
   )
+  return bare ? body : <Disclosure tour="after-burst" title="After each burst" summary={MODES.find((m) => m.id === a.mode)?.title}>{body}</Disclosure>
 }
