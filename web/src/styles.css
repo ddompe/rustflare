@@ -774,6 +774,8 @@ code { font-size: max(.875em, 12px); }
 .fullbtn { position: fixed; z-index: 30; right: calc(.6rem + env(safe-area-inset-right)); bottom: calc(45px + .5rem + env(safe-area-inset-bottom)); min-height: 44px; padding: 0 .8rem; font-size: .9rem; background: var(--surface); border: 1.5px solid var(--control-line); color: var(--fg); border-radius: 8px; }
 .fullrec { position: fixed; z-index: 30; left: calc(.6rem + env(safe-area-inset-left)); bottom: calc(45px + .5rem + env(safe-area-inset-bottom)); min-height: 44px; padding: 0 .9rem; display: inline-flex; align-items: center; gap: .45rem; background: var(--danger); color: #fff; border: 1px solid #ff8a80; border-radius: 8px; font-weight: 800; }
 .fullrec .tone-icon { color: #fff; }
+.fullrec-ask { position: fixed; z-index: 31; left: calc(.6rem + env(safe-area-inset-left)); right: calc(.6rem + env(safe-area-inset-right)); bottom: calc(45px + .5rem + env(safe-area-inset-bottom)); }
+@media (min-width: 700px), (orientation: landscape) { .fullrec-ask { left: auto; width: min(560px, calc(100vw - 1.2rem)); } }
 .app[data-full] { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); grid-template-areas: 'view'; }
 .app[data-full] .top, .app[data-full] .tabs, .app[data-full] .panel, .app[data-full] .strip { display: none; }
 .app[data-full] .sbar { display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 29; padding-left: env(safe-area-inset-left); padding-right: env(safe-area-inset-right); }

@@ -42,7 +42,7 @@ Overlays (widgets) and the cards opened from the rail (Slew, Solve, Go to, Focus
 
 ![Hide controls](../img/manual/hide-controls.png)
 
-**Hide controls** (top right of the header) hides the header, the panel, the tabs and the Start strip so only the live view and its tools remain. The status bar stays at the bottom (a lost Sun or a message you have not dismissed must not be hidden), and while a recording runs a red **Recording · Stop** button stays too. **Show controls** brings everything back. Rotate the phone to landscape for the largest picture, and pinch to zoom.
+**Hide controls** (top right of the header) hides the header, the panel, the tabs and the Start strip so only the live view and its tools remain. The status bar stays at the bottom (a lost Sun or a message you have not dismissed must not be hidden), and while a recording runs a red **Recording · Stop** button stays too (it asks *Stop recording?* first, like the bar, and goes back to *Keep recording* after 8 seconds). **Show controls** brings everything back. Rotate the phone to landscape for the largest picture, and pinch to zoom.
 
 ## The status bar
 

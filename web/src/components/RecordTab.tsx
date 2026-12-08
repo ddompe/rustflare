@@ -11,6 +11,7 @@ import { ProminencePair } from './ProminencePair'
 import { LaneEditor, parseLanes, PRESETS } from './BracketLanes'
 import { useSetting } from '../settings'
 import { profileOf, why } from '../profile'
+import { setPlanProblem } from '../messages'
 
 const gb = (b: number) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : `${(b / 1e6).toFixed(0)} MB`)
 
@@ -80,9 +81,8 @@ export function RecordTab({ status, goto, openFiles, toCamera }: { status: Statu
   }
 
   // the one problem the plan line names (the rest is a message in the status bar): the drive cannot keep up, or a burst is bigger than the RAM buffer
-  const problem = fullSpeedLimit
-    ? `Drive too slow for full speed: buffer full after ${fullSpeedLimit.secs < 90 ? `${Math.round(fullSpeedLimit.secs)} s` : `${(fullSpeedLimit.secs / 60).toFixed(1)} min`}.`
-    : bufFrames > 0 && nFrames > bufFrames ? `Larger than the RAM buffer (${bufFrames} frames).` : ''
+  // a drive too slow is a message in the status bar (plan.slow_drive); the plan line only says so shortly
+  const problem = fullSpeedLimit ? 'Drive is slow: see the status bar.' : bufFrames > 0 && nFrames > bufFrames ? `Larger than the RAM buffer (${bufFrames} frames).` : ''
 
   // the plain words for each decision: the summary card and the rows say them, the sheets change them
   const lanesPerCycle = kind === 'hdr' ? lanes.length : 2
@@ -98,6 +98,7 @@ export function RecordTab({ status, goto, openFiles, toCamera }: { status: Statu
 
   return (
     <>
+      <PlanSignal slowDriveSecs={fullSpeedLimit ? fullSpeedLimit.secs : null} />
       {busy && <div className="locked-line" role="status">Locked while recording. These settings apply to the next recording.</div>}
       <fieldset className="locked" disabled={busy}>
       <Section title="Record" error={err}>
@@ -181,6 +182,13 @@ export function RecordTab({ status, goto, openFiles, toCamera }: { status: Statu
 type SheetId = 'what' | 'amount' | 'after' | 'saving' | 'advanced' | 'stills'
 
 /** One decision of the setup: its name, its value in plain words, and a tap that opens the sheet with only its fields. */
+/** Tells the status bar about the drive problem of the plan while the Record tab is open (nothing is drawn). */
+function PlanSignal({ slowDriveSecs }: { slowDriveSecs: number | null }) {
+  useEffect(() => { setPlanProblem(slowDriveSecs == null ? null : { slowDriveSecs }) }, [slowDriveSecs])
+  useEffect(() => () => setPlanProblem(null), [])
+  return null
+}
+
 function Row({ title, value, tag, tour, onClick }: { title: string; value: string; tag?: string; tour?: string; onClick: () => void }) {
   return (
     <li>

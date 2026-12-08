@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useSyncExternalStore } from 'react'
 import { explainStatus, Status, StorageInfo } from './api'
 import { Saved, sizeText } from './saved'
 
@@ -23,10 +23,20 @@ export interface Message {
   recordOnly?: boolean
 }
 
+/** What the Record tab's plan found out about the drive (the form lives there): how long the RAM buffer lasts at full camera speed, or null when the plan is fine. */
+let plan: { slowDriveSecs: number } | null = null
+const listeners = new Set<() => void>()
+export function setPlanProblem(next: { slowDriveSecs: number } | null) {
+  if ((plan?.slowDriveSecs ?? null) === (next?.slowDriveSecs ?? null)) return
+  plan = next
+  listeners.forEach((l) => l())
+}
+export const usePlanProblem = () => useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l) } }, () => plan)
+
 const RANK: Record<Severity, number> = { bad: 0, warn: 1, info: 2 }
 
 /** All the messages the current state gives rise to, worst first (the order inside a severity is the order below). */
-export function messagesFor(status: Status | null, storage: StorageInfo | null, saved: Saved | null): Message[] {
+export function messagesFor(status: Status | null, storage: StorageInfo | null, saved: Saved | null, planProblem: { slowDriveSecs: number } | null = null): Message[] {
   const out: Message[] = []
   if (!status) return out
   const lost = !!status.tracking?.lost
@@ -55,6 +65,11 @@ export function messagesFor(status: Status | null, storage: StorageInfo | null, 
   if (busy && c.buffer_capacity > 0 && c.buffer_queued / c.buffer_capacity >= 0.85) {
     const dropping = (c.dropped ?? 0) > 0
     out.push({ id: 'buffer.high', sig: dropping ? 'dropping' : 'high', severity: dropping ? 'bad' : 'warn', text: `Buffer ${Math.round((100 * c.buffer_queued) / c.buffer_capacity)}%: the drive is too slow`, detail: `${c.buffer_queued} of ${c.buffer_capacity} frames are waiting to be written (${c.disk_mb_s.toFixed(0)} MB/s). ${dropping ? 'Frames are being dropped.' : 'Once it is full the camera slows to the speed of the drive.'}` })
+  }
+  if (planProblem) {
+    const secs = planProblem.slowDriveSecs
+    const t = secs < 90 ? `${Math.round(secs)} s` : `${(secs / 60).toFixed(1)} min`
+    out.push({ id: 'plan.slow_drive', recordOnly: true, sig: String(Math.round(secs / 10)), severity: 'warn', text: `Drive too slow: buffer full after ${t}`, detail: `At the camera's full speed this recording writes faster than the drive can take it, so the RAM buffer is full after ${t}. Then the camera slows to the drive's speed (Never lose frames) or frames are dropped (Keep camera speed). 8-bit, a smaller region or shorter bursts avoid it.`, action: { label: 'Change', go: 'storage' } })
   }
   const a = status.after_burst
   if (a && a.mode !== 'video' && !a.stacker_connected) out.push({ id: 'stacker.off', sig: a.mode, severity: 'warn', text: 'Stacker off: bursts saved as video', detail: 'The stacker is not running, so bursts are saved as video for now. RustFlare tries to restart it by itself; if it stays off, restart the Pi (More > Stacking has details).', action: { label: 'Open', go: 'stacking' } })
