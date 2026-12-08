@@ -778,7 +778,8 @@ impl Calibrator {
                 // too near the edge (two frames in a row, and nearer than it began): stop, the move so far is what is measured
                 if !mv.ret {
                     if let (Some(f), Some(d), Some(d0)) = (self.field, self.edge_distance(pos), self.edge_distance(mv.from)) {
-                        if d < f.edge_margin && d < d0 { self.edge_hits += 1 } else { self.edge_hits = 0 }
+                        // a target whose centre began outside the frame (a partial Sun, its centre only estimated) is not at risk of leaving it
+                        if d0 > 0.0 && d < f.edge_margin && d < d0 { self.edge_hits += 1 } else { self.edge_hits = 0 }
                         if self.edge_hits >= 2 {
                             let executed = elapsed.min(mv.issued);
                             self.cut = true;
@@ -1337,6 +1338,21 @@ mod tests {
         w.pos = start;
         let (_, c, _) = calibrate_with(&mut w, Calibrator::new());
         assert!(c.report().moved_px[0] > 130.0);
+    }
+
+    #[test]
+    fn a_partial_sun_whose_centre_is_off_the_frame_is_calibrated_not_cut_short() {
+        // 2026-12-08: a Sun bigger than the frame, its centre estimate below the bottom edge: the edge guard cut every move after 2 to 5 px
+        let (p, q) = axis_dirs();
+        let field = CalField { width: 496.0, height: 496.0, radius: Some(600.0), px_per_sec_1x: None, edge_margin: 40.0 };
+        let mut w = World::new(Vec2::default(), 0.3);
+        w.axes = Some((p * 5.0, q * 5.0));
+        w.pos = Vec2::new(248.0, 560.0);
+        let (cal, mut c, _) = calibrate_with(&mut w, Calibrator::for_field(field));
+        let events = c.take_events();
+        assert!(!events.iter().any(|e| matches!(e, CalEvent::CutShort { .. })), "{events:?}");
+        assert!(!c.report().cut_short);
+        assert!(cal.is_ok(), "{cal:?}");
     }
 
     #[test]
