@@ -1662,3 +1662,15 @@ test('the automatic site and time sync on connecting is a saved setting, on by d
   await page.getByRole('switch', { name: 'Send them by themselves when connecting' }).click()
   await expect.poll(flag).toBe(true)
 })
+
+test('More starts with a Ready to record card: one state per line, a tap opens its section', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('tab', { name: /^More/ }).click()
+  const card = page.getByRole('region', { name: 'Ready to record?' })
+  for (const l of ['Optical setup', 'Site and clock', 'Storage', 'Calibration']) await expect(card.getByText(l, { exact: true })).toBeVisible()
+  await expect(card.getByText(/free/)).toBeVisible({ timeout: 10_000 })
+  await card.getByRole('button', { name: /^Storage:/ }).click()
+  const d = page.locator('details.disc', { has: page.locator('.disc-title', { hasText: /^Storage$/ }) })
+  await expect(d).toHaveJSProperty('open', true)
+  await expect(d.locator('.disc-sum')).toContainText('free')
+})

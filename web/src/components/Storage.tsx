@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { api, Status, StorageInfo, reportError } from '../api'
 import { ErrorLine, Field, Switch, useAction } from './ui'
 
-const gb = (b: number | null) => (b == null ? '?' : b >= 1e12 ? `${(b / 1e12).toFixed(2)} TB` : `${(b / 1e9).toFixed(b >= 1e10 ? 0 : 1)} GB`)
+export const gb = (b: number | null) => (b == null ? '?' : b >= 1e12 ? `${(b / 1e12).toFixed(2)} TB` : `${(b / 1e9).toFixed(b >= 1e10 ? 0 : 1)} GB`)
 
 export interface StorageData { current: StorageInfo; candidates: StorageInfo[] }
 

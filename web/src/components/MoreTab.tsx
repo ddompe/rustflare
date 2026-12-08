@@ -4,7 +4,8 @@ import { Display } from '../display'
 import { Disclosure, ErrorLine, Field, RangeField, Switch, useAction } from './ui'
 import { FolderTags } from './FolderTags'
 import { Stacking, stackSummary, useStackInfo } from './Stacking'
-import { StorageSettings } from './Storage'
+import { gb, StorageSettings, useStorage } from './Storage'
+import { ReadyCard } from './ReadyCard'
 import { useStretch } from '../stretch'
 import { SessionLog } from './SessionLog'
 import { EclipseSettings } from './EclipseSettings'
@@ -149,6 +150,7 @@ export function MoreTab({ status, display, setDisplay, resetDisplay, focus, open
   const [open, setOpen] = useState<string | null>(focus?.id ?? (saved || null))
   useEffect(() => { if (focus) setOpen(focus.id) }, [focus?.nonce]) // eslint-disable-line react-hooks/exhaustive-deps
   const [stackInfo, reloadStack] = useStackInfo()
+  const { data: storage } = useStorage()
   const [lockSeen, setLockSeen] = useSetting('ui.autolock_seen', false)
   const o = status?.optics
   const sun = status?.sun
@@ -165,18 +167,19 @@ export function MoreTab({ status, display, setDisplay, resetDisplay, focus, open
           <div className="btnrow tight"><button type="button" className="grow" onClick={() => setLockSeen(true)}>Got it</button></div>
         </div>
       )}
+      <ReadyCard status={status} storage={storage} open={setOpen} />
       {item('display', 'Display', `${display.tint === 'none' ? 'grayscale' : display.tint === 'orange' ? 'H-alpha orange' : 'deep red'} · ${display.rings ? `${display.rings} rings` : 'no rings'}`, <DisplaySettings d={display} set={setDisplay} reset={resetDisplay} status={status} />)}
       {item('optics', 'Optical setup', (o?.setup?.active ? `${o.setup.active}${o.setup.modified ? ' (modified)' : ''} · ` : '') + (o && differs(o) ? `size check suggests ${o.suggested_multiplier!.toFixed(2)}× (entered ${o.focal_multiplier}×)` : mismatch ? 'check radius' : o?.focal_length_mm ? `${o.focal_length_mm}${o.focal_multiplier !== 1 ? ` × ${o.focal_multiplier}` : ''} mm${o.scale_arcsec_per_px ? ` · ${o.scale_arcsec_per_px.toFixed(2)}″/px` : ''}` : 'not set'), <OpticsSettings status={status} openOptics={openOptics} opticsOpen={opticsOpen} />)}
       {item('site', 'Site', status?.site ? `${status.site.latitude.toFixed(2)}°, ${status.site.longitude.toFixed(2)}°` : 'not set', <SiteSettings status={status} />)}
       {item('stacking', 'Stacking', stackSummary(stackInfo), <Stacking info={stackInfo} status={status} reload={reloadStack} onOpenFiles={() => openFiles('stacks')} />)}
-      {item('storage', 'Storage', 'where captures are saved', <StorageSettings status={status} />)}
-      {item('foldernames', 'Folder names', 'camera and setup tags', <FolderTags />)}
+      {item('storage', 'Storage', storage ? `${gb(storage.current.free)} free${storage.current.problem || storage.current.max_file_bytes != null ? ' · check' : ''}` : '', <StorageSettings status={status} />)}
+      {item('foldernames', 'Folder names', 'camera and setup tags in the names', <FolderTags />)}
       {(pw?.battery || pw?.pi || pw?.can_sleep || pw?.has_lid) && item('power', 'Power and computer', pw.battery ? `battery ${Math.round(pw.battery.percent)}%${pw.battery.charging || pw.battery.on_ac ? ' · mains' : ''}` : pw.pi?.undervoltage_now ? 'under-voltage' : pw.pi?.input_v != null ? `${pw.pi.input_v.toFixed(2)} V` : pw.awake_held ? 'keeping awake' : '', <PowerSettings status={status} />)}
       {item('platesolve', 'Plate solving', status?.solver ? (status.solver.download.running ? `downloading ${Math.round(100 * status.solver.download.bytes_done / Math.max(1, status.solver.download.bytes_total))}%` : status.solver.ready ? 'ready' : status.solver.program ? 'needs index files' : 'solver not installed') : '', <PlateSolveSettings status={status} />)}
       {item('buffer', 'RAM buffer', status?.capture ? `${status.capture.buffer_mb} MB` : '', <BufferSettings status={status} />)}
       {item('eclipse', 'Eclipse', `${status?.eclipse_settings?.mode ?? 'auto'}${status?.eclipse ? ' · eclipse now' : ''}${status?.eclipse_settings?.trace_running ? ' · tracing' : ''}`, <EclipseSettings status={status} />)}
-      {item('sessionlog', 'Session log', status?.session_log?.enabled ? 'recording' : 'off', <SessionLog status={status} />)}
-      {item('guides', 'Guides and glossary', 'tour of the app, what the words mean', <div><p className="hint-text">Short tours that light up the control being explained, in order of complexity, and a glossary of the words the app uses. The ? in the header opens the same list.</p><button type="button" className="wide" onClick={openGuides}>Open the guides</button></div>)}
+      {item('sessionlog', 'Session log', status?.session_log?.enabled ? 'recording' : 'log off', <SessionLog status={status} />)}
+      {item('guides', 'Guides and glossary', 'tours and the glossary', <div><p className="hint-text">Short tours that light up the control being explained, in order of complexity, and a glossary of the words the app uses. The ? in the header opens the same list.</p><button type="button" className="wide" onClick={openGuides}>Open the guides</button></div>)}
       {item('startup', 'Startup', status?.startup.enabled ? 'reconnects' : 'manual', <Startup status={status} />)}
     </>
   )
