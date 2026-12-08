@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bar states</title><style>
+:root{color-scheme:light;--bg:#f6f3ef;--surface:#fff;--raised:#e9e3dd;--line:#7d726b;--line-soft:#cfc7c0;--fg:#14110f;--muted:#3a332f;--faint:#5d544f;
+--accent:#b03d0b;--accent-ink:#fff;--ok:#14683a;--bad:#b3261e;--warn:#8a5a00;--info:#0b6a80;--danger:#b3261e;--control-line:#6b625d;--track:#857a73;--radius:10px;--tap:48px}
+*{box-sizing:border-box}
+body{margin:0;background:#d9d2cb;color:var(--fg);font:16px/1.4 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;padding:20px}
+.board{display:flex;gap:24px;align-items:flex-start;justify-content:center;flex-wrap:nowrap}
+.cap{font:700 13px/1.3 system-ui;color:#3a332f;margin:0 0 6px;max-width:390px}
+.col{display:flex;flex-direction:column}
+.dev{background:var(--bg);border:2px solid #14110f;border-radius:22px;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.phone{width:390px;height:844px}
+.tablet{width:1180px;height:760px;border-radius:16px}
+.top{display:flex;align-items:center;gap:.6rem;padding:.3rem .8rem;height:44px;border-bottom:1px solid var(--line-soft);flex:none}
+.top b{font-size:1.1rem;font-weight:800;letter-spacing:-.03em}.top b i{font-style:normal;color:var(--accent)}
+.conn{font-size:.8rem;color:var(--muted);display:flex;gap:.35rem;align-items:center}.conn:before{content:'';width:.55rem;height:.55rem;border-radius:50%;background:var(--ok)}
+.top .r{margin-left:auto;display:flex;gap:.3rem}.top .r span{border:1.5px solid var(--control-line);border-radius:8px;padding:.15rem .6rem;font-weight:700;font-size:.85rem}
+.main{flex:1;min-height:0;display:flex;flex-direction:column}
+.tablet .main{flex-direction:row}
+.view{display:flex;flex-direction:column;gap:.5rem;padding:.5rem;min-height:0}
+.tablet .view{flex:1;padding:.75rem}
+.pic{position:relative;background:#000;border-radius:8px;overflow:hidden;flex:none}
+.phone .pic{height:236px}.tablet .pic{flex:1}
+.sun{position:absolute;border-radius:50%;background:radial-gradient(circle at 45% 40%,#d8d8d8,#8e8e8e 62%,#555);filter:blur(.3px)}
+.pic svg{position:absolute;inset:0;width:100%;height:100%}
+.chips{position:absolute;left:.5rem;top:.5rem;display:flex;flex-direction:column;gap:.3rem;align-items:flex-start;max-width:78%}
+.chip{display:inline-flex;align-items:center;gap:.4rem;min-height:36px;padding:0 .7rem;border-radius:999px;font-size:.85rem;font-weight:700;background:var(--surface);border:1.5px solid var(--control-line);color:var(--fg)}
+.chip i{width:.55rem;height:.55rem;border-radius:50%;background:var(--faint);flex:none}
+.chip.warn{border-color:var(--warn);color:var(--warn)}.chip.warn i{background:var(--warn)}
+.chip.info i{background:var(--info)}.chip.ok i{background:var(--ok)}
+.chip.bad{background:var(--bad);border-color:var(--bad);color:#fff}.chip.bad i{background:#fff;border-radius:1px;transform:rotate(45deg)}
+.chip .go{font-weight:800;text-decoration:underline;text-underline-offset:3px;margin-left:.15rem}
+.phone .chips{max-width:60%}
+.hud{position:absolute;right:.5rem;top:.5rem;background:#000b;color:#fff;border:1px solid #fff5;border-radius:8px;padding:.25rem .6rem;font-size:.8rem}
+.hud b{font-size:1.2rem}
+.hud2{position:absolute;left:.5rem;bottom:.5rem;background:#000b;color:#fff;border-radius:8px;padding:.3rem .6rem;font-size:.8rem;line-height:1.35}
+.hud2 .ok{color:#62e38f}
+.panel{flex:1;min-height:0;overflow:hidden;padding:.6rem .9rem;background:var(--bg);position:relative}
+.tablet .side{width:400px;display:flex;flex-direction:column;border-left:1px solid var(--line-soft);flex:none}
+.tabs{display:flex;background:var(--surface);flex:none;border-top:1px solid var(--line)}
+.tablet .tabs{border-top:0;border-bottom:1px solid var(--line)}
+.tabs div{flex:1;min-height:52px;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:.85rem;font-weight:700;color:var(--muted);position:relative;gap:.1rem}
+.tabs div.on{background:var(--raised);color:var(--fg)}.tabs div.on:after{content:'';position:absolute;left:0;right:0;top:0;height:4px;background:var(--accent)}
+.tablet .tabs div.on:after{top:auto;bottom:0}
+.tabs i{width:.6rem;height:.6rem;border-radius:50%;background:var(--faint)}.tabs i.rec{background:var(--bad)}.tabs i.ok{background:var(--ok)}
+.sbar{height:40px;border-top:1px solid var(--line-soft);display:flex;align-items:center;justify-content:space-between;padding:0 .8rem;font-size:.85rem;color:var(--muted);flex:none;background:var(--surface)}
+.phone .sbar{order:3}
+button,.btn{font:inherit;font-weight:650;min-height:var(--tap);padding:0 1rem;background:var(--raised);border:1.5px solid var(--control-line);border-radius:var(--radius);color:var(--fg);display:inline-flex;align-items:center;justify-content:center;gap:.4rem}
+.btn.primary{background:var(--accent);color:#fff;border-color:var(--accent);font-weight:750}
+.btn.danger{background:var(--danger);color:#fff;border-color:#7a1712;font-weight:750}
+.btn.quiet{background:none;border-color:transparent;text-decoration:underline;text-underline-offset:3px;color:var(--muted)}
+.btn.small{min-height:44px;font-size:.95rem}.btn.wide{width:100%}
+.btn[aria-disabled=true]{opacity:.5}
+.muted{color:var(--muted)}.hint{color:var(--muted);font-size:.88rem;margin:.3rem 0}
+h2{font-size:1.1rem;margin:.1rem 0 .5rem}
+.lbl{font-size:.9rem;font-weight:600;color:var(--muted);margin-bottom:.25rem;display:block}
+.in{min-height:var(--tap);background:#fff;border:1.5px solid var(--control-line);border-radius:var(--radius);padding:0 .75rem;display:flex;align-items:center;font-size:1rem}
+.in.ph{color:var(--faint)}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:.6rem}
+.fld{margin:.5rem 0}
+.seg{display:flex;border:1.5px solid var(--control-line);border-radius:var(--radius);overflow:hidden;margin:.4rem 0}
+.seg span{flex:1;min-height:46px;display:flex;align-items:center;justify-content:center;font-weight:650;background:#fff;text-align:center;font-size:.95rem}
+.seg span+span{border-left:1.5px solid var(--control-line)}.seg span.on{background:var(--accent);color:#fff}
+.row{display:flex;align-items:center;gap:.6rem;min-height:56px;padding:.4rem 0;border-top:1px solid var(--line-soft)}
+.row:first-of-type{border-top:0}
+.row .k{font-weight:700}.row .v{color:var(--muted);font-size:.92rem}.row .t{flex:1;min-width:0}.row .ch{font-size:1.4rem;color:var(--faint)}
+.disc{border-top:1px solid var(--line-soft);min-height:52px;display:flex;align-items:center;justify-content:space-between;gap:.5rem;font-weight:700}
+.disc small{font-weight:500;color:var(--muted);font-size:.88rem;text-align:right}
+.plan{border:1.5px solid var(--line);border-radius:var(--radius);background:var(--surface);padding:.6rem .8rem;margin:.4rem 0 .6rem}
+.plan b{font-size:1.05rem}
+.plan .big{font-size:1.25rem;font-weight:800;font-variant-numeric:tabular-nums}
+.sw{display:flex;align-items:center;gap:.7rem;min-height:52px}.sw .tx{flex:1}.sw .tx b{display:block;font-weight:650}
+.swt{width:56px;height:32px;border-radius:16px;background:#cfc7c0;border:2px solid var(--control-line);position:relative;flex:none}
+.swt:after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:var(--fg)}
+.swt.on{background:var(--accent);border-color:var(--accent)}.swt.on:after{left:27px;background:#fff}
+.locked{opacity:.55}
+.lockline{border:1.5px dashed var(--line);border-radius:var(--radius);padding:.5rem .7rem;font-weight:600;font-size:.92rem;margin-bottom:.6rem;background:var(--surface)}
+/* the live bar */
+.bar{background:var(--surface);border:2px solid var(--bad);border-radius:var(--radius);padding:.45rem .55rem .5rem .75rem;display:grid;grid-template-columns:1fr auto auto;gap:.2rem .5rem;align-items:center;flex:none}
+.bar.paused{border-color:var(--warn)}.bar.saving{border-color:var(--info)}.bar.flats{border-color:var(--info)}
+.bar .ttl{display:flex;align-items:baseline;gap:.5rem;flex-wrap:wrap;min-width:0}
+.bar .st{font-size:.8rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--bad);display:inline-flex;align-items:center;gap:.35rem}
+.bar .st:before{content:'';width:.6rem;height:.6rem;border-radius:50%;background:var(--bad)}
+.bar.paused .st{color:var(--warn)}.bar.paused .st:before{background:var(--warn);border-radius:1px;width:.5rem;height:.6rem}
+.bar.saving .st,.bar.flats .st{color:var(--info)}.bar.saving .st:before,.bar.flats .st:before{background:var(--info)}
+.bar .big{font-size:1.45rem;font-weight:800;font-variant-numeric:tabular-nums;line-height:1.1}
+.bar .big small{font-size:.9rem;font-weight:650;color:var(--muted)}
+.bar .btn{min-height:52px;min-width:76px;padding:0 .8rem}
+.bar .prog{grid-column:1/-1;height:.6rem;background:#d8d0c9;border-radius:6px;overflow:hidden;position:relative}
+.bar .prog i{position:absolute;left:0;top:0;bottom:0;background:var(--accent)}
+.bar .prog b{position:absolute;top:0;bottom:0;width:2px;background:#fff}
+.bar .sub{grid-column:1/-1;display:flex;justify-content:space-between;gap:.5rem;font-size:.92rem;color:var(--muted);font-variant-numeric:tabular-nums;flex-wrap:wrap}
+.bar .sub b{color:var(--fg)}
+.bar.mini{grid-template-columns:1fr auto auto;padding:.35rem .5rem .35rem .75rem}
+.sq{width:14px;height:14px;background:#fff;border-radius:2px;display:inline-block}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);border-top:2px solid var(--line);border-radius:16px 16px 0 0;padding:.7rem .9rem 1rem;box-shadow:0 -8px 24px #0003}
+.sheet h3{margin:0 0 .4rem;font-size:1rem}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:.35rem .9rem;font-size:.95rem}.kv dt{color:var(--muted)}.kv dd{margin:0;font-weight:650;text-align:right}
+.grab{width:44px;height:5px;border-radius:3px;background:var(--line);margin:0 auto .5rem}
+.back{position:absolute;inset:0;background:#14110f88;display:flex;align-items:flex-end;justify-content:center}
+.back.mid{align-items:center}
+.modal{background:var(--bg);border:2px solid #14110f;width:100%;border-radius:16px 16px 0 0;max-height:96%;overflow:hidden;display:flex;flex-direction:column}
+.back.mid .modal{width:640px;border-radius:16px}
+.modal header{display:flex;align-items:center;justify-content:space-between;padding:.6rem .9rem;border-bottom:1px solid var(--line-soft)}
+.modal header h2{margin:0}.modal .body{padding:.6rem .9rem 1rem;overflow:hidden}
+.item{display:flex;gap:.6rem;align-items:center;border:1.5px solid var(--line-soft);background:var(--surface);border-radius:var(--radius);padding:.5rem .7rem;margin:.4rem 0;min-height:64px}
+.item.sel{border-color:var(--accent);border-width:2px}
+.radio{width:22px;height:22px;border-radius:50%;border:2px solid var(--control-line);flex:none;background:#fff}.sel .radio{border:7px solid var(--accent)}
+.item .t{flex:1;min-width:0}.item .t b{display:block}.item .t span{font-size:.88rem;color:var(--muted)}
+.tag{font-size:.8rem;font-weight:800;border:1.5px solid;border-radius:6px;padding:.05rem .4rem;white-space:nowrap}
+.tag.ok{color:var(--ok);border-color:var(--ok)}.tag.warn{color:var(--warn);border-color:var(--warn)}
+.note{margin:.5rem 0;padding:.5rem .7rem;border-left:5px solid var(--warn);background:#fff;font-weight:600;font-size:.92rem}
+.stripstart{display:flex;gap:.5rem;align-items:center;flex:none}
+.start{flex:1;display:flex;align-items:center;gap:.7rem;min-height:60px;border:2px solid var(--line);background:var(--surface);border-radius:var(--radius);padding:.3rem .8rem}
+.start .rg{width:40px;height:40px;border-radius:50%;background:#e5322d;border:3px solid #fff;box-shadow:0 0 0 2px var(--control-line);flex:none}
+.start b{display:block;font-size:1.05rem}.start span{font-size:.85rem;color:var(--muted)}
+.states{display:flex;flex-direction:column;gap:12px;width:560px}
+.states .cell{background:var(--bg);border:2px solid #14110f;border-radius:14px;padding:.6rem}
+.states .cell p{margin:0 0 .4rem;font-size:.8rem;font-weight:800;color:var(--faint);text-transform:uppercase;letter-spacing:.05em}
+</style></head><body><div class="board"><div class="states"><div class="cell"><p>Idle (armed): the Start strip, what it will do</p><div class="stripstart"><div class="start"><div class="rg"></div><div><b>Start</b><span>Sequence · 300 frames, every 60 s</span></div></div><div class="btn">Snap</div></div></div><div class="cell"><p>Capturing a burst</p><div class="bar" role="status"><div class="ttl"><span class="st">Recording</span><span class="big">Burst 26 <small>of 600</small></span></div><div class="btn">Pause</div><div class="btn danger"><span class="sq"></span>Stop</div>
+<div class="prog"><i style="width:4.6%"></i></div>
+<div class="sub"><span>Frame <b>206/300</b></span><span>Ends about <b>16:10</b> · in 6 h 22 min</span></div></div></div><div class="cell"><p>Waiting for the next burst: one countdown</p><div class="bar" role="status"><div class="ttl"><span class="st">Recording</span><span class="big">Burst 26 <small>of 600</small></span></div><div class="btn">Pause</div><div class="btn danger"><span class="sq"></span>Stop</div>
+<div class="prog"><i style="width:4.3%"></i></div>
+<div class="sub"><span>Burst saved · next in <b>21 s</b></span><span>Ends about <b>16:10</b> · in 6 h 22 min</span></div></div></div><div class="cell"><p>Single sequence (no bursts)</p><div class="bar" role="status"><div class="ttl"><span class="st">Recording</span><span class="big">206 <small>of 300 frames</small></span></div><div class="btn">Pause</div><div class="btn danger"><span class="sq"></span>Stop</div>
+<div class="prog"><i style="width:68%"></i></div>
+<div class="sub"><span>About <b>4 s</b> left</span><span>Ends about <b>14:32</b></span></div></div></div><div class="cell"><p>Flushing: writing the buffer</p><div class="bar saving" role="status"><div class="ttl"><span class="st">Saving</span><span class="big">38 <small>frames left to write</small></span></div><div class="btn" aria-disabled="true">Pause</div><div class="btn danger" aria-disabled="true"><span class="sq"></span>Stop</div>
+<div class="prog"><i style="width:81%;background:var(--info)"></i></div>
+<div class="sub"><span>Do not unplug the drive yet</span><span>then: stacking 2 bursts</span></div></div></div></div><div class="states"><div class="cell"><p>Paused by you</p><div class="bar paused" role="status"><div class="ttl"><span class="st">Paused by you</span><span class="big">Burst 26 <small>of 600</small></span></div><div class="btn primary">Resume</div><div class="btn danger">Discard</div>
+<div class="prog"><i style="width:4.6%;background:var(--warn)"></i></div>
+<div class="sub"><span>Resume carries on in new files (-resumed)</span></div></div></div><div class="cell"><p>Paused by the meridian flip</p><div class="bar paused" role="status"><div class="ttl"><span class="st">Paused: meridian flip</span><span class="big">Burst 26 <small>of 600</small></span></div><div class="btn" aria-disabled="true">Resume</div><div class="btn danger">Discard</div>
+<div class="prog"><i style="width:4.6%;background:var(--warn)"></i></div>
+<div class="sub"><span>Starts again by itself when the flip is done</span></div></div></div><div class="cell"><p>Stacking after a burst</p><div class="bar saving" role="status"><div class="ttl"><span class="st">Stacking</span><span class="big">2 <small>bursts in the queue</small></span></div><div class="btn" aria-disabled="true">Pause</div><div class="btn danger"><span class="sq"></span>Stop</div>
+<div class="prog"><i style="width:40%;background:var(--info)"></i></div>
+<div class="sub"><span>Camera is free: you can start the next recording</span></div></div></div><div class="cell"><p>Flats or darks running</p><div class="bar flats" role="status"><div class="ttl"><span class="st">Flats</span><span class="big">12 <small>of 50 frames</small></span></div><div class="btn" aria-disabled="true">Pause</div><div class="btn danger"><span class="sq"></span>Stop</div>
+<div class="prog"><i style="width:24%;background:var(--info)"></i></div>
+<div class="sub"><span>Keep the cap or diffuser on</span></div></div></div><div class="cell"><p>Chips on the picture (never in the bar)</p><div style="display:flex;flex-wrap:wrap;gap:.4rem"><span class="chip warn"><i></i>Drive on USB 3: use a black USB 2 port</span><span class="chip warn"><i></i>Buffer 85%: disk too slow</span><span class="chip bad"><i></i>3 frames lost</span><span class="chip info"><i></i>Will power off after the recording</span><span class="chip info"><i></i>Mount goes home after</span><span class="chip ok"><i></i>Saved burst_b026 · 1.9 GB</span></div></div></div></div></body></html>
