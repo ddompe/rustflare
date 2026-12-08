@@ -129,7 +129,7 @@ export function StorageSettings({ status }: { status: Status | null }) {
       )}
       {ejected && <div className="hint-text" role="status">{ejected}</div>}
       <Switch label="Write recordings directly to the drive" checked={!!status?.capture.direct_io?.wanted} disabled={busy} onChange={(v) => run(async () => { await api('PUT', '/capture/direct-io', { enabled: v }) })}
-        hint="Skips the Linux page cache, which can fill memory with frames waiting for a slow USB stick and make the camera stall at full frame rate. Try it if the event log shows frame_gap events; some sticks write slower this way. Takes effect with the next recording." />
+        hint="Bypasses the computer's disk cache, which can stall the camera at full frame rate on a slow USB stick. Try it if recordings drop frames; some sticks write slower this way. Takes effect with the next recording. The guide has the details." />
       {status?.capture.direct_io?.problem && <div className="warn-text" role="status">Not used for the last recording: {status.capture.direct_io.problem}</div>}
       <div className="hint-text">Captures go in a <code>rustflare</code> folder on the chosen drive. The choice is remembered.</div>
       <ErrorLine error={err} />

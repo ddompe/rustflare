@@ -1347,3 +1347,5 @@ button.ready-row { display: grid; grid-template-columns: .7rem 7.5rem 1fr; gap: 
 .ready-row.warn .ready-dot { background: #e0a030; }
 .ready-row.warn .ready-state { color: var(--fg); }
 .more-group { font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: .9rem 0 .25rem; font-weight: 650; }
+.ready-note { border-top: 1px solid var(--line-soft); margin-top: .25rem; padding-top: .35rem; color: var(--muted); }
+.ready-note button.quiet { min-height: 32px; }
