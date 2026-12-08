@@ -3,7 +3,7 @@ import { api, useStatus, reportError, isCalibrationFailure } from './api'
 import { useDisplay } from './display'
 import { useSetting } from './settings'
 import { LiveView } from './components/LiveView'
-import { StatusStrip, TabId } from './components/StatusStrip'
+import { StatusStrip, FullRecStop, TabId } from './components/StatusStrip'
 import { CameraTab } from './components/CameraTab'
 import { FocusTab } from './components/FocusTab'
 import { AimTab } from './components/AimTab'
@@ -192,7 +192,7 @@ export function App() {
       </main>
       <StatusBar status={status} connected={connected} storage={storage?.current ?? null} saved={saved} onRecordTab={tab === 'record'} onAction={(a) => { if (a.go === 'files') openFiles(a.path ?? ''); else if (a.go === 'camera') setTab('camera'); else openMore(a.go) }} />
       {full && status && status.capture.state !== 'idle' && (
-        <button type="button" className="fullrec" onClick={() => api('POST', '/capture/stop').catch((e) => reportError(e, 'Stop'))}><ToneIcon tone="rec" size={12} /> {status.capture.state === 'flushing' ? 'Saving' : 'Recording'}{status.capture.total ? ` ${status.capture.done}/${status.capture.total}` : ` ${status.capture.done}`} · Stop</button>
+        <FullRecStop status={status} onStop={() => api('POST', '/capture/stop').catch((e) => reportError(e, 'Stop'))} />
       )}
       {full && <button type="button" className="fullbtn" aria-pressed onClick={() => setFull(false)}>Show controls</button>}
       {guide === 'first' && <FirstRun onPick={startTour} onSkip={() => { markSeen(); setGuide('none') }} />}

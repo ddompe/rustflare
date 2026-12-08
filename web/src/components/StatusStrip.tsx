@@ -216,6 +216,48 @@ function planFraction(c: Status['capture']): number | null {
   return c.total ? c.done / c.total : null
 }
 
+/** Whatever asks "are you sure?" about a recording goes back to running after 8 s: a missed answer is never a Stop. */
+export function useAskTimeout(asking: unknown, back: () => void) {
+  useEffect(() => {
+    if (!asking) return
+    const t = window.setTimeout(back, 8000)
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asking])
+}
+
+/** The inline question before a stop (or before discarding a paused recording): Keep recording is the default focus. Used by the bar and by Hide controls. */
+export function StopAsk({ status, discard, onKeep, onConfirm }: { status: Status; discard: boolean; onKeep: () => void; onConfirm: () => void }) {
+  const c = status.capture
+  const after = afterText(status)
+  const left = c.bursts_total && c.burst != null ? c.bursts_total - c.burst : 0
+  return (
+    <div className="recbar confirm" role="alertdialog" aria-label={discard ? 'Discard the rest of the recording?' : 'Stop recording?'}>
+      <div className="rec-text">
+        <b>{discard ? 'Discard the rest?' : 'Stop recording?'}</b>
+        <span className="muted rec-sub">{discard ? 'What was recorded is kept; the rest of the plan is dropped.' : `The frames so far are saved.${left > 0 ? ` The ${left} burst${left === 1 ? '' : 's'} to come ${left === 1 ? 'is' : 'are'} not taken.` : ''}`}{after || c.home_when_done ? ' A stop does not do what is set for the end.' : ''}</span>
+      </div>
+      <button type="button" className="quick-rec" autoFocus onClick={onKeep}>Keep recording</button>
+      <button type="button" className="danger" onClick={onConfirm}>{discard ? 'Discard' : 'Stop'}</button>
+    </div>
+  )
+}
+
+/** Whether a Stop on this recording asks first (a sequence or a series of bursts; a single frame or flats stop at once). */
+export const stopAsks = (status: Status) => status.capture.state === 'sequence' || status.capture.state === 'bursts'
+
+/** The Stop of Hide controls: the same question as the bar's, where the button sits. */
+export function FullRecStop({ status, onStop }: { status: Status; onStop: () => void }) {
+  const c = status.capture
+  const [asking, setAsking] = useState(false)
+  useAskTimeout(asking, () => setAsking(false))
+  useEffect(() => { if (c.state === 'idle') setAsking(false) }, [c.state])
+  if (asking) return <div className="fullrec-ask"><StopAsk status={status} discard={false} onKeep={() => setAsking(false)} onConfirm={() => { setAsking(false); onStop() }} /></div>
+  return (
+    <button type="button" className="fullrec" onClick={() => (stopAsks(status) ? setAsking(true) : onStop())}><ToneIcon tone="rec" size={12} /> {c.state === 'flushing' ? 'Saving' : 'Recording'}{c.total ? ` ${c.done}/${c.total}` : ` ${c.done}`} · Stop</button>
+  )
+}
+
 /**
  * The recording bar, under the picture on every tab: the ring is Stop (it asks first, on the bar itself, and goes back to running after 8 s),
  * Pause and Resume sit beside it. While a stop is being carried out (the buffer is still writing, stacks are still queued) it says what it waits for.
@@ -223,11 +265,7 @@ function planFraction(c: Status['capture']): number | null {
 function RecBar({ status, onStop }: { status: Status; onStop: () => void }) {
   const c = status.capture
   const [asking, setAsking] = useState<'stop' | 'discard' | null>(null)
-  useEffect(() => {
-    if (!asking) return
-    const t = window.setTimeout(() => setAsking(null), 8000)
-    return () => window.clearTimeout(t)
-  }, [asking])
+  useAskTimeout(asking, () => setAsking(null))
   const stopping = c.stopping ?? null
   const running = ['single', 'sequence', 'bursts', 'flats'].includes(c.state)
   useEffect(() => { if (!running && !c.paused) setAsking(null) }, [running, c.paused])
@@ -235,20 +273,7 @@ function RecBar({ status, onStop }: { status: Status; onStop: () => void }) {
   const after = afterText(status)
   const burstText = c.burst != null ? `Burst ${c.burst}${c.bursts_total ? ` of ${c.bursts_total}` : ''}` : ''
 
-  if (asking) {
-    const discard = asking === 'discard'
-    const left = c.bursts_total && c.burst != null ? c.bursts_total - c.burst : 0
-    return (
-      <div className="recbar confirm" role="alertdialog" aria-label={discard ? 'Discard the rest of the recording?' : 'Stop recording?'}>
-        <div className="rec-text">
-          <b>{discard ? 'Discard the rest?' : 'Stop recording?'}</b>
-          <span className="muted rec-sub">{discard ? 'What was recorded is kept; the rest of the plan is dropped.' : `The frames so far are saved.${left > 0 ? ` The ${left} burst${left === 1 ? '' : 's'} to come ${left === 1 ? 'is' : 'are'} not taken.` : ''}`}{after || c.home_when_done ? ' A stop does not do what is set for the end.' : ''}</span>
-        </div>
-        <button type="button" className="quick-rec" autoFocus onClick={() => setAsking(null)}>Keep recording</button>
-        <button type="button" className="danger" onClick={() => { setAsking(null); onStop() }}>{discard ? 'Discard' : 'Stop'}</button>
-      </div>
-    )
-  }
+  if (asking) return <StopAsk status={status} discard={asking === 'discard'} onKeep={() => setAsking(null)} onConfirm={() => { setAsking(null); onStop() }} />
   if (!running && !stopping && c.state !== 'flushing' && c.paused) {
     return (
       <div className="recbar paused" role="status">
@@ -273,7 +298,7 @@ function RecBar({ status, onStop }: { status: Status; onStop: () => void }) {
       </div>
     )
   }
-  const confirms = c.state === 'sequence' || c.state === 'bursts'
+  const confirms = stopAsks(status)
   const fraction = planFraction(c)
   return (
     <div className="recbar">

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, Status, StorageInfo, reportError, useUiError } from '../api'
-import { Message, messagesFor, Severity, useDismissed } from '../messages'
+import { Message, messagesFor, Severity, useDismissed, usePlanProblem } from '../messages'
 import { Saved } from '../saved'
 
 type Entry = { key: string; tone: Severity; text: string; detail?: string; action?: Message['action']; at?: string; dismiss: () => void }
@@ -14,7 +14,7 @@ const RANK: Record<Severity, number> = { bad: 0, warn: 1, info: 2 }
 export function StatusBar({ status, connected, storage, saved, onRecordTab, onAction }: { status: Status | null; connected: boolean; storage: StorageInfo | null; saved: Saved | null; onRecordTab: boolean; onAction: (a: NonNullable<Message['action']>) => void }) {
   const [open, setOpen] = useState(false)
   const [uiError, clearUiError] = useUiError()
-  const messages = messagesFor(status, storage, saved)
+  const messages = messagesFor(status, storage, saved, usePlanProblem())
   const [dismissed, dismissMsg] = useDismissed(messages, !!status && !!storage)
   // things the user has to know about from the server stay until dismissed, newest first
   const notices = (status?.notices ?? []).filter((n) => !n.acked).reverse()
