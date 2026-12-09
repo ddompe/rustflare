@@ -20,6 +20,11 @@ interface ChipSpec { key: string; tone: ChipTone; value?: string; label: string;
  */
 interface NoteSpec { key: string; text: string; short: string; word: string; level: 'info' | 'warn'; tab?: TabId; focus?: string; tabLabel?: string; send?: boolean; saved?: boolean }
 
+/** "Resuming in 8 s", or what the sequence waits for first. */
+export function resumeText(rp: NonNullable<Status['capture']['resume_pending']>): string {
+  return rp.in_s != null ? `Resuming in ${Math.ceil(rp.in_s)} s` : `Resuming: waiting for ${rp.waiting_for ?? 'the camera'}`
+}
+
 /** Warnings that matter, kept visible as chips that jump to the place that fixes them (clipping, no target, parked, calibrating). */
 export function chipsFor(status: Status | null): ChipSpec[] {
   const cam = status?.camera
@@ -39,6 +44,9 @@ export function chipsFor(status: Status | null): ChipSpec[] {
   const pw = status.power
   if (pw?.pi?.undervoltage_now) chips.push({ key: 'undervoltage', tone: 'warn', label: pw.pi.input_v != null ? `Under-voltage ${pw.pi.input_v.toFixed(2)} V` : 'Under-voltage', tab: 'more', title: 'The power supply is too weak right now. Use the official supply and a good cable; recordings made now can be damaged.' })
   if (pw?.battery && !pw.battery.charging && !pw.battery.on_ac && pw.battery.percent <= 15) chips.push({ key: 'battery', tone: pw.battery.percent <= 10 ? 'bad' : 'warn', label: `Battery ${Math.round(pw.battery.percent)}%`, tab: 'more', title: pw.settings.low_battery_stop ? `Not charging. A recording is stopped and saved at ${pw.settings.low_battery_percent}%.` : 'Not charging. The stop at a low battery is switched off (More, Power and computer).' })
+  // a sequence that was cut off starts again by itself: say so while it waits (the recording bar has the Cancel)
+  const rp = status.capture.resume_pending
+  if (rp) chips.push({ key: 'resume', tone: 'info', label: resumeText(rp), tab: 'record', title: `The sequence carries on with burst ${rp.burst}${rp.bursts_total ? ` of ${rp.bursts_total}` : ''}, same name and folder. Cancel it on the recording bar, or switch it off in More, Sequences.` })
   if (pw?.awake_held) chips.push({ key: 'awake', tone: 'info', label: 'Kept awake', tab: 'more', title: 'The computer is being kept from sleeping while it records, tracks or guides (More, Power and computer).' })
   // what we believe about an eclipse, and on what grounds (the ephemeris and the picture), so it is never a silent assumption
   const ec = status.eclipse
@@ -273,10 +281,19 @@ function RecBar({ status, onStop }: { status: Status; onStop: () => void }) {
   const burstText = c.burst != null ? `Burst ${c.burst}${c.bursts_total ? ` of ${c.bursts_total}` : ''}` : ''
 
   if (asking) return <StopAsk status={status} discard={asking === 'discard'} onKeep={() => setAsking(null)} onConfirm={() => { setAsking(null); onStop() }} />
+  const rp = c.resume_pending
+  if (rp && !running && !stopping && c.state !== 'flushing') {
+    return (
+      <div className="recbar paused" role="status">
+        <div className="rec-text"><b>{resumeText(rp)}</b> <span className="muted rec-sub">{rp.after === 'camera_drop' ? 'The camera dropped' : 'The app restarted'} · burst {rp.burst}{rp.bursts_total ? ` of ${rp.bursts_total}` : ''}, same name</span></div>
+        <button type="button" onClick={() => api('POST', '/capture/resume-pending/cancel').catch((e) => reportError(e, 'Cancel'))}>Cancel</button>
+      </div>
+    )
+  }
   if (!running && !stopping && c.state !== 'flushing' && c.paused) {
     return (
       <div className="recbar paused" role="status">
-        <div className="rec-text"><b>Recording paused</b> <span className="muted rec-sub">{c.paused_reason ?? ''}{c.paused_reason === 'paused by you' ? ' · Resume carries on in new files (-resumed)' : ' · starts again by itself when the flip is done'}</span></div>
+        <div className="rec-text"><b>Recording paused</b> <span className="muted rec-sub">{c.paused_reason ?? ''}{c.paused_reason === 'paused by you' ? ' · Resume carries on with the next burst, same names' : ' · starts again by itself when the flip is done'}</span></div>
         {c.paused_reason === 'paused by you' && <button type="button" className="quick-rec" onClick={() => api('POST', '/capture/resume').catch((e) => reportError(e, 'Resume'))}>Resume</button>}
         <button type="button" className="danger" onClick={() => setAsking('discard')}>Discard</button>
       </div>
@@ -306,7 +323,7 @@ function RecBar({ status, onStop }: { status: Status; onStop: () => void }) {
         <b>{c.state === 'flats' ? 'Flats' : 'Recording'}</b>
         <span className="cv">{c.done}{c.total != null ? `/${c.total}` : ''}</span><span className="cl">frames</span>
         <span className="muted rec-sub">
-          {burstText}{c.next_in_s != null ? ` · next in ${c.next_in_s.toFixed(0)} s` : ''}{c.eta_s != null && c.eta_s > 0 ? ` · ends ${endsText(c.eta_s)}` : ''}{after}
+          {burstText}{c.resumes ? ` · resumed ${c.resumes}× this hour` : ''}{c.next_in_s != null ? ` · next in ${c.next_in_s.toFixed(0)} s` : ''}{c.eta_s != null && c.eta_s > 0 ? ` · ends ${endsText(c.eta_s)}` : ''}{after}
         </span>
         {c.total != null && <progress max={c.total} value={c.done} aria-label="Frames captured" />}
       </div>

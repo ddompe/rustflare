@@ -96,6 +96,8 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/capture/flats", post(capture_flats))
         .route("/api/capture/prominence", post(capture_prominence))
         .route("/api/capture/stop", post(|s| run(s, Command::CaptureStop)))
+        .route("/api/capture/auto-resume", put(capture_auto_resume))
+        .route("/api/capture/resume-pending/cancel", post(|s| run(s, Command::CancelSequenceResume)))
         .route("/api/capture/pause", post(|s| run(s, Command::CapturePause)))
         .route("/api/capture/resume", post(|s| run(s, Command::CaptureResume)))
         .route("/api/files", get(files))
@@ -423,6 +425,13 @@ struct DirectIoBody { enabled: bool }
 /// Write recordings with O_DIRECT instead of through the page cache (refused if the drive does not allow it).
 async fn capture_direct_io(s: State<AppState>, Json(b): Json<DirectIoBody>) -> Res {
     run(s, Command::SetDirectIo { enabled: b.enabled }).await
+}
+
+#[derive(Deserialize)]
+struct AutoResumeBody { enabled: Option<bool>, window_min: Option<u32> }
+/// Resume an interrupted sequence by itself: the switch and how old a plan may be (minutes).
+async fn capture_auto_resume(s: State<AppState>, Json(b): Json<AutoResumeBody>) -> Res {
+    run(s, Command::SetSequenceResume { enabled: b.enabled, window_min: b.window_min }).await
 }
 
 #[derive(Deserialize)]

@@ -88,8 +88,16 @@ JSON over HTTP; errors are `400 {"error": "…"}`. The web UI uses only this API
 | `POST /api/capture/flats` | `{"name"?,"frames","level"?}` (`level` 0.1–0.9, default 0.5) |
 | `POST /api/capture/stop` | also forgets a paused recording and a scheduled resume. Stop also works while the RAM buffer is still being written or stacks still run: nothing is cancelled and no frame is discarded, no new burst starts, and the answer is `{"waiting":true,"already_stopped":bool,"writing_frames":N\|null,"stacks_pending":N}`; `status.capture.stopping` is `null` or `{"writing_frames":N\|null,"stacks_pending":N,"since_s":float}` until both reach 0 (events `capture_stop_waiting`, `capture_stopped_after_drain`). With nothing capturing, writing or stacking it answers an error ("nothing is being captured"). |
 | `POST /api/capture/pause` | pauses a running sequence or lane recording, keeping what is left |
-| `POST /api/capture/resume` | starts the paused recording again (files named `…-resumed`) |
+| `POST /api/capture/resume` | starts the paused recording again: the same name (no suffix), the burst counter carried on after the burst that was cut off, total unchanged; each burst note says `resumed_after: "pause"` and `gap_s` |
+| `PUT /api/capture/auto-resume` | `{"enabled"?,"window_min"?}`: resume a sequence cut off by a camera drop or an app restart by itself (default on); `window_min` 1 to 240 (default 15) is how long after its last sign of life a plan may still be resumed. 400 for a value out of range |
+| `POST /api/capture/resume-pending/cancel` | cancels a resume that is pending and forgets the plan; an error when none is pending |
 | `PUT /api/flats/applied` | `{"enabled"}`: apply the master flat to the live view (needs a master flat) |
+
+### Persistent sequences (issue #299, [ADR 0033](../adr/0033-persistent-sequences.md))
+
+A running sequence (bursts, lanes, a long recording) is kept as a plan in `sequence.plan` next to the settings file, on the app's own disk, rewritten at each burst start and every 30 s, and deleted by a Stop, the normal end, a cancel, a pause, a stop for the supply and an error with the drive. After a camera drop (once the camera is back) or an app restart with a plan on file, the engine starts the next burst of the same plan by itself: same name, numbering carried on (`b045` after `b044`), total unchanged, no suffix. Each burst's `.json` note (under `details`) has `resumed_after` (`camera_drop`, `restart`, `pause`; null otherwise) and `gap_s`.
+
+`status.capture`: `plan` (`kind`, `name`, `burst`, `bursts_total`; null when nothing could be resumed), `resumes` (in the last hour; at most 6, then a notice and no more), `last_resume` (`at`, `after`, `gap_s`, `burst`), `resume_pending` (`after`, `in_s` or `waiting_for`: the camera, tracking, the drive, `burst`, `bursts_total`, `attempts`; null when none) and `auto_resume` (`enabled`, `window_min`). Events: `sequence_interrupted`, `sequence_resumed`, `sequence_resume_failed`, `sequence_resume_refused`, `sequence_resume_cancelled`. Not resumed: a Stop by the user, a plan last seen alive more than `window_min` ago, a drive that is missing or below the reserve (it waits until the window ends), tracking that did not come back, the switch off. Nothing here sends a mount command; after a restart tracking and guiding come back only by the path in [updating](../guide/updating.md).
 
 ## Settings the screen keeps in the engine
 
