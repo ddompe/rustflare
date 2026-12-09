@@ -558,6 +558,9 @@ pub struct FlatsStatus {
     pub name: Option<String>,
     /// What differs between the settings the flat was taken with and the camera's now (empty when it fits or when not known).
     pub differs: Vec<&'static str>,
+    /// The master dark (taken at the flat's own exposure) that was taken off this flat before its gains were made; null when the flat carries
+    /// its own dark current.
+    pub flat_dark: Option<String>,
     /// The saved flat could not be read (the drive is away) and is tried again: why. Null when there is nothing pending.
     pub load_error: Option<String>,
 }
@@ -774,7 +777,7 @@ impl Default for Status {
             colour: ColourStatus { mode: "auto", r: 1.0, b: 1.0, applied: [1.0; 3] },
             profile: "sun_ha",
             guide_params: GuideParamsStatus { window_s: 10.0, deadband_px: 3.0, gain: 0.7, speed: 0.2, fast_speed: 0.8, fast_above_px: 20.0, pause_while_recording: false },
-            flats: FlatsStatus { available: false, applied: false, name: None, differs: vec![], load_error: None },
+            flats: FlatsStatus { available: false, applied: false, name: None, differs: vec![], flat_dark: None, load_error: None },
             site: None,
             sky_sun: None,
             target: None,

@@ -1026,6 +1026,13 @@
             },
             "type": "array"
           },
+          "flat_dark": {
+            "description": "The master dark (taken at the flat's own exposure) that was taken off this flat before its gains were made; null when the flat carries its own dark current.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "load_error": {
             "description": "The saved flat could not be read (the drive is away) and is tried again: why. Null when there is nothing pending.",
             "type": [
@@ -3957,6 +3964,48 @@
           "settings"
         ],
         "x-safety": "settings"
+      }
+    },
+    "/api/capture/flat-darks": {
+      "post": {
+        "description": "Capture: flat darks. Body: `{\"flat\"?,\"frames\"?}` (default 20): dark frames with the cap on at a flat's own exposure, gain and offset, linked to that flat (default: the flat in the live view)",
+        "operationId": "post_api_capture_flat_darks",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Capture: flat darks",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
       }
     },
     "/api/capture/flats": {

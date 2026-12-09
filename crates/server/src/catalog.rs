@@ -15,6 +15,11 @@ pub struct LibFile {
     pub size: u64,
     /// When the note was written (UTC, ISO 8601): of two equal matches the newer wins.
     pub written: String,
+    /// A flat: the exposure it was really taken at (the note's `details.exposure_us`). `key.exposure_us` of a flat is the imaging
+    /// exposure that was restored after it, which is not what a flat dark must match.
+    pub flat_exposure_us: Option<f64>,
+    /// A dark taken for one flat (a flat dark): that flat's `.ser`, relative to the storage folder.
+    pub flat_for: Option<String>,
 }
 
 /// A recording in the folder, as read from its file and note.
@@ -53,6 +58,49 @@ pub fn choose(lib: &[LibFile], want: &CalKey, kind: Kind) -> Choice {
     }
 }
 
+/// How far a flat dark's exposure may be from the flat's.
+pub const FLAT_DARK_EXPOSURE_TOLERANCE: f64 = 0.03;
+
+fn no_choice() -> Choice {
+    Choice { file: None, quality: "none", differs: vec![], size: None }
+}
+
+/// The dark that belongs to `flat` (a library flat): taken at the flat's own exposure (within 3 percent; NOT the imaging exposure its key
+/// carries), the same gain and offset, the nearest temperature, of equals the newest. A dark made for this very flat (`flat_for`) beats
+/// one that only matches by settings. `exact` or `nearest` (differences named) or `none`.
+pub fn choose_flat_dark(lib: &[LibFile], flat: &LibFile) -> Choice {
+    let Some(used) = flat.flat_exposure_us else { return no_choice() };
+    let mut want = flat.key.clone();
+    want.exposure_us = Some(used);
+    let mut best: Option<(&LibFile, Vec<&'static str>)> = None;
+    let rank = |f: &LibFile, d: &Vec<&'static str>| {
+        (d.len(), f.flat_for.as_deref() != Some(flat.rel.as_str()), ((f.key.temp_c.unwrap_or(0.0) - want.temp_c.unwrap_or(0.0)).abs() * 10.0) as i64, std::cmp::Reverse(f.written.clone()))
+    };
+    for f in lib.iter().filter(|f| f.kind == Kind::Dark && f.key.camera == flat.key.camera) {
+        let mut d = differences(&f.key, &want, Kind::Dark);
+        if let (Some(a), Some(b)) = (f.key.exposure_us, want.exposure_us) {
+            if (a - b).abs() <= FLAT_DARK_EXPOSURE_TOLERANCE * a.abs().max(b.abs()) {
+                d.retain(|x| *x != "exposure");
+            }
+        }
+        if best.as_ref().map_or(true, |(b, bd)| rank(f, &d) < rank(b, bd)) {
+            best = Some((f, d));
+        }
+    }
+    match best {
+        None => no_choice(),
+        Some((f, d)) => Choice { file: Some(f.rel.clone()), quality: if d.is_empty() { "exact" } else { "nearest" }, differs: d, size: Some(f.size) },
+    }
+}
+
+/// The flat dark for the library flat a `choose` picked: only an exact flat (the one that is applied) gets one.
+pub fn flat_dark_of(lib: &[LibFile], flat: &Choice) -> Choice {
+    match (&flat.file, flat.quality) {
+        (Some(rel), "exact") => lib.iter().find(|f| &f.rel == rel).map_or_else(no_choice, |f| choose_flat_dark(lib, f)),
+        _ => no_choice(),
+    }
+}
+
 /// `../../calibration/...`: the path to `target` (relative to the storage folder) from the folder `from` (also relative to it).
 pub fn relative(from: &str, target: &str) -> String {
     let up = from.split('/').filter(|c| !c.is_empty()).count();
@@ -72,13 +120,19 @@ pub fn build(folder: &str, camera: Option<&str>, camera_tag: Option<&str>, setup
         .iter()
         .enumerate()
         .map(|(i, r)| {
-            let (dark, flat) = match &r.key {
-                Some(k) => (choice_json(&choose(lib, k, Kind::Dark), folder), choice_json(&choose(lib, k, Kind::Flat), folder)),
-                None => (json!({ "file": null, "match": "none", "differs": [], "size": null, "why": "the recording's note has no settings" }), json!({ "file": null, "match": "none", "differs": [], "size": null, "why": "the recording's note has no settings" })),
+            let (dark, flat, flat_dark) = match &r.key {
+                Some(k) => {
+                    let fc = choose(lib, k, Kind::Flat);
+                    (choice_json(&choose(lib, k, Kind::Dark), folder), choice_json(&fc, folder), choice_json(&flat_dark_of(lib, &fc), folder))
+                }
+                None => {
+                    let nothing = || json!({ "file": null, "match": "none", "differs": [], "size": null, "why": "the recording's note has no settings" });
+                    (nothing(), nothing(), nothing())
+                }
             };
             json!({
                 "file": r.file, "order": i + 1, "start_utc": r.start_utc, "frames": r.frames, "profile": r.profile,
-                "settings": r.key, "dark": dark, "flat": flat,
+                "settings": r.key, "dark": dark, "flat": flat, "flat_dark": flat_dark,
             })
         })
         .collect();
@@ -98,7 +152,7 @@ mod tests {
         CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(8000.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(18.0), setup: Some("c11-barlow2x".into()), binning: Some(1) }
     }
     fn lib(rel: &str, kind: Kind, key: CalKey, written: &str) -> LibFile {
-        LibFile { rel: rel.into(), kind, key, size: 1000, written: written.into() }
+        LibFile { rel: rel.into(), kind, key, size: 1000, written: written.into(), flat_exposure_us: None, flat_for: None }
     }
 
     #[test]
@@ -157,5 +211,68 @@ mod tests {
         assert_eq!(c["recordings"][0]["flat"]["match"], "exact");
         assert_eq!(c["recordings"][1]["dark"]["match"], "none");
         assert!(c["recordings"][1]["dark"]["why"].is_string());
+    }
+
+    fn flat_lib(rel: &str, used_us: f64, written: &str) -> LibFile {
+        // the flat's key carries the RESTORED imaging exposure (8000 us); the flat itself was taken at `used_us`
+        LibFile { flat_exposure_us: Some(used_us), ..lib(rel, Kind::Flat, key(), written) }
+    }
+    fn dark_at(rel: &str, exposure_us: f64, written: &str) -> LibFile {
+        let mut k = key();
+        k.exposure_us = Some(exposure_us);
+        lib(rel, Kind::Dark, k, written)
+    }
+
+    #[test]
+    fn a_flat_dark_matches_the_flats_own_exposure_and_not_the_restored_imaging_exposure() {
+        let flat = flat_lib("calibration/533/flats/f.ser", 3_694_429.0, "2026-12-08T16:00:00Z");
+        // only an imaging dark (8000 us, the exposure the flat's key carries): not a flat dark
+        let l = vec![flat.clone(), dark_at("calibration/533/darks/img.ser", 8000.0, "2026-12-08T15:00:00Z")];
+        let c = choose_flat_dark(&l, &flat);
+        assert_eq!((c.quality, c.differs.clone()), ("nearest", vec!["exposure"]), "the imaging dark is not applied to the flat");
+        // a dark at the flat's exposure, 2 percent off: exact
+        let mut l = l;
+        l.push(dark_at("calibration/533/darks/fd.ser", 3_694_429.0 * 1.02, "2026-12-08T16:10:00Z"));
+        let c = choose_flat_dark(&l, &flat);
+        assert_eq!((c.file.as_deref(), c.quality), (Some("calibration/533/darks/fd.ser"), "exact"));
+        // 5 percent off is outside the tolerance
+        let l = vec![flat.clone(), dark_at("calibration/533/darks/far.ser", 3_694_429.0 * 1.05, "2026-12-08T16:10:00Z")];
+        assert_eq!(choose_flat_dark(&l, &flat).quality, "nearest");
+        // a flat whose note has no real exposure has no flat dark
+        let unknown = LibFile { flat_exposure_us: None, ..flat.clone() };
+        assert_eq!(choose_flat_dark(&[unknown.clone(), dark_at("calibration/533/darks/fd.ser", 3_694_429.0, "x")], &unknown).quality, "none");
+        assert_eq!(choose_flat_dark(&[flat.clone()], &flat).quality, "none");
+    }
+
+    #[test]
+    fn the_flat_dark_needs_the_same_gain_and_offset_and_prefers_the_linked_one_then_the_nearest_temperature_then_the_newest() {
+        let flat = flat_lib("calibration/533/flats/f.ser", 3_694_429.0, "2026-12-08T16:00:00Z");
+        let mut other_offset = dark_at("calibration/533/darks/off.ser", 3_694_429.0, "2026-12-08T17:00:00Z");
+        other_offset.key.offset = Some(12.0);
+        assert_eq!(choose_flat_dark(&[flat.clone(), other_offset], &flat).differs, vec!["offset"]);
+        let old = dark_at("calibration/533/darks/old.ser", 3_694_429.0, "2026-12-01T10:00:00Z");
+        let new = dark_at("calibration/533/darks/new.ser", 3_694_429.0, "2026-12-07T10:00:00Z");
+        assert_eq!(choose_flat_dark(&[flat.clone(), old.clone(), new.clone()], &flat).file.as_deref(), Some("calibration/533/darks/new.ser"));
+        let mut warm = new.clone();
+        warm.key.temp_c = Some(20.5); // newer but warmer, still within the tolerance
+        assert_eq!(choose_flat_dark(&[flat.clone(), warm.clone(), old.clone()], &flat).file.as_deref(), Some("calibration/533/darks/old.ser"), "nearest temperature before newest");
+        let linked = LibFile { flat_for: Some(flat.rel.clone()), ..old };
+        assert_eq!(choose_flat_dark(&[flat.clone(), new, linked.clone()], &flat).file, Some(linked.rel.clone()));
+        assert_eq!(choose_flat_dark(&[flat.clone(), warm, linked.clone()], &flat).file, Some(linked.rel), "the dark made for this flat wins");
+    }
+
+    #[test]
+    fn a_flat_dark_is_also_an_ordinary_dark_when_its_settings_match_and_the_catalog_names_it_beside_the_flat() {
+        let flat = flat_lib("calibration/533/flats/f.ser", 8000.0, "2026-12-08T16:00:00Z"); // a flat that happened to be taken at the imaging exposure
+        let fd = LibFile { flat_for: Some(flat.rel.clone()), ..dark_at("calibration/533/darks/fd.ser", 8000.0, "2026-12-08T16:10:00Z") };
+        let l = vec![flat, fd];
+        assert_eq!(choose(&l, &key(), Kind::Dark).file.as_deref(), Some("calibration/533/darks/fd.ser"));
+        let recs = vec![Recording { file: "seq.ser".into(), start_utc: None, frames: None, key: Some(key()), profile: None }];
+        let c = build("2026-12-08/sun_533", None, None, None, &recs, &l);
+        assert_eq!(c["recordings"][0]["flat_dark"]["file"], "../../calibration/533/darks/fd.ser");
+        assert_eq!(c["recordings"][0]["flat_dark"]["match"], "exact");
+        // no flat in the library: no flat dark
+        let c = build("2026-12-08/sun_533", None, None, None, &recs, &l[1..]);
+        assert_eq!(c["recordings"][0]["flat_dark"]["match"], "none");
     }
 }

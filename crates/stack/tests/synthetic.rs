@@ -398,3 +398,39 @@ fn a_catalog_in_the_recordings_folder_chooses_the_dark_and_a_nearest_match_is_no
     assert!(b.notes.iter().any(|n| n.contains("nearest") && n.contains("offset")), "{:?}", b.notes);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_flat_dark_makes_the_stack_flatter_than_a_flat_with_its_own_dark_current_left_in() {
+    use rustflare_stack::calib::{CalSet, CatalogChoice, Settings};
+    let dir = std::env::temp_dir().join(format!("rf-stack-flatdark-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut r = Rng(11);
+    // a long flat exposure builds dark current: an amp glow in one corner and a hot column that the short imaging frames do not have
+    let glow = |x: usize, y: usize| (if x < 80 && y < 60 { 4000.0 * (1.0 - (x as f32 / 80.0)) * (1.0 - (y as f32 / 60.0)) } else { 0.0 }) + if x == 200 { 2500.0 } else { 0.0 };
+    let vig = |x: usize, y: usize| 1.0 - 0.4 * ((((x as f32 - 160.0).powi(2) + (y as f32 - 120.0).powi(2)).sqrt()) / 200.0).powi(2);
+    let flat_dark: Vec<Vec<f32>> = (0..8).map(|_| (0..W * H).map(|i| 300.0 + glow(i % W, i / W) + 3.0 * r.gauss()).collect()).collect();
+    let flat: Vec<Vec<f32>> = (0..8).map(|_| (0..W * H).map(|i| 300.0 + glow(i % W, i / W) + 20000.0 * vig(i % W, i / W) + 20.0 * r.gauss()).collect()).collect();
+    let imaging_dark: Vec<Vec<f32>> = (0..8).map(|_| (0..W * H).map(|_| 300.0 + 3.0 * r.gauss()).collect()).collect();
+    for (n, f) in [("flat", &flat), ("flat_dark", &flat_dark), ("dark", &imaging_dark)] {
+        write_ser(&dir.join(format!("{n}.ser")), f);
+    }
+    // a flat sky as the imaging frames see it: the imaging offset and vignetting, no glow
+    let sky: Vec<u16> = (0..W * H).map(|i| (300.0 + 15000.0 * vig(i % W, i / W)) as u16).collect();
+    let flatness = |cal: &Calibration| {
+        let out = cal.apply(&sky);
+        let mean = out.iter().sum::<f32>() / out.len() as f32;
+        (out.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / out.len() as f32).sqrt() / mean
+    };
+    // the vignetting itself is in the sky, so compare against what a perfect calibration leaves: a constant
+    let settings = Settings { exposure_us: Some(6767.0), gain: Some(71.0) };
+    let choice = |fd: Option<&str>| CatalogChoice { dark: Some(dir.join("dark.ser")), flat: Some(dir.join("flat.ser")), flat_dark: fd.map(|n| dir.join(n)), notes: vec![] };
+    let without = CalSet::from_catalog(&choice(None), settings).unwrap();
+    let with = CalSet::from_catalog(&choice(Some("flat_dark.ser")), settings).unwrap();
+    let (c_without, _) = without.for_settings(settings);
+    let (c_with, _) = with.for_settings(settings);
+    assert!(!c_without.flat_dark_applied && c_with.flat_dark_applied);
+    let (a, b) = (flatness(&c_without), flatness(&c_with));
+    assert!(b < 0.02, "with the flat dark the calibrated sky is flat: {b}");
+    assert!(a > 3.0 * b, "without it the glow and the hot column stay in the stack: {a} vs {b}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

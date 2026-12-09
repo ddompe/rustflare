@@ -367,7 +367,7 @@
         {
           "id": "flats",
           "title": "Flats",
-          "text": "An evenly lit surface or diffuser on the telescope. A [[flat]] belongs to the whole optical train, so take one for each. Recordings and stacks pick the best matching master from the library by themselves.",
+          "text": "An evenly lit surface or diffuser on the telescope. A [[flat]] belongs to the whole optical train, so take one for each. Recordings and stacks pick the best matching master from the library by themselves. After the flats, the sheet offers [[flat-dark|flat darks]]: a dark at the flat's own exposure, so the flat does not carry the dark current of a long exposure into your images.",
           "target": "[data-tour='flats-darks']",
           "tab": "camera"
         },

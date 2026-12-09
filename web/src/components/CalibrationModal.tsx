@@ -11,6 +11,11 @@ interface LibraryFile {
   written_utc: string
   frames: number | null
   settings: { exposure_us: number | null; gain: number | null; setup: string | null }
+  /** A flat: the exposure it was taken at (its settings carry the imaging exposure restored afterwards) and the dark that goes with it. */
+  flat_exposure_us?: number | null
+  flat_dark?: { file: string | null; match: 'exact' | 'nearest' | 'none'; differs: string[] } | null
+  /** A dark taken for one flat (its .ser). */
+  flat_for?: string | null
   differs: string[]
   matches: boolean
   chosen: boolean
@@ -51,6 +56,14 @@ export function calibrationLine(status: Status | null): string {
   return parts.join(' · ')
 }
 
+/** What a flat row says about its flat dark: the dark at the flat's own exposure, or that the flat carries its dark current. */
+function FlatDarkLine({ f }: { f: LibraryFile }) {
+  const d = f.flat_dark
+  if (d?.file && d.match === 'exact') return <div className="hint-text" data-testid="flat-dark-line">Flat dark: matches ({baseName(d.file)}). It is taken off the flat first.</div>
+  if (d?.file) return <div className="hint-text" data-testid="flat-dark-line">Flat dark: none that fits (nearest {baseName(d.file)} differs in {d.differs.join(', ')}). The flat carries its dark current.</div>
+  return <div className="hint-text" data-testid="flat-dark-line">Flat dark: none: the flat carries its dark current.</div>
+}
+
 function Rows({ kind, lib }: { kind: 'dark' | 'flat'; lib: Library | null }) {
   const pick = kind === 'dark' ? lib?.dark : lib?.flat
   const files = (lib?.files ?? []).filter((f) => f.kind === kind)
@@ -74,8 +87,10 @@ function Rows({ kind, lib }: { kind: 'dark' | 'flat'; lib: Library | null }) {
                 <span className={`tag ${f.matches ? 'ok' : 'warn'}`}>{f.matches ? 'Matches' : `Differs: ${f.differs.join(', ')}`}</span>
                 {f.chosen && <span className="tag">Automatic pick</span>}
                 {f.in_live_view && <span className="tag">In the live view</span>}
+                {kind === 'dark' && f.flat_for && <span className="tag">Flat dark</span>}
               </div>
-              <div className="hint-text">{f.written_utc ? f.written_utc.slice(0, 10) : ''}{f.frames != null ? ` · ${f.frames} frames` : ''}{kind === 'dark' && ms(f.settings.exposure_us) ? ` · ${ms(f.settings.exposure_us)}` : ''}{f.settings.gain != null ? ` · gain ${Math.round(f.settings.gain)}` : ''}{kind === 'flat' && f.settings.setup ? ` · ${f.settings.setup}` : ''}</div>
+              <div className="hint-text">{f.written_utc ? f.written_utc.slice(0, 10) : ''}{f.frames != null ? ` · ${f.frames} frames` : ''}{kind === 'dark' && ms(f.settings.exposure_us) ? ` · ${ms(f.settings.exposure_us)}` : ''}{f.settings.gain != null ? ` · gain ${Math.round(f.settings.gain)}` : ''}{kind === 'flat' && f.settings.setup ? ` · ${f.settings.setup}` : ''}{kind === 'flat' && ms(f.flat_exposure_us ?? null) ? ` · taken at ${ms(f.flat_exposure_us ?? null)}` : ''}</div>
+              {kind === 'flat' && <FlatDarkLine f={f} />}
             </li>
           ))}
         </ul>

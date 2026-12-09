@@ -19,3 +19,16 @@ Recordings, darks and flats shared a day folder and nothing in a name said which
 - A wrong dark or flat is named in words instead of silently applied. Masters made before the key was written are judged by exposure and gain as before.
 - Moving the USB key to a laptop gives readable folders and a catalog, not a pile of files.
 - The calibration library is a second tree next to the day folders; tools that assumed darks and flats beside the recordings read the catalog instead.
+
+## Addendum 2026-12-08: flat darks (issue #289)
+
+A flat taken with a dim diffuser is a long exposure (3.69 s against 6.77 ms for the imaging frames), so it carries dark current, hot pixels and amp glow that the images do not have; dividing by it printed a fixed pattern into every stack. A **flat dark** is a dark taken at the flat's own exposure, gain and offset.
+
+- **Kind of its own? No: an ordinary dark with a link.** It is stored in `calibration/<camera>/darks/` under the usual dark name (its exposure is in the name and its key), with `details.flat_for` in its note naming the flat's `.ser`. It is therefore also a normal dark wherever its settings match a recording, and nothing about dark matching changed. It does not become the live-view dark.
+- **Two exposures, never mixed.** A flat's `calibration_key.exposure_us` is the *restored imaging* exposure (what the camera was set to after the flats); the exposure the flat used is `details.exposure_us` in its note. The flat dark is chosen against the second (`LibFile.flat_exposure_us`, read by `scan_library`); a flat whose note lacks it gets none. The camera's gain, offset, region and bit depth must equal the flat's when a flat dark is taken (refused otherwise, naming what differs); the exposure is set to the flat's and restored afterwards.
+- **Choice** (`catalog::choose_flat_dark`): the dark with the flat's gain and offset, exposure within 3 percent of the flat's own, the same camera, region and bit depth; of those one made for this very flat (`flat_for`), then the nearest sensor temperature, then the newest. `exact` is applied; a `nearest` (something differs) is named and never applied, as for every master. It is only looked for when the flat itself is an exact match.
+- **Carried** by `catalog.json` (`flat_dark` beside `dark` and `flat` in each recording; older catalogs have none and work as before) and by the ring-burst message's `calibration` object. The stacker builds the flat with `Calibration::load_with_dark` (flat master minus flat dark, then normalised); the stack's FITS header says `FLATDARK = T/F`, its manifest entry has `flat_dark_applied` and a note. A flat dark is optional: without one the flat is loaded alone as before.
+- **Live view**: the flat is rebuilt with the flat dark (`FlatField::from_master_with_dark`) when a flat is loaded or installed and when a flat dark is taken; `status.flats.flat_dark` names it. `GET /api/calibration` shows, for each flat, `flat_dark` and the exposure it was taken at, and for each dark `flat_for`.
+- API: `POST /api/capture/flat-darks` `{flat?, frames?}` (default 20, enough for a dark). The Camera tab sheet offers it after flats with the cap-on prompt and says on each flat row whether a flat dark matches.
+
+Tested on the simulators only; the hardware checklist has the row for the real diffuser and cooled camera.

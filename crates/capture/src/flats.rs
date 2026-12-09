@@ -109,10 +109,24 @@ const GAIN_ONE: u32 = 4096;
 impl FlatField {
     /// Gains are `mean / pixel`, limited to 0.25..8 so dead pixels and cap leaks cannot blow up.
     pub fn from_master(m: &Frame) -> Result<FlatField> {
+        Self::from_master_with_dark(m, None)
+    }
+
+    /// The same with the flat's own dark (a master taken at the flat's exposure, gain and offset) taken off first, so the dark current,
+    /// hot pixels and amp glow of a long flat exposure do not end up in the gains.
+    pub fn from_master_with_dark(m: &Frame, flat_dark: Option<&DarkFrame>) -> Result<FlatField> {
         if m.format != PixelFormat::Mono16 {
             return Err(Error::Invalid("master flat must be 16-bit".into()));
         }
-        let px: Vec<u16> = m.data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let mut px: Vec<u16> = m.data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        if let Some(d) = flat_dark {
+            if (d.width, d.height) != (m.width, m.height) {
+                return Err(Error::Invalid("the flat dark and the flat differ in size".into()));
+            }
+            for (v, d) in px.iter_mut().zip(&d.data) {
+                *v = v.saturating_sub(*d);
+            }
+        }
         let (sum, n) = px.iter().filter(|v| **v > 0).fold((0f64, 0u64), |(s, n), v| (s + *v as f64, n + 1));
         if n == 0 {
             return Err(Error::Invalid("master flat is black".into()));
@@ -195,6 +209,8 @@ pub struct FlatSetting {
     /// Exposure (us) and gain the dark was taken at; a dark only helps at the same settings.
     pub dark_exposure_us: Option<f64>,
     pub dark_gain: Option<f64>,
+    /// The master dark (a flat dark) that was taken off the flat before its gains were made, when there is one.
+    pub flat_dark_name: Option<String>,
 }
 
 pub type SharedFlat = std::sync::Arc<std::sync::Mutex<FlatSetting>>;
@@ -264,5 +280,33 @@ mod tests {
         let mut img = Frame::new(3, 1, PixelFormat::Mono16, [150u16, 20, 7].iter().flat_map(|v| v.to_le_bytes()).collect());
         d.apply(&mut img);
         assert_eq!((img.pixel(0, 0), img.pixel(1, 0), img.pixel(2, 0)), (50, 0, 7));
+    }
+}
+
+#[cfg(test)]
+mod flat_dark_tests {
+    use super::*;
+
+    fn frame(v: Vec<u16>, w: u32, h: u32) -> Frame {
+        Frame::new(w, h, PixelFormat::Mono16, v.into_iter().flat_map(|x| x.to_le_bytes()).collect())
+    }
+
+    #[test]
+    fn the_flat_dark_is_taken_off_before_the_gains_are_made() {
+        // a flat of 10000 everywhere plus a glow of 5000 in one pixel that a long exposure builds up
+        let flat = frame(vec![10_300, 10_300, 15_300, 10_300], 2, 2);
+        let dark = DarkFrame::from_master(&frame(vec![300, 300, 5300, 300], 2, 2)).unwrap();
+        let level = |f: &FlatField| {
+            let mut sky = frame(vec![10_000; 4], 2, 2);
+            f.apply(&mut sky);
+            let v: Vec<u16> = sky.data.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+            v.iter().max().unwrap() - v.iter().min().unwrap()
+        };
+        let without = FlatField::from_master(&flat).unwrap();
+        let with = FlatField::from_master_with_dark(&flat, Some(&dark)).unwrap();
+        assert!(level(&without) > 1000, "the glow becomes a hole in the corrected picture");
+        assert!(level(&with) < 20, "with the flat dark the corrected picture is flat: {}", level(&with));
+        let small = DarkFrame::from_master(&frame(vec![0; 9], 3, 3)).unwrap();
+        assert!(FlatField::from_master_with_dark(&flat, Some(&small)).is_err());
     }
 }

@@ -756,6 +756,13 @@
   "description": "Capture: darks. Body: `{\"name\"?,\"frames\"?}` (default 30): dark frames with the cap on, at the current exposure and gain"
  },
  {
+  "method": "POST",
+  "path": "/api/capture/flat-darks",
+  "tag": "session",
+  "summary": "Capture: flat darks",
+  "description": "Capture: flat darks. Body: `{\"flat\"?,\"frames\"?}` (default 20): dark frames with the cap on at a flat's own exposure, gain and offset, linked to that flat (default: the flat in the live view)"
+ },
+ {
   "method": "PUT",
   "path": "/api/darks/applied",
   "tag": "settings",

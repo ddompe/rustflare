@@ -55,6 +55,9 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 **Flat**
 :   A frame of an evenly lit surface. It records vignetting and dust shadows so they can be divided out.
 
+**Flat dark**
+:   A dark taken at the flat's own exposure, gain and offset. A flat is often a long exposure of a dim diffuser, so it carries dark current and hot pixels that the short Sun frames do not have; subtracting its flat dark first keeps them out of every image. 20 frames are plenty.
+
 **Focal length**
 :   The telescope's focal length in millimetres, with any Barlow or reducer. It sets how large things appear.
 
