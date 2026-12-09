@@ -21,6 +21,14 @@ A prominence lane recorded with **Save the disc position with every prominence f
 
 In More > Stacking, **Black disc on prominence stacks** switches the drawing off (the stack then keeps the disc as recorded, with its position in the FITS header as `DISCX`, `DISCY`, `DISCR`) and sets its size. The setting applies to stacks made from now on. To change an existing stack, open it in **Files** and press **Re-stack**: the stack is deleted and made again from its recording with the current settings. Prominence recordings made before 0.6 have the disc blacked out in the recording itself, so re-stacking them cannot undo it.
 
+## Why a stack can be dark, and what the grade means
+
+The stacker keeps the best 10 to 25 % of the frames of a burst, and "best" means sharpest, not brightest: the score is taken per unit of brightness, because the light changes during a burst and a dimmer frame is scaled up to the level of the kept ones. Inside a burst that works. What it cannot see is a burst that was dark **as a whole**: a cloud, a tree's shadow across the telescope, the Sun low behind haze. Its best frames are all dark, so its stack is dark, soft or nearly black, and as a file it looks like any other.
+
+So each stack is measured once, when it is made (older ones when you press **Measure** in Files, or `rustflare-stack measure <folder>` by hand): its **level** (the median of the Sun's disc), its **sharpness** (detail on the disc in proportion to its brightness), its **noise** (grain in a flat patch at the centre, in proportion to the level), whether one side is darker than the other (a **shadow** across part of the picture) and how bright the kept frames were next to the burst's best. The numbers are written in the FITS header (`STKLEVEL`, `STKSHARP`, `STKNOISE`, `STKGRAD`, `KEPTBRIT`) and in `stacks/manifest.json`; the pixels are never touched.
+
+The grade is made when a folder is listed, from those numbers and the folder's other stacks of the same exposure and gain (at least three), so it follows the folder: the same stack is good in a thin-haze day and dark among bright neighbours. A stack is **dim** below 70 % of the folder's median level, **dark** below 35 % (or when it is almost all noise), **soft** below half of the median sharpness, **noisy** above twice the median noise, and **dim** also when one side is much darker than the other or the kept frames were under 70 % of the burst's best light. The quality number is the weakest of those parts. Stacks with a black disc drawn over the Sun (prominence lanes) are measured but not graded. Details: [ADR 0036](../adr/0036-grade-stacks-against-their-folder.md).
+
 ## Running it by hand
 
 ```sh

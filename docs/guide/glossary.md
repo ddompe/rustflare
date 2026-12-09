@@ -142,6 +142,9 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 **SER**
 :   A raw video format for astronomy. It stores every frame untouched, so stacking software can use the original data.
 
+**Stack quality**
+:   A 0 to 100 grade of a finished stack against the other stacks in its folder: Dark or Dim (much darker, from cloud or a shadow), Soft (blurrier) or Noisy. Files can sort by it and pick the poor ones to delete.
+
 **Stacking**
 :   Aligning many frames and adding them, for a cleaner and sharper image than any single frame.
 

@@ -249,3 +249,69 @@ pub async fn stack_restack(State(st): State<AppState>, Json(b): Json<RestackBody
         Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
     }
 }
+
+#[derive(serde::Deserialize)]
+pub struct MeasureBody {
+    path: String,
+    /// Measure again the stacks that already have numbers.
+    #[serde(default)]
+    again: bool,
+}
+
+/// Asks the stacker service to measure old stacks (how bright, sharp and noisy each is: ADR 0036). The server does no work itself: it
+/// leaves a small request file in the stacker's folder, and the stacker (nice 19, one stack at a time, only while no recording of any kind is
+/// under way, after everything waiting to be stacked) reads each FITS, writes the numbers into its header and into `stacks/manifest.json`
+/// and never touches the pixels. Refused while a capture runs, and when no stacker service is running to do it.
+pub async fn stack_measure(State(st): State<AppState>, Json(b): Json<MeasureBody>) -> Response {
+    let bad = |c: StatusCode, e: &str| (c, Json(json!({ "error": e }))).into_response();
+    let rel = b.path.trim_matches('/').to_string();
+    if !(rel == "stacks" || rel.starts_with("stacks/")) || !(rel == "stacks" || clean_relative(&rel)) {
+        return bad(StatusCode::BAD_REQUEST, "choose a stack or a folder inside stacks/");
+    }
+    if st.engine.status.borrow().capture.state != "idle" {
+        return bad(StatusCode::CONFLICT, "a capture is running or still writing: the stacks are measured when it is over");
+    }
+    let (dir, root) = (state_dir(&st), st.storage.dir());
+    let svc = tokio::task::spawn_blocking(service_state).await.unwrap_or_default();
+    if svc != "active" {
+        return bad(StatusCode::CONFLICT, "the stacker is not running: it does this work (start it, then try again)");
+    }
+    let res = tokio::task::spawn_blocking(move || -> Result<(usize, usize), String> {
+        let out = root.join("stacks");
+        let list = rustflare_stack::session::read_manifest(&out);
+        let inside = |o: &str| {
+            let full = format!("stacks/{o}");
+            full == rel || rel == "stacks" || full.starts_with(&format!("{rel}/"))
+        };
+        let (mut want, mut have) = (Vec::<String>::new(), 0usize);
+        for e in list.iter().filter(|e| inside(&e.output) && out.join(&e.output).is_file()) {
+            if e.measure.is_some() && !b.again {
+                have += 1;
+            } else {
+                want.push(format!("stacks/{}", e.output));
+            }
+        }
+        if want.is_empty() {
+            return Ok((0, have));
+        }
+        let reqs = dir.join(rustflare_stack::watch::MEASURE_REQUESTS);
+        std::fs::create_dir_all(&reqs).map_err(|e| format!("could not leave the request for the stacker: {e}"))?;
+        let name = format!("{}.json", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+        let (tmp, fin) = (reqs.join(format!("{name}.tmp")), reqs.join(&name));
+        std::fs::write(&tmp, serde_json::to_vec(&json!({ "paths": want })).unwrap_or_default()).and_then(|_| std::fs::rename(&tmp, &fin)).map_err(|e| format!("could not leave the request for the stacker: {e}"))?;
+        Ok((want.len(), have))
+    })
+    .await;
+    match res {
+        Ok(Ok((queued, already))) => Json(json!({ "queued": queued, "already_measured": already })).into_response(),
+        Ok(Err(e)) => bad(StatusCode::INTERNAL_SERVER_ERROR, &e),
+        Err(e) => bad(StatusCode::INTERNAL_SERVER_ERROR, &e.to_string()),
+    }
+}
+
+/// How the measuring goes: `{service, measure: {queued, done, failed, current, last_error}}` from the stacker's status file (cheap: the page polls it).
+pub async fn stack_measure_get(State(st): State<AppState>) -> Json<Value> {
+    let dir = state_dir(&st);
+    let status: Value = tokio::task::spawn_blocking(move || std::fs::read_to_string(dir.join("stack-status.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null)).await.unwrap_or(Value::Null);
+    Json(json!({ "measure": if status["measure"].is_null() { json!({ "queued": 0, "done": 0, "failed": 0, "current": null, "last_error": null }) } else { status["measure"].clone() }, "updated": status["updated"] }))
+}

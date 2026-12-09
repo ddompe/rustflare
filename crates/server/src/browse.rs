@@ -76,20 +76,48 @@ fn walk(p: &Path, budget: &mut usize) -> (u64, usize, bool) {
 struct StackLinks {
     by_source: HashMap<String, Value>,
     by_output: HashMap<String, Value>,
+    /// What each stack measured and the settings it was made with, by its path (`stacks/<day>/<name>.fits`): the grade reads these.
+    measures: HashMap<String, rustflare_stack::measure::GradeInput>,
 }
 
 fn stack_links(root: &Path) -> StackLinks {
-    let mut l = StackLinks { by_source: HashMap::new(), by_output: HashMap::new() };
+    let mut l = StackLinks { by_source: HashMap::new(), by_output: HashMap::new(), measures: HashMap::new() };
     for m in rustflare_stack::session::manifest_values(&root.join("stacks")) {
         let (Some(src), Some(out)) = (m["source"].as_str(), m["output"].as_str()) else { continue };
         let out = format!("stacks/{out}");
         // the manifest's own words on which dark and flat the stack used and why ("dark: <file> (exact match, from catalog.json)")
         let note = |kind: &str| m["notes"].as_array().and_then(|a| a.iter().filter_map(|n| n.as_str()).find(|n| n.starts_with(&format!("{kind}: ")))).map(|n| n[kind.len() + 2..].to_string());
         let info = json!({ "frames": m["frames"], "kept": m["kept"], "seconds": m["seconds"], "dark": m["dark_applied"], "flat": m["flat_applied"], "dark_note": note("dark"), "flat_note": note("flat") });
+        let measure: Option<rustflare_stack::measure::Measure> = serde_json::from_value(m["measure"].clone()).ok();
+        l.measures.insert(out.clone(), rustflare_stack::measure::GradeInput { measure, exposure_us: m["exposure_us"].as_f64(), gain: m["gain"].as_f64() });
         l.by_source.insert(src.to_string(), json!({ "output": out, "info": info }));
         l.by_output.insert(out, json!({ "source": src, "info": info }));
     }
     l
+}
+
+/// What the file view shows of a stack's usefulness: `measured`, and when it can be compared with the other stacks of its folder (three or
+/// more of the same exposure and gain, on the drive now) `quality` 0 to 100, `grade` (`good`, `dim`, `soft`, `noisy`, `dark`), `reason`,
+/// `level_rel` and `sharp_rel` (over the folder's median). The grade is made here, when the folder is listed, from the stored measurements.
+fn stack_quality(links: &StackLinks, folder_paths: &[String]) -> HashMap<String, Value> {
+    let known: Vec<(&String, &rustflare_stack::measure::GradeInput)> = folder_paths.iter().filter_map(|p| links.measures.get_key_value(p)).collect();
+    let inputs: Vec<rustflare_stack::measure::GradeInput> = known.iter().map(|(_, i)| **i).collect();
+    let grades = rustflare_stack::measure::grade_folder(&inputs);
+    known
+        .iter()
+        .zip(grades)
+        .map(|((p, i), g)| {
+            let mut v = json!({ "measured": i.measure.is_some() });
+            if let Some(g) = g {
+                v["quality"] = json!(g.quality);
+                v["grade"] = json!(g.grade);
+                v["reason"] = json!(g.reason);
+                v["level_rel"] = json!((g.level_rel * 1000.0).round() / 1000.0);
+                v["sharp_rel"] = json!((g.sharp_rel * 1000.0).round() / 1000.0);
+            }
+            ((*p).clone(), v)
+        })
+        .collect()
 }
 
 fn classify(rel: &str, name: &str, is_dir: bool, depth: usize) -> &'static str {
@@ -134,6 +162,8 @@ fn list(root: &Path, rel: &str) -> Result<Value, String> {
     let names: Vec<&str> = raw.iter().map(|(n, ..)| n.as_str()).collect();
     let mut entries = vec![];
     let mut budget = WALK_CAP;
+    let folder_stacks: Vec<String> = if rel.starts_with("stacks/") { names.iter().filter(|n| n.ends_with(".fits")).map(|n| format!("{rel}/{n}")).collect() } else { vec![] };
+    let quality = stack_quality(&links, &folder_stacks);
     for (name, md, path) in &raw {
         // a notes file that belongs to a recording travels with it
         if let Some(stem) = name.strip_suffix(".json") {
@@ -151,6 +181,9 @@ fn list(root: &Path, rel: &str) -> Result<Value, String> {
         }
         if let Some(l) = links.by_output.get(&rpath) {
             e["from"] = l.clone();
+        }
+        if let (Some(q), Some(o)) = (quality.get(&rpath), e.as_object_mut()) {
+            o.extend(q.as_object().cloned().unwrap_or_default());
         }
         entries.push(e);
     }
@@ -508,6 +541,36 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_folders_stacks_are_graded_against_each_other_and_unmeasured_ones_say_so() {
+        use rustflare_stack::measure::Measure;
+        let d = tmp("grades");
+        std::fs::create_dir_all(d.join("stacks/2026-12-08")).unwrap();
+        let m = |level: f64| Measure { level, sharp: 0.05, noise: 0.02, gradient: 0.02, masked: false, kept_brightness_rel: None };
+        let mut manifest = vec![];
+        for (i, level) in [Some(1000.0), Some(1050.0), Some(980.0), Some(1020.0), Some(300.0), None].into_iter().enumerate() {
+            let name = format!("stack_{i}.fits");
+            std::fs::write(d.join("stacks/2026-12-08").join(&name), b"x").unwrap();
+            let mut e = json!({ "source": format!("2026-12-08/seq_{i}.ser"), "output": format!("2026-12-08/{name}"), "frames": 100, "kept": 10, "exposure_us": 500.0, "gain": 100.0 });
+            if let Some(l) = level {
+                e["measure"] = serde_json::to_value(m(l)).unwrap();
+            }
+            manifest.push(e);
+        }
+        std::fs::write(d.join("stacks/manifest.json"), serde_json::to_vec(&manifest).unwrap()).unwrap();
+        let v = list(&d, "stacks/2026-12-08").unwrap();
+        let by = |n: &str| v["entries"].as_array().unwrap().iter().find(|e| e["name"] == n).unwrap().clone();
+        assert_eq!(by("stack_0.fits")["grade"], "good");
+        assert_eq!(by("stack_4.fits")["grade"], "dark");
+        assert!(by("stack_4.fits")["reason"].as_str().unwrap().contains("of this folder's median"));
+        assert!(by("stack_4.fits")["quality"].as_u64().unwrap() < by("stack_0.fits")["quality"].as_u64().unwrap());
+        assert!(by("stack_4.fits")["level_rel"].as_f64().unwrap() < 0.35);
+        assert_eq!(by("stack_5.fits")["measured"], false);
+        assert!(by("stack_5.fits").get("grade").is_none());
+        assert_eq!(by("stack_0.fits")["measured"], true);
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

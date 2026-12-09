@@ -8330,6 +8330,77 @@
         "x-safety": "settings"
       }
     },
+    "/api/stack/measure": {
+      "get": {
+        "description": "Stack: how the measuring goes. Body: `{measure: {queued, done, failed, current, last_error}, updated}` from the stacker's status file",
+        "operationId": "get_api_stack_measure",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Stack: how the measuring goes",
+        "tags": [
+          "read"
+        ],
+        "x-safety": "read"
+      },
+      "post": {
+        "description": "Stack: measure old stacks. Body: `{\"path\":\"stacks/...\",\"again\"?}`: asks the stacker service to measure the stack (or every stack in the folder) that has no measurements yet (`again` measures all): level, sharpness, noise, one-sided shading, written into the FITS header (STKLEVEL, STKSHARP, STKNOISE, STKGRAD; the pixels are not changed) and into `stacks/manifest.json`. The stacker does it at low priority, one stack at a time, only while no recording is under way. 409 while capturing or when no stacker is running. Returns `{queued, already_measured}`",
+        "operationId": "post_api_stack_measure",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Stack: measure old stacks",
+        "tags": [
+          "settings"
+        ],
+        "x-safety": "settings"
+      }
+    },
     "/api/stack/restack": {
       "post": {
         "description": "Stack: restack. Body: `{\"path\":\"stacks/...\",\"confirm\":true}`: deletes the stack (or every stack in the folder) and removes it from the manifest so the stacker makes it again from its recording with the current settings. 409 while capturing or while the stacker is working; 400 if a recording is gone. Returns `{queued, deleted}`",
