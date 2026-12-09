@@ -627,7 +627,21 @@
   "path": "/api/calibration",
   "tag": "read",
   "summary": "Calibration library of the open camera",
-  "description": "The raw darks and flats in the open camera's library with what differs from the camera now (`files[].differs`, `matches`, `chosen`, `in_live_view`), the camera's settings (`settings`) and the dark and flat the recorder would choose (`dark`, `flat`: `file`, `match` exact, nearest or none, `differs`): the same choice it makes for every burst. `camera` is null without an open camera"
+  "description": "The darks and flats in the open camera's library with what differs from the camera now (`files[].differs`, `matches`, `chosen`, `in_live_view`), the camera's settings (`settings`) and the dark and flat the recorder would choose (`dark`, `flat`: `file`, `match` exact, nearest or none, `differs`): the same choice it makes for every burst. An entry is its saved master (`files[].master`, a 32-bit float FITS with `frames` the number of frames it is the mean of, `master_bytes`) and, when they were kept or the library is older, its raw frames (`frames_kept`, `frame_bytes`); `file` is the master when there is one, otherwise the raw recording. `keep_frames` is the setting that keeps the frames of new ones. `camera` is null without an open camera"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/calibration/keep-frames",
+  "tag": "settings",
+  "summary": "Calibration: keep the individual frames",
+  "description": "Body: `{\"enabled\"}`. A new dark or flat is saved as its master only: the frames are deleted once the master was written and read back. With `enabled` true they are kept next to it (a debugging aid; default false). Saved in the settings file and reported as `keep_frames` by `GET /api/calibration`"
+ },
+ {
+  "method": "POST",
+  "path": "/api/calibration/masters",
+  "tag": "destructive",
+  "summary": "Calibration: convert the library to masters",
+  "description": "Body: `{\"dry_run\"?, \"remove_frames\"?}`. Turns the raw darks and flats of the library (`calibration/<camera>/darks|flats/*.ser`) into float masters (`*_master.fits`, written and read back) and, only with `remove_frames` true, deletes the frames of those whose master is there and checks out. `dry_run` defaults to TRUE: nothing is written or deleted, the answer says what would happen. Returns `{dry_run, remove_frames, items: [{file, action: convert|has_master|skipped, frames, frame_bytes, master, master_bytes, remove_frames, freed, why}], converted, already_masters, skipped, frames_removed, frame_bytes, master_bytes_new, freed}` (bytes; `freed` is the frames deleted minus the masters written). A real run is refused while a recording or capture runs. It never runs by itself"
  },
  {
   "method": "POST",

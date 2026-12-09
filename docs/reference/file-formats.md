@@ -13,7 +13,7 @@ Every file RustFlare writes or reads, what is in it and what reads it. Written f
     hdr_<time>_<name>/  prominence_<time>_<name>/       a lane session
       session.json                       what the lanes were
       lane-<lane>/<lane>_c001.ser (+ .json, .ready)      one recording per lane and cycle
-    flat_<time>.ser / .json / _master.png      flats;  dark_<time>.ser / .json / _master.png   darks
+    flat_<time>_master.fits / .json / _master.png      flats;  dark_<time>_master.fits / .json / _master.png   darks   (the .ser frames only in older libraries, or when the keep-frames setting is on: ADR 0033)
     frame_<time>.png (+ .json)                 single frames
   stacks/                            the stacker's output, mirroring the day folders
     <local date>/stack_<recording>.fits
@@ -97,7 +97,7 @@ A JSON array, one object per stack: `source` and `output` (paths relative to the
 
 ## Single frames and image sequences
 
-`frame_….png`: 8 or 16-bit grayscale PNG (colour cameras also write `_raw.png` and a debayered 16-bit colour PNG). Image-sequence recordings are a folder of `frame_000001.png` or `.fits`; FITS frames carry `DATE-OBS`, `EXPTIME`, `GAIN`, `INSTRUME`, `OBJECT` and, for colour cameras, `BAYERPAT`. Flat and dark `_master.png` files are 16-bit means for display; stackers should build their own masters from the SER.
+`frame_….png`: 8 or 16-bit grayscale PNG (colour cameras also write `_raw.png` and a debayered 16-bit colour PNG). Image-sequence recordings are a folder of `frame_000001.png` or `.fits`; FITS frames carry `DATE-OBS`, `EXPTIME`, `GAIN`, `INSTRUME`, `OBJECT` and, for colour cameras, `BAYERPAT`. Flat and dark `_master.png` files are 16-bit means for display only. The master is `_master.fits`: 32-bit float (`BITPIX -32`, rows bottom-up like the other FITS files), the plain mean of the frames, with `IMAGETYP` (`Master Dark` or `Master Flat`), `NFRAMES` (frames it is the mean of), `NREJECT` (frames left out: 0, nothing is clipped), `COMBINE` (`mean`), `EXPTIME` (seconds, of each frame), `GAIN`, `OFFSET`, `CCD-TEMP`, `XORGSUBF`, `YORGSUBF`, `ROIW`, `ROIH`, `XBINNING`, `YBINNING`, `HIGHBITS` (`T` when the camera was in its high bit depth mode), `INSTRUME`, `SETUP` (optical setup), `FLATFOR` (a flat dark: the flat's entry), `MADEBY` (`capture` or `migration`) and `DATE` (UTC). The raw frames of a calibration entry are deleted once it was written and read back ([ADR 0033](../adr/0033-keep-only-the-master-of-flats-and-darks.md)); the entry's `.json` note stays and gets `details.master_fits` and `details.frames_kept`.
 
 ## Logs `logs/<date>/`
 
