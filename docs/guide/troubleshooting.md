@@ -6,6 +6,7 @@ The status bar at the bottom of the screen shows the last problem (tap it to rea
 
 ### The camera is not found
 
+- Still stuck, or the app crashes with a camera: run `sudo rustflare-diag` and email us the file it makes ([Sending us what we need](sending-diagnostics.md)).
 - Check the USB cable and port, then look at the camera list in the Camera tab. A Player One or ZWO ASI camera appears by its name.
 - ZWO ASI cameras need the `libasi` package: `sudo apt install libasi`. Without it no ASI camera is listed. On Debian it is in the **non-free** section and on Ubuntu in **multiverse**: enable it first (Raspberry Pi OS has it on already; see [A Linux computer](linux-computer.md#the-dependencies-by-apt)).
 - The simulated camera is always there. If only that appears, the real camera is not visible to the computer (`lsusb` shows whether it is; in a virtual machine the USB device must be passed through).

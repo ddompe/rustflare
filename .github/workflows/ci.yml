@@ -61,6 +61,8 @@ jobs:
         run: node web/scripts/gen-guide-docs.mjs --check
       - name: The MCP server for agents (against a mock Pi that serves the committed API description)
         run: python3 scripts/test_rustflare_mcp.py
+      - name: The diagnostic collector (what it removes, that a bare machine still gives a bundle)
+        run: python3 scripts/test_rustflare_diag.py
 
   build:
     name: Build the app (server, stacker and web UI)

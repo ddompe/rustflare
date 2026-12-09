@@ -1,0 +1,14 @@
+[Unit]
+Description=RustFlare crash recorder (rustflare-diag): keeps evidence when the app ends or a USB device comes or goes
+After=rustflare.service
+
+# Not enabled by the package: `sudo rustflare-diag watch-on` turns it on, `watch-off` turns it off.
+[Service]
+ExecStart=/usr/bin/rustflare-diag watch
+Restart=always
+RestartSec=5
+Nice=10
+StateDirectory=rustflare-diag
+
+[Install]
+WantedBy=multi-user.target

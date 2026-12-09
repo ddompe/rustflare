@@ -1,0 +1,98 @@
+//! `rustflare-server --diag-cameras`: a camera self-test that runs in its own process, so a driver that crashes takes down only the test.
+//!
+//! It prints one line per step, *before* the step starts and again when it ends, flushing every line: if the process dies in a vendor
+//! library the last line says where. `rustflare-diag` runs it (with the app stopped, because a camera can be open in one process only)
+//! and puts the output in the bundle people send us. Nothing here changes a camera setting that outlives the process, and the cooler is
+//! only read.
+
+use rustflare_core::camera::{CTRL_EXPOSURE_US, CTRL_GAIN};
+use rustflare_core::sim::SimSky;
+use std::io::Write;
+use std::time::{Duration, Instant};
+
+fn say(line: String) {
+    println!("{line}");
+    let _ = std::io::stdout().flush();
+}
+
+/// Runs the test and returns the process exit code: 0 when every camera that was found could be opened and gave frames.
+pub fn run() -> i32 {
+    say(format!("diag-cameras version={} os={} arch={}", env!("CARGO_PKG_VERSION"), std::env::consts::OS, std::env::consts::ARCH));
+    let mut problems = 0;
+    let mut found = 0;
+    for driver in rustflare_camera::drivers(SimSky::new()) {
+        let name = driver.name();
+        if name == "simulator" {
+            continue;
+        }
+        say(format!("driver {name}: listing cameras ..."));
+        let t = Instant::now();
+        let list = match driver.enumerate() {
+            Ok(l) => l,
+            Err(e) => {
+                say(format!("driver {name}: LISTING FAILED: {e}"));
+                problems += 1;
+                continue;
+            }
+        };
+        say(format!("driver {name}: {} camera(s) listed in {} ms", list.len(), t.elapsed().as_millis()));
+        for info in list {
+            found += 1;
+            say(format!("camera {name}/{}: \"{}\": opening ...", info.id, info.name));
+            let t = Instant::now();
+            let mut cam = match driver.open(&info.id) {
+                Ok(c) => c,
+                Err(e) => {
+                    say(format!("camera {name}/{}: OPEN FAILED: {e}", info.id));
+                    problems += 1;
+                    continue;
+                }
+            };
+            say(format!("camera {name}/{}: opened in {} ms", info.id, t.elapsed().as_millis()));
+            if let Some((w, h)) = cam.sensor_size() {
+                say(format!("camera {name}/{}: sensor {w} x {h}, pixel {:?} um, bayer {:?}, binning modes {:?}", info.id, cam.pixel_size_um(), cam.bayer(), cam.binning_modes()));
+            }
+            match cam.controls() {
+                Ok(cs) => {
+                    for c in &cs {
+                        say(format!("camera {name}/{}: control {} = {} (range {} to {}, step {})", info.id, c.id, c.value, c.min, c.max, c.step));
+                    }
+                }
+                Err(e) => {
+                    say(format!("camera {name}/{}: CONTROLS FAILED: {e}", info.id));
+                    problems += 1;
+                }
+            }
+            say(format!("camera {name}/{}: temperature {:?} C, cooler {:?}", info.id, cam.temperature_c(), cam.cooler()));
+            // a short exposure at the lowest gain: harmless on any target, enough to prove the pipe works
+            for (id, v) in [(CTRL_EXPOSURE_US, 20_000.0), (CTRL_GAIN, 0.0)] {
+                if let Err(e) = cam.set_control(id, v) {
+                    say(format!("camera {name}/{}: could not set {id}: {e}", info.id));
+                }
+            }
+            let mut got = 0;
+            let started = Instant::now();
+            for n in 1..=10 {
+                say(format!("camera {name}/{}: frame {n} ...", info.id));
+                match cam.capture(Duration::from_secs(5)) {
+                    Ok(f) => {
+                        got += 1;
+                        say(format!("camera {name}/{}: frame {n} ok {} x {} {:?}, {} bytes", info.id, f.width, f.height, f.format, f.data.len()));
+                    }
+                    Err(e) => {
+                        say(format!("camera {name}/{}: FRAME {n} FAILED: {e}", info.id));
+                        problems += 1;
+                        break;
+                    }
+                }
+            }
+            let secs = started.elapsed().as_secs_f64().max(0.001);
+            say(format!("camera {name}/{}: {got} of 10 frames in {:.1} s ({:.1} fps)", info.id, secs, got as f64 / secs));
+            say(format!("camera {name}/{}: closing ...", info.id));
+            drop(cam);
+            say(format!("camera {name}/{}: closed", info.id));
+        }
+    }
+    say(format!("diag-cameras done: {found} camera(s), {problems} problem(s)"));
+    i32::from(problems > 0)
+}

@@ -20,6 +20,7 @@ mod occluder;
 #[cfg(test)]
 mod eclipse_tests;
 mod browse;
+mod diag;
 mod files;
 mod layout;
 mod logs;
@@ -64,6 +65,10 @@ struct Args {
     /// Built web UI (web/dist).
     #[arg(long, default_value = "web/dist", env = "RUSTFLARE_WEB_DIR")]
     web_dir: PathBuf,
+    /// Test every camera that is plugged in (list, open, read the controls, take ten short frames), print what happened and exit. Run by
+    /// `rustflare-diag` with the app stopped; it runs in its own process, so a crashing camera library cannot take the app with it.
+    #[arg(long)]
+    diag_cameras: bool,
 }
 
 #[tokio::main]
@@ -77,6 +82,9 @@ async fn main() -> std::io::Result<()> {
         libc::mallopt(libc::M_TRIM_THRESHOLD, 512 * 1024 * 1024);
     }
     let args = Args::parse();
+    if args.diag_cameras {
+        std::process::exit(diag::run());
+    }
     if !args.web_dir.join("index.html").exists() {
         log::warn!("no web UI at {} (build it with `npm run build` in web/); the API still works", args.web_dir.display());
     }

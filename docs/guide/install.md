@@ -79,7 +79,7 @@ sudo apt install ./rustflare_*_$(dpkg --print-architecture).deb
 
 (The release has a package for each architecture: the Pi's is `arm64`, a normal PC's is `amd64`; the command above picks yours.)
 
-The package installs the recorder and the stacker as services that start by themselves at every boot, the camera and mount permissions, and the helper commands `rustflare-check`, `rustflare-tls`, `rustflare-hotspot` and `rustflare-user`. If you installed as a normal user, the services run as that user so they can write to the drives the desktop mounts for you.
+The package installs the recorder and the stacker as services that start by themselves at every boot, the camera and mount permissions, and the helper commands `rustflare-check`, `rustflare-tls`, `rustflare-hotspot`, `rustflare-user` and `rustflare-diag` (collects what we need to find a problem: [Sending us diagnostics](sending-diagnostics.md)). If you installed as a normal user, the services run as that user so they can write to the drives the desktop mounts for you.
 
 Open `http://<host name>.local:8080/` in a browser on any device on the same network. You should see the live view. Without a camera, open the **Camera** tab and choose the *Simulated solar camera* to look around.
 
