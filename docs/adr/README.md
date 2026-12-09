@@ -39,3 +39,5 @@ an accepted record: supersede it with a new one and link both ways.
 | [0031](0031-name-files-in-local-time.md) | Name files and day folders in the Pi's local time, no `Z`; metadata stays UTC; old `Z` names are never renamed | Accepted |
 | [0032](0032-messages-in-the-status-bar-live-state-on-the-bar.md) | Messages live in the status bar, live state on the recording bar | Accepted (simulators only) |
 | [0033](0033-keep-only-the-master-of-flats-and-darks.md) | A flat or dark is kept as its 32-bit float master FITS only; the frames are deleted once the master is saved and read back, unless a setting keeps them; the migration of older ones runs only on request | Accepted (simulators and unit tests only) |
+| [0034](0034-persistent-sequences.md) | A sequence is a plan on the app's own disk and carries on after a drop or a restart | Accepted (simulators only) |
+| [0035](0035-size-the-buffer-once-and-bound-the-stacker.md) | Size the RAM buffer once per sequence for at least two bursts, say so up front when it cannot, release rings, bound the stacker's memory | Accepted (simulators only) |

@@ -3,7 +3,7 @@
 ![More tab](../img/manual/more.png)
 
 !!! note "Screenshot"
-    The picture is from 2026-11-21. The tab now starts with a *Ready to record?* card, then has these sections, each a line that opens, under four headings. *Before you start (set once)*: Optical setup, Site and clock, Storage, Stacking, Plate solving. *This session*: Eclipse. *Computer*: Power and computer (only where there is something to show) and Advanced. *Help and records*: Guides and glossary, and Logs and folder names. The picture's display settings are no longer here: they are the Display card on the picture. The text below is current.
+    The picture is from 2026-11-21. The tab now starts with a *Ready to record?* card, then has these sections, each a line that opens, under four headings. *Before you start (set once)*: Optical setup, Site and clock, Storage, Stacking, Plate solving. *This session*: Eclipse and Sequences. *Computer*: Power and computer (only where there is something to show) and Advanced. *Help and records*: Guides and glossary, and Logs and folder names. The picture's display settings are no longer here: they are the Display card on the picture. The text below is current.
 
 Settings you change rarely. The section you opened last stays open. Switches and choices apply as soon as you touch them; fields with numbers (the site, the RAM buffer, plate solving) have a **Save** button and say *Saved* when it worked. The phone's Auto-Lock hint is one line in the Ready card until you tap *Got it*, and stays in Guides and glossary.
 
@@ -73,6 +73,10 @@ Pick the drive for captures under **Save to** (a USB stick appears automatically
 - FAT32 sticks work, but a file cannot exceed 4 GB, so long recordings continue in `_part2`, `_part3` files.
 - Use a USB 3 (blue) port for the stick and a different blue port for a USB 3 camera, so they do not share a controller.
 - **Eject drive** (beside the drive's name) flushes and unmounts the stick (and powers it off) before you pull it.
+
+## Sequences
+
+The switch *Resume an interrupted sequence by itself* (on by default) lets a sequence that a camera drop or a restart of the app cut off start again by itself, and *Resume only within (minutes)* (default 15) says how long after it was last seen running it may. It never moves the mount. See [Record](record.md#a-sequence-that-carries-on-by-itself).
 
 ## Display
 

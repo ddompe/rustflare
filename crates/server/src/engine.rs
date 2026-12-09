@@ -46,8 +46,8 @@ pub struct Site {
 }
 
 /// What was recording, to start it again after an automatic meridian flip paused it.
-#[derive(Clone)]
-enum ResumeSpec {
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum ResumeSpec {
     Bursts { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, interval_s: Option<f64>, bursts: Option<u32>, format: Option<String>, on_full: Option<String>, home_when_done: bool },
     Lanes { name: Option<String>, kind: Option<String>, cycle_interval_s: Option<f64>, lanes: Vec<LaneSpec>, cycles: Option<u32>, format: Option<String>, on_full: Option<String>, home_when_done: bool },
 }
@@ -230,6 +230,10 @@ pub enum Command {
     /// Test hook, simulator only: what the simulated mount holds as its site and clock.
     /// Test hook, simulated camera only: the camera drops as if unplugged.
     SimCameraDrop,
+    /// Resume an interrupted sequence by itself: the switch and the window (minutes) a plan may wait (issue #299).
+    SetSequenceResume { enabled: Option<bool>, window_min: Option<u32> },
+    /// Cancels a resume that is pending ("Resuming in N s"): the plan is forgotten.
+    CancelSequenceResume,
     /// Test hook, simulated camera only: what the power readings say (a battery, an under-voltage), instead of the machine's own.
     SimPower { battery_percent: Option<f64>, charging: bool, on_ac: bool, undervoltage: bool, input_v: Option<f64>, can_sleep: bool, has_lid: bool, clear: bool },
     /// Sets the power choices: the awake mode, the low-battery stop and the under-voltage stop.
@@ -369,7 +373,7 @@ enum CapPhase {
 /// A sequence (one burst) or a schedule of bursts. Frames go through `sink`: a RAM buffer drained to disk
 /// by a writer thread, so slow storage never throttles the camera (ADR 0012).
 /// One HDR bracket lane: an exposure setting captured into its own directory.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct LaneSpec {
     pub name: String,
     pub exposure_us: f64,
@@ -427,6 +431,8 @@ struct CaptureJob {
     /// Bursts finished so far and their total time, to estimate when the recording will end.
     bursts_done: u32,
     burst_time_sum: f64,
+    /// This run carries on an earlier one (`camera_drop`, `restart`, `pause`) and the gap before it: written into each burst's note.
+    resumed: Option<(&'static str, f64)>,
 }
 
 enum FlatPhase {
@@ -530,11 +536,46 @@ fn resume_from_json(v: &serde_json::Value, now_unix: u64, instant_now: Instant) 
     Some(ResumeAfterDrop { since: instant_now, mode, radius: v.get("radius").and_then(|r| r.as_f64()), guide, last_try: instant_now })
 }
 
+/// The setting of the sequence resume: on or off, the window in minutes, and the wait in seconds before a resume starts (not in the screen: a test sets it).
+fn load_seq_setting(storage: &Storage) -> (bool, u32, f64) {
+    let c = crate::config::read(storage.config_file());
+    let v = c.get("sequence_resume");
+    let on = v.and_then(|v| v.get("enabled")).and_then(|v| v.as_bool()).unwrap_or(true);
+    let win = v.and_then(|v| v.get("window_min")).and_then(|v| v.as_u64()).map(|w| w as u32).filter(|w| crate::seqplan::WINDOW_RANGE_MIN.contains(w)).unwrap_or(crate::seqplan::DEFAULT_WINDOW_MIN);
+    let delay = v.and_then(|v| v.get("delay_s")).and_then(|v| v.as_f64()).filter(|d| (0.0..=300.0).contains(d)).unwrap_or(10.0);
+    (on, win, delay)
+}
+
 fn load_resume(storage: &Storage) -> Option<ResumeAfterDrop> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let r = resume_from_json(crate::config::read(storage.config_file()).get("resume")?, now, Instant::now());
     if r.is_some() { log::info!("a restart: tracking and guiding are put back once the camera and the target are found"); }
     r
+}
+
+/// Where a resumed recording carries on from (issue #299): read once by the capture handler.
+struct ResumeStart {
+    /// The number of the last burst that was started: the next one is numbered after it.
+    burst_no: u32,
+    lanes_dir: Option<PathBuf>,
+    /// `camera_drop`, `restart` or `pause`, written into each burst's note with the gap.
+    after: &'static str,
+    gap_s: f64,
+    resumes: Vec<u64>,
+    started_unix: Option<u64>,
+}
+
+/// A sequence that is waiting to be started again by itself, and what it waits for.
+struct SeqPending {
+    plan: crate::seqplan::Plan,
+    after: &'static str,
+    due: Option<Instant>,
+    attempts: u32,
+    waiting: Option<String>,
+}
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
 /// The tracking and guiding a camera drop stopped, and when: they come back by themselves for ten minutes after it.
@@ -810,8 +851,22 @@ pub struct Engine {
     last_power_step: Instant,
     awake_error: Option<String>,
     power_sig: String,
-    /// A recording paused by the user: what is left of it, and when it was paused.
+    /// A recording paused by the user: what it was, and where the numbering carries on.
     paused: Option<ResumeSpec>,
+    paused_start: Option<ResumeStart>,
+    /// The running plan, as kept in `sequence.plan` on the app's own disk, and when it was last written (issue #299).
+    plan: Option<crate::seqplan::Plan>,
+    plan_saved: Instant,
+    plan_checked: bool,
+    seq_pending: Option<SeqPending>,
+    resume_start: Option<ResumeStart>,
+    /// Tracking did not come back after a camera drop: the recording is not started either.
+    drop_resume_failed: bool,
+    last_resume: Option<LastResumeStatus>,
+    /// The setting (More > Resume an interrupted sequence by itself), the window in minutes, and the wait before a resume starts.
+    seq_on: bool,
+    seq_window_min: u32,
+    seq_delay: Duration,
     trace_dir: Option<std::path::PathBuf>,
     last_prune: Option<Instant>,
     /// What the capture-state file last said and when (it is rewritten on a change and every 10 s as a heartbeat).
@@ -877,6 +932,10 @@ pub struct Engine {
     notice_id: u64,
     buffer_mb: u64,
     buffer_cap: usize,
+    /// Memory as last sampled (every 5 s while the engine publishes), when, and when a low-memory notice was last raised / a memory event last logged.
+    mem_at: Option<Instant>,
+    low_mem_noticed: Option<Instant>,
+    mem_event_at: Option<Instant>,
     /// Real write speed of the most recent finished capture (MB/s), kept after the writer is gone.
     last_disk_mb_s: f64,
     last_analysis: Instant,
@@ -1084,6 +1143,17 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         awake_error: None,
         power_sig: String::new(),
         paused: None,
+        paused_start: None,
+        plan: None,
+        plan_saved: Instant::now(),
+        plan_checked: false,
+        seq_pending: None,
+        resume_start: None,
+        drop_resume_failed: false,
+        last_resume: None,
+        seq_on: load_seq_setting(&storage).0,
+        seq_window_min: load_seq_setting(&storage).1,
+        seq_delay: Duration::from_secs_f64(load_seq_setting(&storage).2),
         trace_dir: None,
         last_prune: None,
         state_file: None,
@@ -1135,6 +1205,9 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         notice_id: 0,
         buffer_mb: crate::config::read(storage.config_file()).get("capture").and_then(|c| c["buffer_mb"].as_u64()).unwrap_or(1024).clamp(64, 8192),
         buffer_cap: 0,
+        mem_at: None,
+        low_mem_noticed: None,
+        mem_event_at: None,
         last_disk_mb_s: 0.0,
         last_analysis: Instant::now() - Duration::from_secs(1),
         last_mean: 0.0,
@@ -1268,6 +1341,13 @@ fn load_dark(storage: &Storage, flat: &rustflare_capture::SharedFlat, rel: &str,
     Ok(())
 }
 
+impl Command {
+    /// The command that starts what `spec` describes, with its name as it is.
+    fn from_spec(spec: ResumeSpec) -> Command {
+        Engine::spec_command(spec, "")
+    }
+}
+
 impl Engine {
     fn run(mut self, rx: Receiver<Request>) {
         // saved settings (site, flat, guiding) are in the status from the first request, not only after the first event
@@ -1291,6 +1371,8 @@ impl Engine {
             self.step_auto_flip();
             self.step_resume();
             self.step_resume_after_drop();
+            self.step_seq_resume();
+            self.touch_plan(false);
             self.persist_resume();
             self.step_power(false);
             self.sync_mount_trace();
@@ -1349,6 +1431,7 @@ impl Engine {
     }
 
     fn shutdown(&mut self) {
+        self.touch_plan(true); // the plan stays on file: the next start may carry on from it
         self.abort_job("shutting down");
         self.stop_guiding_quietly();
         self.draining = None; // joins the writer: buffered frames are flushed before exit
@@ -1614,6 +1697,7 @@ impl Engine {
 
     fn spec_command(spec: ResumeSpec, suffix: &str) -> Command {
         let more = |n: Option<String>| {
+            if suffix.is_empty() { return n; } // carrying on keeps the name as it was (issue #299)
             let base = n.unwrap_or_else(|| "seq".into());
             let base = base.trim_end_matches("-after-flip").trim_end_matches("-resumed").to_string();
             Some(format!("{base}{suffix}"))
@@ -1668,6 +1752,7 @@ impl Engine {
         let Some(r) = self.resume_after_drop.as_mut() else { return };
         if r.since.elapsed() > Duration::from_secs(600) {
             self.clear_resume();
+            self.drop_resume_failed = true;
             self.notice("warning", "The camera is back too late (or the target was not found) for tracking and guiding to start again by themselves: start them from the Aim tab.".to_string());
             return;
         }
@@ -1686,6 +1771,239 @@ impl Engine {
         self.resume_after_drop = None;
         self.notice("info", format!("The camera is back: tracking{} started again.", if guide.is_some() { " and guiding" } else { "" }));
         self.publish();
+    }
+
+    // ------------------------------------------------------------ persistent sequences (issue #299, ADR 0032)
+
+    fn plan_file(&self) -> PathBuf {
+        crate::seqplan::path(self.storage.config_file())
+    }
+
+    /// A recording was started (or carried on): keep its plan on the app's own disk, and say where the counter stands.
+    fn begin_plan(&mut self, spec: ResumeSpec, total: Option<u32>, lanes_dir: Option<PathBuf>, start: Option<ResumeStart>) {
+        self.seq_pending = None;
+        let now = unix_now();
+        let plan = crate::seqplan::Plan {
+            version: crate::seqplan::new_version(),
+            spec,
+            lanes_dir: lanes_dir.map(|d| d.to_string_lossy().into_owned()),
+            burst_no: start.as_ref().map_or(0, |r| r.burst_no),
+            bursts_total: total,
+            started_unix: start.as_ref().and_then(|r| r.started_unix).unwrap_or(now),
+            last_burst_unix: now,
+            alive_unix: now,
+            resumes: start.map(|r| r.resumes).unwrap_or_default(),
+        };
+        if let Err(e) = crate::seqplan::save(&self.plan_file(), &plan) {
+            log::warn!("{e}");
+            self.notice("warning", format!("{e}: this sequence cannot be resumed by itself after a drop or a restart."));
+        }
+        self.plan_saved = Instant::now();
+        self.plan = Some(plan);
+    }
+
+    /// A burst started: the counter on file moves on.
+    fn plan_burst_started(&mut self, burst_no: u32) {
+        let file = self.plan_file();
+        let Some(p) = self.plan.as_mut() else { return };
+        let now = unix_now();
+        p.burst_no = burst_no;
+        p.last_burst_unix = now;
+        p.alive_unix = now;
+        let _ = crate::seqplan::save(&file, p);
+        self.plan_saved = Instant::now();
+    }
+
+    /// While a plan is recording, says every 30 s that the app is alive (a restart much later does not resume it); `force` writes now.
+    fn touch_plan(&mut self, force: bool) {
+        if !matches!(self.job, Job::Capture(_)) || (!force && self.plan_saved.elapsed() < Duration::from_secs(30)) { return; }
+        let file = self.plan_file();
+        let Some(p) = self.plan.as_mut() else { return };
+        p.alive_unix = unix_now();
+        let _ = crate::seqplan::save(&file, p);
+        self.plan_saved = Instant::now();
+    }
+
+    /// The plan ends: a stop by the user, the end of the sequence, a cancelled resume. The file goes.
+    fn clear_plan(&mut self) {
+        self.plan = None;
+        crate::seqplan::clear(&self.plan_file());
+    }
+
+    /// What the running recording is, and where its numbering carries on, for a pause: the burst that is cut off stays as it is and the next one
+    /// is numbered after it. The name does not change. (`gap_s` holds the unix second of the pause until it is resumed.)
+    fn continuation(&self) -> Option<(ResumeSpec, ResumeStart)> {
+        let Job::Capture(j) = &self.job else { return None };
+        let mut spec = self.last_capture.clone()?;
+        let single = matches!(&spec, ResumeSpec::Bursts { interval_s: None, .. });
+        let burst_no = if single { 0 } else { j.burst_no };
+        if !single && j.total_bursts.is_some_and(|t| j.burst_no >= t) {
+            // the burst that was cut off was the last one: one more is added, so that something is left to take
+            match &mut spec {
+                ResumeSpec::Bursts { bursts, .. } => *bursts = Some(j.burst_no + 1),
+                ResumeSpec::Lanes { lanes, cycles, .. } => *cycles = Some(j.burst_no / lanes.len().max(1) as u32 + 1),
+            }
+        }
+        let start = ResumeStart { burst_no, lanes_dir: j.lanes.as_ref().map(|l| l.dir.clone()), after: "pause", gap_s: unix_now() as f64, resumes: vec![], started_unix: self.plan.as_ref().map(|p| p.started_unix) };
+        Some((spec, start))
+    }
+
+    /// The camera dropped while a plan was recording: it waits for the camera to come back and starts again by itself (called before the job is aborted).
+    fn seq_after_drop(&mut self) {
+        if !matches!(self.job, Job::Capture(_)) { return; }
+        let Some(mut plan) = self.plan.clone() else { return };
+        if !self.seq_on {
+            self.event("sequence_resume_skipped", json!({ "why": "switched off" }));
+            self.clear_plan();
+            return;
+        }
+        plan.alive_unix = unix_now(); // the gap is counted from the drop
+        let _ = crate::seqplan::save(&self.plan_file(), &plan);
+        self.drop_resume_failed = false;
+        self.event("sequence_interrupted", json!({ "after": "camera_drop", "burst": plan.burst_no, "of": plan.bursts_total }));
+        self.seq_pending = Some(SeqPending { plan, after: "camera_drop", due: None, attempts: 0, waiting: Some("the camera".into()) });
+    }
+
+    /// At the first tick after a start: a plan on file was running when the app ended.
+    fn load_plan_at_start(&mut self) {
+        match crate::seqplan::load(&self.plan_file()) {
+            crate::seqplan::Loaded::None => {}
+            crate::seqplan::Loaded::Ignored(why) => self.notice("warning", format!("{why}: it was ignored, no sequence was started again.")),
+            crate::seqplan::Loaded::Plan(plan) => {
+                let what = Self::plan_what(&plan);
+                if !self.seq_on {
+                    crate::seqplan::clear(&self.plan_file());
+                    self.notice("info", format!("{what} was running when the app ended. It was not started again: resuming an interrupted sequence is switched off (More)."));
+                } else if let Some(why) = plan.refusal(unix_now(), self.seq_window_min as u64 * 60) {
+                    crate::seqplan::clear(&self.plan_file());
+                    self.notice("warning", format!("{what} was running when the app ended. It was not started again: {why}."));
+                } else {
+                    self.event("sequence_interrupted", json!({ "after": "restart", "burst": plan.burst_no, "of": plan.bursts_total }));
+                    self.drop_resume_failed = false;
+                    self.seq_pending = Some(SeqPending { plan: *plan, after: "restart", due: None, attempts: 0, waiting: Some("the camera".into()) });
+                }
+            }
+        }
+    }
+
+    fn plan_what(plan: &crate::seqplan::Plan) -> String {
+        let name = match &plan.spec { ResumeSpec::Bursts { name, .. } | ResumeSpec::Lanes { name, .. } => name.clone() };
+        match name.filter(|n| !n.is_empty()) {
+            Some(n) => format!("The sequence \"{n}\" (burst {})", plan.burst_no),
+            None => format!("A sequence (burst {})", plan.burst_no),
+        }
+    }
+
+    /// A pending resume is dropped for a reason: the plan is cleared and the reason said.
+    fn seq_give_up(&mut self, level: &'static str, why: String) {
+        let Some(p) = self.seq_pending.take() else { return };
+        self.clear_plan();
+        crate::seqplan::clear(&self.plan_file());
+        self.event("sequence_resume_refused", json!({ "why": why, "after": p.after }));
+        self.notice(level, format!("{} was not started again: {why}.", Self::plan_what(&p.plan)));
+        self.publish();
+    }
+
+    /// The pending resume: waits for the camera (and tracking, by the path it already has), the drive, then a short countdown with a Cancel,
+    /// then starts the next burst of the same plan. Nothing here moves the mount.
+    fn step_seq_resume(&mut self) {
+        if !self.plan_checked {
+            self.plan_checked = true;
+            self.load_plan_at_start();
+        }
+        let Some(pending) = self.seq_pending.as_ref() else { return };
+        let now_unix = unix_now();
+        if !self.seq_on {
+            self.seq_pending = None;
+            self.clear_plan();
+            return;
+        }
+        if !matches!(self.job, Job::Idle) {
+            self.seq_pending = None; // something else was started (a new recording replaces the plan)
+            return;
+        }
+        if let Some(why) = pending.plan.refusal(now_unix, self.seq_window_min as u64 * 60) {
+            let level = if pending.plan.resumes_in_hour(now_unix) >= crate::seqplan::MAX_RESUMES_PER_HOUR { "error" } else { "warning" };
+            return self.seq_give_up(level, why);
+        }
+        if self.drop_resume_failed {
+            return self.seq_give_up("warning", "tracking did not come back by itself, so the recording was not started on an unheld Sun; start tracking, then the recording".into());
+        }
+        let waiting: Option<String> = if self.flip.is_some() { Some("the meridian flip".into()) }
+            else if self.camera.is_none() || self.last_frame.is_none() || self.status.camera.as_ref().map_or(true, |c| c.width == 0) { Some("the camera".into()) }
+            else if self.resume_after_drop.is_some() { Some("tracking".into()) }
+            else if self.require_idle().is_err() { Some("the buffer to be written".into()) }
+            else { self.storage.ensure_ready().err().map(|e| format!("the drive ({e})")) };
+        let pending = self.seq_pending.as_mut().unwrap();
+        pending.waiting = waiting.clone();
+        if waiting.is_some() {
+            pending.due = None;
+            if self.last_publish.elapsed() >= Duration::from_millis(500) { self.publish(); }
+            return;
+        }
+        // back-off after a failed try: 0, 5, 20, 65 s on top of the wait
+        let extra = Duration::from_secs(if pending.attempts == 0 { 0 } else { 5 * (3u64.pow(pending.attempts) - 1) / 2 });
+        let due = *pending.due.get_or_insert_with(|| Instant::now() + self.seq_delay + extra);
+        if Instant::now() < due {
+            if self.last_publish.elapsed() >= Duration::from_millis(500) { self.publish(); }
+            return;
+        }
+        let (plan, after, attempts) = (pending.plan.clone(), pending.after, pending.attempts);
+        let first = plan.next_burst().unwrap_or(1);
+        let gap = now_unix.saturating_sub(plan.alive_unix) as f64;
+        let mut resumes: Vec<u64> = plan.resumes.iter().copied().filter(|t| now_unix.saturating_sub(*t) < 3600).collect();
+        resumes.push(now_unix);
+        self.resume_start = Some(ResumeStart {
+            burst_no: if plan.is_single() { 0 } else { plan.burst_no },
+            lanes_dir: plan.lanes_dir.as_ref().map(PathBuf::from),
+            after, gap_s: gap, resumes: resumes.clone(), started_unix: Some(plan.started_unix),
+        });
+        match self.handle(Command::from_spec(plan.spec.clone())) {
+            Ok(_) => {
+                self.seq_pending = None;
+                self.last_resume = Some(LastResumeStatus { at: now_unix, after, gap_s: gap, burst: first });
+                self.event("sequence_resumed", json!({ "after": after, "gap_s": gap, "burst": first, "of": plan.bursts_total, "resumes_in_hour": resumes.len() }));
+                self.notice("info", format!("{} was started again after {}: burst {first}{}.", Self::plan_what(&plan), if after == "camera_drop" { "the camera dropped" } else { "the app restarted" }, plan.bursts_total.map(|t| format!(" of {t}")).unwrap_or_default()));
+            }
+            Err(e) => {
+                self.resume_start = None;
+                self.event("sequence_resume_failed", json!({ "why": e, "attempt": attempts + 1 }));
+                if attempts + 1 >= 4 {
+                    self.seq_give_up("error", format!("it could not be started after {} tries ({e})", attempts + 1));
+                } else if let Some(p) = self.seq_pending.as_mut() {
+                    p.attempts += 1;
+                    p.due = None;
+                }
+            }
+        }
+        self.publish();
+    }
+
+    fn publish_plan_status(&mut self) {
+        let now = unix_now();
+        let now_i = Instant::now();
+        let plan = self.plan.as_ref().or(self.seq_pending.as_ref().map(|p| &p.plan));
+        let status_plan = plan.map(|p| PlanStatus {
+            kind: match &p.spec { ResumeSpec::Bursts { .. } => "bursts", ResumeSpec::Lanes { .. } => "lanes" },
+            name: match &p.spec { ResumeSpec::Bursts { name, .. } | ResumeSpec::Lanes { name, .. } => name.clone() },
+            burst: p.burst_no,
+            bursts_total: p.bursts_total,
+        });
+        let resumes = plan.map_or(0, |p| p.resumes_in_hour(now)) as u32;
+        let pending = self.seq_pending.as_ref().map(|p| ResumePendingStatus {
+            after: p.after,
+            in_s: p.due.filter(|_| p.waiting.is_none()).map(|d| d.saturating_duration_since(now_i).as_secs_f64()),
+            waiting_for: p.waiting.clone(),
+            burst: p.plan.next_burst().unwrap_or(1),
+            bursts_total: p.plan.bursts_total,
+            attempts: p.attempts,
+        });
+        let c = &mut self.status.capture;
+        c.plan = status_plan;
+        c.resumes = resumes;
+        c.resume_pending = pending;
+        c.last_resume = self.last_resume.clone();
+        c.auto_resume = AutoResumeStatus { enabled: self.seq_on, window_min: self.seq_window_min };
     }
 
     /// Starts the paused recording again once the automatic flip is done.
@@ -2063,6 +2381,7 @@ impl Engine {
         self.status.session_log = SessionLogStatus { lost_frames: self.save_lost, lost_saved: self.lost_saved, enabled: self.slog.enabled(), lines: self.slog.lines, frames: self.slog.frames, bytes: self.slog.bytes, file: self.slog.file_name() };
         self.status.capture.eta_s = self.capture_eta();
         self.status.capture.home_when_done = matches!(&self.job, Job::Capture(j) if j.home_when_done);
+        self.publish_plan_status();
         self.status.capture.paused = self.paused.is_some() || self.resume_after_flip.is_some();
         self.status.capture.paused_reason = if self.paused.is_some() { Some("paused by you".into()) } else if self.resume_after_flip.is_some() { Some("paused for the meridian flip".into()) } else { None };
         self.status.last_flip = self.last_flip.clone();
@@ -2154,6 +2473,7 @@ impl Engine {
             (_, Some(d)) => Some(d.dropped()),
             _ => None,
         };
+        self.watch_memory();
         let c = &mut self.status.capture;
         if let Some(d) = dropped_now {
             c.dropped = d;
@@ -3061,6 +3381,33 @@ impl Engine {
                 self.publish();
                 Ok(json!({}))
             }
+            Command::SetSequenceResume { enabled, window_min } => {
+                if let Some(w) = window_min {
+                    if !crate::seqplan::WINDOW_RANGE_MIN.contains(&w) {
+                        return Err(format!("window_min must be between {} and {} minutes", crate::seqplan::WINDOW_RANGE_MIN.start(), crate::seqplan::WINDOW_RANGE_MIN.end()));
+                    }
+                    self.seq_window_min = w;
+                }
+                if let Some(e) = enabled { self.seq_on = e; }
+                let mut v = crate::config::read(self.storage.config_file()).get("sequence_resume").cloned().unwrap_or_else(|| json!({}));
+                v["enabled"] = json!(self.seq_on);
+                v["window_min"] = json!(self.seq_window_min);
+                crate::config::set(self.storage.config_file(), "sequence_resume", v)?;
+                if !self.seq_on {
+                    self.seq_pending = None;
+                    if !matches!(self.job, Job::Capture(_)) { self.clear_plan(); }
+                }
+                Ok(json!({ "enabled": self.seq_on, "window_min": self.seq_window_min }))
+            }
+            Command::CancelSequenceResume => {
+                if self.seq_pending.take().is_none() {
+                    return Err("no sequence is waiting to be resumed".into());
+                }
+                self.clear_plan();
+                self.event("sequence_resume_cancelled", json!({ "by": "user" }));
+                self.notice("info", "The sequence will not be started again.".to_string());
+                Ok(json!({}))
+            }
             Command::SimCameraDrop => {
                 if self.status.camera.as_ref().map(|c| c.driver.as_str()) != Some("simulator") {
                     return Err("this hook is for the simulated camera only".into());
@@ -3338,6 +3685,7 @@ impl Engine {
                 Ok(json!({}))
             }
             Command::CaptureBursts { name, frames, seconds, interval_s, bursts, format, on_full, home_when_done } => {
+                let start = self.resume_start.take();
                 let rs = ResumeSpec::Bursts { name: name.clone(), frames, seconds, interval_s, bursts, format: format.clone(), on_full: on_full.clone(), home_when_done };
                 self.require_capture_ready()?;
                 self.require_after_burst_ready()?;
@@ -3372,13 +3720,13 @@ impl Engine {
                     return Err("no frame received yet".into());
                 }
                 let frame_bytes = cam.width as u64 * cam.height as u64 * (cam.bits as u64 / 8).max(1);
-                let cap = self.buffer_capacity(frame_bytes);
-                self.buffer_cap = cap;
+                let burst_hint = frames.map(|f| f as f64).or(seconds.map(|sec| sec * cam.fps.max(1.0)));
+                let cap = self.size_buffer(frame_bytes, burst_hint);
                 let kind = if interval.is_some() { "burst" } else { "seq" };
                 self.status.capture.stopped_early = None;
                 self.status.capture.frames_lost = None;
                 self.event("capture_start", json!({ "kind": "sequence" }));
-                self.last_capture = Some(rs);
+                self.last_capture = Some(rs.clone());
                 self.job = Job::Capture(Box::new(CaptureJob {
                     lanes: None,
                     name: name.filter(|n| !n.trim().is_empty()).or_else(|| self.default_file_name()).unwrap_or_default(),
@@ -3388,7 +3736,7 @@ impl Engine {
                     burst_seconds: seconds,
                     interval,
                     total_bursts,
-                    burst_no: 0,
+                    burst_no: start.as_ref().map_or(0, |r| r.burst_no),
                     phase: CapPhase::Waiting { next_at: Instant::now() },
                     max_file: self.storage.info().max_file_bytes,
                     last_check: Instant::now(),
@@ -3401,14 +3749,17 @@ impl Engine {
                     home_when_done,
                     bursts_done: 0,
                     burst_time_sum: 0.0,
+                    resumed: start.as_ref().map(|r| (r.after, r.gap_s)),
                 }));
                 self.status.capture.dropped = 0;
                 self.reset_pulse_counts();
                 self.set_capture(if interval.is_some() { "bursts" } else { "sequence" }, "starting", frames);
                 self.status.capture.bursts_total = total_bursts;
+                self.begin_plan(rs, total_bursts, None, start);
                 Ok(json!({ "buffer_frames": cap, "fits_in_buffer": frames.map_or(true, |f| f as usize <= cap) }))
             }
             Command::CaptureLanes { name, kind, cycle_interval_s, lanes, cycles, format, on_full, home_when_done } => {
+                let start = self.resume_start.take();
                 let rs = ResumeSpec::Lanes { name: name.clone(), kind: kind.clone(), cycle_interval_s, lanes: lanes.clone(), cycles, format: format.clone(), on_full: on_full.clone(), home_when_done };
                 if cycle_interval_s.is_some_and(|i| i < 1.0) {
                     return Err("the time between cycles must be at least 1 s".into());
@@ -3451,20 +3802,25 @@ impl Engine {
                     return Err("no frame received yet".into());
                 }
                 let frame_bytes = cam.width as u64 * cam.height as u64 * (cam.bits as u64 / 8).max(1);
-                let cap = self.buffer_capacity(frame_bytes);
-                self.buffer_cap = cap;
+                let fps = cam.fps.max(1.0);
                 let gain = cam.controls.iter().find(|c| c.id == "gain").map(|c| c.value);
+                let burst_hint = lanes.iter().map(|l| l.frames.map(|f| f as f64).or(l.seconds.map(|sec| sec * fps)).unwrap_or(0.0)).fold(0.0, f64::max);
+                let cap = self.size_buffer(frame_bytes, Some(burst_hint).filter(|h| *h > 0.0));
                 let original = (self.exposure(), gain);
-                let dir = self.new_stem(kind_label, name.as_deref());
+                // a resumed run writes into the folder it was writing into (when that is still there), and keeps its manifest
+                let dir = start.as_ref().and_then(|r| r.lanes_dir.clone()).filter(|d| d.is_dir()).unwrap_or_else(|| self.new_stem(kind_label, name.as_deref()));
                 let _ = std::fs::create_dir_all(&dir);
                 let manifest = self.sidecar("lane-session", json!({ "kind": kind_label, "cycles": cycles, "lanes": lanes.iter().map(|l| json!({ "name": l.name, "exposure_us": l.exposure_us, "gain": l.gain, "frames": l.frames, "seconds": l.seconds, "mask_disc": l.mask_disc })).collect::<Vec<_>>() }));
-                let _ = std::fs::write(dir.join("session.json"), serde_json::to_vec_pretty(&manifest).unwrap_or_default());
+                if !dir.join("session.json").exists() {
+                    let _ = std::fs::write(dir.join("session.json"), serde_json::to_vec_pretty(&manifest).unwrap_or_default());
+                }
+                let lanes_dir = dir.clone();
                 let total = cycles.map(|c| c * lanes.len() as u32);
                 let n_lanes = lanes.len();
                 self.status.capture.stopped_early = None;
                 self.status.capture.frames_lost = None;
                 self.event("capture_start", json!({ "kind": "lanes" }));
-                self.last_capture = Some(rs);
+                self.last_capture = Some(rs.clone());
                 self.job = Job::Capture(Box::new(CaptureJob {
                     lanes: Some(Lanes { specs: lanes, dir, original, cycle_interval: cycle_interval_s.map(Duration::from_secs_f64), cycle_started: Instant::now(), current: 0, skip: 0 }),
                     name: name.filter(|n| !n.trim().is_empty()).or_else(|| self.default_file_name()).unwrap_or_default(),
@@ -3474,7 +3830,7 @@ impl Engine {
                     burst_seconds: None,
                     interval: Some(Duration::ZERO),
                     total_bursts: total,
-                    burst_no: 0,
+                    burst_no: start.as_ref().map_or(0, |r| r.burst_no),
                     phase: CapPhase::Waiting { next_at: Instant::now() },
                     max_file: self.storage.info().max_file_bytes,
                     last_check: Instant::now(),
@@ -3487,11 +3843,13 @@ impl Engine {
                     home_when_done,
                     bursts_done: 0,
                     burst_time_sum: 0.0,
+                    resumed: start.as_ref().map(|r| (r.after, r.gap_s)),
                 }));
                 self.status.capture.dropped = 0;
                 self.reset_pulse_counts();
                 self.set_capture("bursts", "starting", None);
                 self.status.capture.bursts_total = total;
+                self.begin_plan(rs, total, Some(lanes_dir), start);
                 Ok(json!({ "lanes": n_lanes, "buffer_frames": cap }))
             }
             Command::MountQuery { what } => {
@@ -3610,21 +3968,34 @@ impl Engine {
                 if !matches!(self.job, Job::Capture(_)) {
                     return Err("only a running sequence or lane recording can be paused".into());
                 }
-                let spec = self.remaining_spec().ok_or("nothing to resume from this recording")?;
+                // the burst that is cut off stays as it is; the numbering carries on after it and the name does not change (issue #299)
+                let (spec, start) = self.continuation().ok_or("nothing to resume from this recording")?;
                 self.paused = Some(spec);
+                self.paused_start = Some(start);
+                self.clear_plan();
                 self.abort_job("paused by user");
                 Ok(json!({}))
             }
             Command::CaptureResume => {
                 let spec = self.paused.take().ok_or("nothing is paused")?;
-                let cmd = Self::spec_command(spec.clone(), "-resumed");
+                let start = self.paused_start.take();
+                let cmd = Self::spec_command(spec.clone(), "");
+                self.resume_start = start.as_ref().map(|r| ResumeStart { burst_no: r.burst_no, lanes_dir: r.lanes_dir.clone(), after: r.after, gap_s: (unix_now() as f64 - r.gap_s).max(0.0), resumes: vec![], started_unix: None });
                 match self.handle(cmd) {
                     Ok(v) => { self.event("capture_resumed", json!({ "after": "pause" })); Ok(v) }
-                    Err(e) => { self.paused = Some(spec); Err(e) }
+                    Err(e) => { self.resume_start = None; self.paused = Some(spec); self.paused_start = start; Err(e) }
                 }
             }
             Command::CaptureStop => {
                 self.paused = None;
+                self.paused_start = None;
+                // a stop by the user is final: nothing of the plan is kept or resumed, a pending resume included
+                let was_pending = self.seq_pending.take().is_some();
+                self.clear_plan();
+                if was_pending && matches!(self.job, Job::Idle) && self.draining.is_none() && self.stack_jobs.is_empty() {
+                    self.event("sequence_resume_cancelled", json!({ "by": "stop" }));
+                    return Ok(json!({ "resume_cancelled": true }));
+                }
                 self.resume_after_flip = None;
                 self.resume_at = None;
                 if matches!(self.job, Job::Idle) {
@@ -3883,13 +4254,61 @@ impl Engine {
         }
     }
 
-    /// RAM buffer size in frames: the configured budget, capped to 70 % of the memory that is actually free.
-    fn buffer_capacity(&self, frame_bytes: u64) -> usize {
-        let mut budget = self.buffer_mb * 1024 * 1024;
-        if let Some(avail) = mem_available_mb() {
-            budget = budget.min(avail * 1024 * 1024 * 7 / 10);
+    /// The RAM buffer for the sequence that starts now, in frames: measured ONCE here and kept until the sequence ends (nothing shrinks it
+    /// while it runs). `burst_hint` is the frames of the longest burst when known. If it cannot hold two bursts, says so now, with the numbers
+    /// and what to change (ADR 0034).
+    fn size_buffer(&mut self, frame_bytes: u64, burst_hint: Option<f64>) -> usize {
+        self.refresh_memory();
+        let m = self.status.memory.clone();
+        let hint = if self.after.mode == AfterMode::Video { None } else { burst_hint };
+        let plan = crate::memory::plan_buffer(frame_bytes, self.buffer_mb, m.available_mb, crate::memory::stacker_headroom_mb(&m), hint);
+        self.buffer_cap = plan.frames;
+        self.event("buffer_sized", json!({ "frames": plan.frames, "frame_mb": frame_bytes as f64 / 1048576.0, "configured_mb": self.buffer_mb, "available_mb": m.available_mb,
+            "stacker_headroom_mb": crate::memory::stacker_headroom_mb(&m), "burst_frames": hint, "two_bursts_frames": plan.two_bursts, "holds_two_bursts": plan.holds_two, "limit": plan.limit }));
+        if !plan.holds_two {
+            let text = crate::memory::too_small_text(&plan, frame_bytes, hint.unwrap_or(0.0), m.available_mb);
+            self.notice("warning", text);
         }
-        (budget / frame_bytes.max(1)).clamp(4, 200_000) as usize
+        plan.frames
+    }
+
+    /// Reads the machine's, the recorder's and the stacker's memory into the status (the ring of the recording that runs, too).
+    fn refresh_memory(&mut self) {
+        let mut m = crate::memory::sample(self.bridge.pid());
+        let ring = match &self.job {
+            Job::Capture(j) => j.sink.ring(),
+            _ => self.draining.as_ref().and_then(|d| d.ring()),
+        };
+        if let Some(r) = ring {
+            m.ring_frames = Some(r.n_slots());
+            m.ring_mb = Some((r.n_slots() as u64 * r.slot_stride() as u64) / 1048576);
+        }
+        self.status.memory = m;
+        self.mem_at = Some(Instant::now());
+    }
+
+    /// Every 5 s: the memory sample for the status and the session log, a line in the events once a minute while something records, and a
+    /// notice (at most every 30 minutes) when the machine is running out: the recorder, the stacker and the free memory in one sentence.
+    fn watch_memory(&mut self) {
+        if self.mem_at.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        self.refresh_memory();
+        let busy = !matches!(self.job, Job::Idle) || self.draining.is_some();
+        let m = self.status.memory.clone();
+        if busy && self.mem_event_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(60)) {
+            self.mem_event_at = Some(Instant::now());
+            self.event("memory", json!(m));
+        }
+        let low = match (m.available_mb, m.total_mb) {
+            (Some(a), Some(t)) => a < 300 || a * 20 < t,
+            _ => false,
+        };
+        if busy && low && self.low_mem_noticed.map_or(true, |t| t.elapsed() >= Duration::from_secs(1800)) {
+            self.low_mem_noticed = Some(Instant::now());
+            let f = |v: Option<u64>| v.map_or("unknown".to_string(), |v| format!("{v} MB"));
+            self.notice("warning", format!("Memory is running low: {} free; the recorder holds {}, the stacker {}, the frame buffer {}. The kernel may stop the stacker, or the recorder, to get memory back. Stop the recording and start it again to give memory back, or lower the RAM buffer in More.", f(m.available_mb), f(m.app_rss_mb), f(m.stacker_rss_mb), f(m.ring_mb)));
+        }
     }
     /// Re-reads the region of interest from the camera into the status.
     fn refresh_roi(&mut self) {
@@ -4839,12 +5258,14 @@ impl Engine {
         let resume = self.status.tracking.as_ref().filter(|t| t.mode != "anchor").map(|t| {
             ResumeAfterDrop { since: Instant::now(), mode: t.mode, radius: t.radius, guide: self.guide_was_centred(), last_try: Instant::now() }
         });
+        let seq_note = if matches!(self.job, Job::Capture(_)) && self.plan.is_some() && self.seq_on { " The sequence starts again by itself (the next burst, the numbering carried on) once the camera is back." } else { "" };
         let text = format!(
-            "The camera stopped answering ({e}).{} {}",
+            "The camera stopped answering ({e}).{}{seq_note} {}",
             if stopped.is_empty() { String::new() } else { format!(" Stopped with it: {}.", stopped.join(", ")) },
             if reconnect && resume.is_some() { "It is being reconnected; tracking and guiding start again by themselves once the picture is back and the target is found." } else if reconnect { "It is being reconnected; start what you need again once the picture is back." } else { "Connect it again (Camera tab); automatic reconnecting is off." },
         );
         self.note_usb_trouble("camera", &format!("{e}"));
+        self.seq_after_drop();
         self.abort_job("camera error");
         self.close_camera();
         self.resume_after_drop = resume;
@@ -5642,6 +6063,7 @@ impl Engine {
             "guide": { "state": match &self.guide { GuideState::Off => "off", GuideState::Calibrating(_) => "calibrating", GuideState::Guiding(_) => "guiding" }, "error_px": self.status.guiding.error_px, "target": self.status.guiding.target },
             "mount": self.status.mount.as_ref().map(|m| json!({ "tracking": m.tracking, "slewing": m.slewing })),
             "capture": self.status.capture.state,
+            "mem": self.status.memory,
             // for the post-mortem of an eclipse: what we believed, the Moon model, the darkness rule and the mode
             "eclipse": self.status.eclipse, "occluder": self.status.occluder, "dark": self.dark_now, "eclipse_mode": self.eclipse_mode,
         });
@@ -6032,6 +6454,9 @@ impl Engine {
                 self.event("cooler_off_cancelled", json!({ "why": "the recording did not finish by itself" }));
             }
         }
+        if !matches!(why, "camera error" | "shutting down" | "paused for the automatic meridian flip") {
+            self.clear_plan(); // stopped by the user or for the supply: the plan does not outlive it
+        }
         self.event("capture_abort", json!({ "why": why, "job": match &self.job { Job::Idle => "idle", Job::Capture(_) => "capture", Job::Single { .. } => "single", Job::Prominence(_) => "prominence", Job::Darks(_) => "darks", Job::Flats(_) => "flats" } }));
         let job = std::mem::replace(&mut self.job, Job::Idle);
         match job {
@@ -6044,10 +6469,10 @@ impl Engine {
             }
             Job::Capture(job) => {
                 self.restore_lanes(&job);
-                let CaptureJob { sink, sink_no, phase, kind, name, burst_no, .. } = *job;
+                let CaptureJob { sink, sink_no, phase, kind, name, burst_no, resumed, .. } = *job;
                 if let CapPhase::Capturing { stem, taken, started } = phase {
                     sink.end();
-                    let sc = self.sidecar(if kind == "burst" { "burst" } else { "sequence" }, json!({ "name": name, "burst": burst_no, "frames": taken, "duration_s": started.elapsed().as_secs_f64(), "stopped_early": why }));
+                    let sc = self.sidecar(if kind == "burst" { "burst" } else { "sequence" }, json!({ "name": name, "burst": burst_no, "frames": taken, "duration_s": started.elapsed().as_secs_f64(), "stopped_early": why, "resumed_after": resumed.map(|r| r.0), "gap_s": resumed.map(|r| r.1) }));
                     self.write_sidecar(&stem, &sc);
                 }
                 sink.close();
@@ -6233,6 +6658,7 @@ impl Engine {
             self.status.capture.file = Some(rel(&self.data_dir(), &stem));
             job.disc_track.clear();
             job.phase = CapPhase::Capturing { stem, started: now, taken: 0 };
+            self.plan_burst_started(job.burst_no);
         }
         if let Some(l) = job.lanes.as_mut() {
             if l.skip > 0 {
@@ -6302,6 +6728,7 @@ impl Engine {
                     "format": match job.format { Format::Png => "png", Format::Fits => "fits", Format::Ser => "ser" },
                     "dropped_frames": job.sink.dropped(),
                     "duration_s": started.elapsed().as_secs_f64(), "stopped_early": stop,
+                    "resumed_after": job.resumed.map(|r| r.0), "gap_s": job.resumed.map(|r| r.1),
                     "disc_track": if job.disc_track.is_empty() { Value::Null } else { json!(job.disc_track) } }),
         );
         self.write_sidecar(&stem, &sc);
@@ -6318,6 +6745,7 @@ impl Engine {
         job.burst_time_sum += started.elapsed().as_secs_f64();
         let last = (job.interval.is_none() && job.lanes.is_none()) || job.total_bursts.is_some_and(|t| job.burst_no >= t);
         if last {
+            self.clear_plan(); // finished by itself: nothing is left to resume
             self.restore_lanes(&job);
             let home = job.home_when_done;
             let CaptureJob { sink, sink_no, .. } = *job;
@@ -6363,6 +6791,7 @@ impl Engine {
     }
 
     fn fail_capture_keep(&mut self, job: Box<CaptureJob>) -> Job {
+        self.clear_plan(); // it stopped on its own with an error (the drive): someone has to look, nothing starts it again
         self.restore_lanes(&job);
         let CaptureJob { sink, sink_no, .. } = *job;
         sink.close();
@@ -6390,6 +6819,13 @@ impl Engine {
         }
         if done {
             self.draining = None;
+            // the stacker maps the ring too: let go of it now, so that its shared memory is freed when the recording ends
+            let no = self.draining_no;
+            if self.ring_sent == Some(no) {
+                self.bridge.release_ring(no);
+                self.ring_sent = None;
+            }
+            self.refresh_memory();
             if matches!(self.job, Job::Idle) {
                 self.status.capture.state = "idle";
                 self.status.capture.phase = "saved".into();
@@ -8023,6 +8459,270 @@ mod camera_drop_tests {
         h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim_cooled".into() }).await.unwrap();
         tokio::time::sleep(Duration::from_secs(5)).await;
         assert!(h.status.borrow().tracking.is_none(), "a stopped tracker stays stopped");
+    }
+}
+
+/// Persistent sequences (issue #299): a sequence carries on after a camera drop or an app restart, the numbering continues, nothing is renamed.
+#[cfg(test)]
+mod sequence_resume_tests {
+    use super::*;
+
+    /// An engine in a fresh folder; `pre` writes files (settings, a plan) before it starts. A short wait before a resume, so a test is quick.
+    fn engine_in(name: &str, pre: impl FnOnce(&std::path::Path)) -> (Handle, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("rustflare-seqresume-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::config::set(&dir.join("cfg.json"), "sequence_resume", json!({ "enabled": true, "delay_s": 0.5 })).unwrap();
+        pre(&dir);
+        (spawn_at(&dir), dir)
+    }
+
+    fn spawn_at(dir: &std::path::Path) -> Handle {
+        let storage = Arc::new(Storage::load(dir.join("cfg.json"), dir.join("data")));
+        spawn(storage, Arc::new(std::sync::atomic::AtomicBool::new(false)), Arc::new(preview::Demand::default())).0
+    }
+
+    async fn until(h: &Handle, secs: f64, what: &str, f: impl Fn(&Status) -> bool) {
+        let t0 = Instant::now();
+        while t0.elapsed().as_secs_f64() < secs {
+            if f(&h.status.borrow()) { return; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("{what}: not within {secs} s; capture {:?}", h.status.borrow().capture.resume_pending.as_ref().map(|p| (p.after, p.waiting_for.clone())));
+    }
+
+    async fn open(h: &Handle) {
+        let t0 = Instant::now();
+        loop {
+            match h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim_cooled".into() }).await {
+                Ok(_) => return,
+                Err(e) if e.contains("still writing") && t0.elapsed().as_secs() < 20 => tokio::time::sleep(Duration::from_millis(100)).await,
+                Err(e) => panic!("opening the camera: {e}"),
+            }
+        }
+    }
+
+    /// A burst of 1 s every 3 s, 100 of them, 40 frames at most.
+    fn bursts(name: &str) -> Command {
+        Command::CaptureBursts { name: Some(name.into()), frames: None, seconds: Some(1.0), interval_s: Some(3.0), bursts: Some(100), format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false }
+    }
+
+    async fn start(h: &Handle, cmd: impl Fn() -> Command) {
+        let t0 = Instant::now();
+        loop {
+            match h.call(cmd()).await {
+                Ok(_) => return,
+                Err(e) if (e.contains("no frame received yet") || e.contains("still writing")) && t0.elapsed().as_secs() < 20 => tokio::time::sleep(Duration::from_millis(200)).await,
+                Err(e) => panic!("starting the recording: {e}"),
+            }
+        }
+    }
+
+    fn notes(dir: &std::path::Path) -> Vec<(PathBuf, Value)> {
+        fn walk(d: &std::path::Path, out: &mut Vec<(PathBuf, Value)>) {
+            for e in std::fs::read_dir(d).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() { walk(&p, out); }
+                else if p.extension().is_some_and(|x| x == "json") {
+                    if let Some(v) = std::fs::read(&p).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()).and_then(|v| v.get("details").cloned()).filter(|d| d.get("burst").is_some()) { out.push((p, v)); }
+                }
+            }
+        }
+        let mut v = vec![];
+        walk(&dir.join("data"), &mut v);
+        v.sort_by_key(|(_, v)| v["burst"].as_u64());
+        v
+    }
+
+    fn plan_on_file(dir: &std::path::Path) -> Option<crate::seqplan::Plan> {
+        match crate::seqplan::load(&crate::seqplan::path(&dir.join("cfg.json"))) { crate::seqplan::Loaded::Plan(p) => Some(*p), _ => None }
+    }
+
+    fn a_plan(burst_no: u32, alive_ago_s: u64, resumes: Vec<u64>) -> crate::seqplan::Plan {
+        let now = unix_now();
+        crate::seqplan::Plan {
+            version: crate::seqplan::new_version(),
+            spec: ResumeSpec::Bursts { name: Some("restartrun".into()), frames: None, seconds: Some(1.0), interval_s: Some(3.0), bursts: Some(100), format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false },
+            lanes_dir: None, burst_no, bursts_total: Some(100), started_unix: now - 600, last_burst_unix: now - alive_ago_s, alive_unix: now - alive_ago_s, resumes,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_camera_drop_mid_sequence_carries_on_with_the_numbering() {
+        let (h, dir) = engine_in("drop", |_| {});
+        open(&h).await;
+        start(&h, || bursts("sunrun")).await;
+        until(&h, 30.0, "burst 2", |s| s.capture.burst.unwrap_or(0) >= 2).await;
+        assert!(plan_on_file(&dir).is_some(), "the plan is on the app's disk while it runs");
+        h.call(Command::SimCameraDrop).await.unwrap();
+        let cut = plan_on_file(&dir).expect("the drop keeps the plan").burst_no;
+        assert!(cut >= 2);
+        {
+            let st = h.status.borrow();
+            assert!(!matches!(st.capture.state, "bursts" | "sequence"), "{}", st.capture.state);
+            let p = st.capture.resume_pending.as_ref().expect("a pending resume is shown");
+            assert_eq!((p.after, p.burst), ("camera_drop", cut + 1));
+            assert_eq!(p.waiting_for.as_deref(), Some("the camera"));
+        }
+        open(&h).await;
+        until(&h, 30.0, "the sequence carries on", |s| s.capture.burst == Some(cut + 1)).await;
+        let lr = h.status.borrow().capture.last_resume.clone().expect("the last resume is told");
+        assert_eq!((lr.after, lr.burst), ("camera_drop", cut + 1));
+        assert!(h.status.borrow().capture.resume_pending.is_none());
+        assert_eq!(h.status.borrow().capture.resumes, 1);
+        h.call(Command::CaptureStop).await.unwrap();
+        until(&h, 20.0, "stopped", |s| s.capture.state == "idle").await;
+        assert!(plan_on_file(&dir).is_none(), "a stop by the user clears the plan");
+        let notes = notes(&dir);
+        let numbers: Vec<u64> = notes.iter().map(|(_, v)| v["burst"].as_u64().unwrap()).collect();
+        let mut uniq = numbers.clone();
+        uniq.dedup();
+        assert_eq!(numbers, uniq, "no burst number is used twice: {numbers:?}");
+        assert!(numbers.contains(&(cut as u64 + 1)), "{numbers:?}");
+        for (p, _) in &notes {
+            let n = p.to_string_lossy();
+            assert!(!n.contains("-resumed") && !n.contains("resumed"), "no suffix in names: {n}");
+        }
+        let after = notes.iter().find(|(_, v)| v["burst"].as_u64() == Some(cut as u64 + 1)).unwrap();
+        assert_eq!(after.1["resumed_after"], json!("camera_drop"));
+        assert!(after.1["gap_s"].as_f64().is_some_and(|g| g >= 0.0));
+        let first = notes.iter().find(|(_, v)| v["burst"].as_u64() == Some(1)).unwrap();
+        assert!(first.1["resumed_after"].is_null(), "bursts before the drop say nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_user_stop_is_never_resumed_and_the_switch_and_cancel_work() {
+        let (h, dir) = engine_in("stop", |_| {});
+        open(&h).await;
+        start(&h, || bursts("stopped")).await;
+        until(&h, 30.0, "burst 1", |s| s.capture.burst.unwrap_or(0) >= 1).await;
+        h.call(Command::CaptureStop).await.unwrap();
+        until(&h, 20.0, "stopped", |s| s.capture.state == "idle").await;
+        assert!(plan_on_file(&dir).is_none());
+        h.call(Command::SimCameraDrop).await.unwrap();
+        assert!(h.status.borrow().capture.resume_pending.is_none(), "nothing was running: nothing to resume");
+        open(&h).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(h.status.borrow().capture.state, "idle");
+
+        // a pending resume is cancelled: the plan goes, nothing starts
+        start(&h, || bursts("cancelled")).await;
+        until(&h, 30.0, "burst 1", |s| s.capture.burst.unwrap_or(0) >= 1).await;
+        h.call(Command::SimCameraDrop).await.unwrap();
+        assert!(h.status.borrow().capture.resume_pending.is_some());
+        h.call(Command::CancelSequenceResume).await.unwrap();
+        assert!(h.status.borrow().capture.resume_pending.is_none() && plan_on_file(&dir).is_none());
+        open(&h).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(h.status.borrow().capture.state, "idle");
+        assert!(h.call(Command::CancelSequenceResume).await.is_err(), "nothing is pending");
+
+        // Stop while a resume is pending is a stop too
+        start(&h, || bursts("stoppending")).await;
+        until(&h, 30.0, "burst 1", |s| s.capture.burst.unwrap_or(0) >= 1).await;
+        h.call(Command::SimCameraDrop).await.unwrap();
+        h.call(Command::CaptureStop).await.unwrap();
+        assert!(h.status.borrow().capture.resume_pending.is_none() && plan_on_file(&dir).is_none());
+
+        // switched off: a drop leaves nothing to resume
+        h.call(Command::SetSequenceResume { enabled: Some(false), window_min: Some(30) }).await.unwrap();
+        assert_eq!((h.status.borrow().capture.auto_resume.enabled, h.status.borrow().capture.auto_resume.window_min), (false, 30));
+        assert!(h.call(Command::SetSequenceResume { enabled: None, window_min: Some(0) }).await.is_err());
+        open(&h).await;
+        start(&h, || bursts("off")).await;
+        until(&h, 30.0, "burst 1", |s| s.capture.burst.unwrap_or(0) >= 1).await;
+        h.call(Command::SimCameraDrop).await.unwrap();
+        assert!(h.status.borrow().capture.resume_pending.is_none() && plan_on_file(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_restart_with_a_plan_on_file_carries_on_after_it() {
+        let (h, dir) = engine_in("restart", |d| {
+            crate::seqplan::save(&crate::seqplan::path(&d.join("cfg.json")), &a_plan(44, 20, vec![])).unwrap();
+        });
+        open(&h).await;
+        until(&h, 30.0, "b045", |s| s.capture.burst == Some(45)).await;
+        let lr = h.status.borrow().capture.last_resume.clone().unwrap();
+        assert_eq!(lr.after, "restart");
+        assert!(lr.gap_s >= 19.0 && lr.gap_s < 120.0, "{}", lr.gap_s);
+        assert_eq!(h.status.borrow().capture.bursts_total, Some(100), "the total of the plan is not made smaller");
+        until(&h, 20.0, "b046", |s| s.capture.burst == Some(46)).await;
+        h.call(Command::CaptureStop).await.unwrap();
+        until(&h, 20.0, "stopped", |s| s.capture.state == "idle").await;
+        assert!(plan_on_file(&dir).is_none());
+        let notes = notes(&dir);
+        let n45 = notes.iter().find(|(_, v)| v["burst"] == json!(45)).expect("b045 has its note");
+        assert_eq!((n45.1["resumed_after"].clone(), n45.1["name"].clone()), (json!("restart"), json!("restartrun")));
+        assert!(n45.0.to_string_lossy().contains("_b045"), "{:?}", n45.0);
+        assert!(!notes.iter().any(|(p, _)| p.to_string_lossy().contains("resumed")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_stale_corrupt_or_overused_plan_is_ignored_with_a_notice() {
+        for (name, pre, wants) in [
+            ("stale", Box::new(|d: &std::path::Path| { crate::seqplan::save(&crate::seqplan::path(&d.join("cfg.json")), &a_plan(7, 3600, vec![])).unwrap(); }) as Box<dyn FnOnce(&std::path::Path)>, "last seen running"),
+            ("corrupt", Box::new(|d: &std::path::Path| { std::fs::write(crate::seqplan::path(&d.join("cfg.json")), b"{ \"version\": 1, \"spec\": ").unwrap(); }), "damaged"),
+            ("six", Box::new(|d: &std::path::Path| { let n = unix_now(); crate::seqplan::save(&crate::seqplan::path(&d.join("cfg.json")), &a_plan(7, 5, (1..=6).map(|i| n - i * 100).collect())).unwrap(); }), "6 times"),
+        ] {
+            let (h, dir) = engine_in(name, pre);
+            open(&h).await;
+            until(&h, 15.0, "a notice says why", |s| s.notices.iter().any(|n| n.text.contains(wants))).await;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+            assert_eq!(h.status.borrow().capture.state, "idle", "{name}: nothing was started");
+            assert!(h.status.borrow().capture.resume_pending.is_none());
+            assert!(!crate::seqplan::path(&dir.join("cfg.json")).exists(), "{name}: the file is gone");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// Six resumes in an hour is the most: the seventh drop stops with an error notice (a camera that keeps dropping is to be reported).
+    #[tokio::test]
+    async fn the_seventh_drop_in_an_hour_is_not_resumed() {
+        let (h, dir) = engine_in("limit", |_| {});
+        open(&h).await;
+        start(&h, || bursts("limit")).await;
+        for i in 1..=6u32 {
+            until(&h, 30.0, "running", |s| s.capture.state != "idle").await;
+            until(&h, 30.0, "a burst", |s| s.capture.burst.unwrap_or(0) >= 1).await;
+            h.call(Command::SimCameraDrop).await.unwrap();
+            open(&h).await;
+            until(&h, 30.0, "resumed", |s| s.capture.resumes == i && s.capture.state != "idle").await;
+        }
+        h.call(Command::SimCameraDrop).await.unwrap();
+        open(&h).await;
+        until(&h, 20.0, "the limit is said", |s| s.notices.iter().any(|n| n.level == "error" && n.text.contains("6 times"))).await;
+        assert_eq!(h.status.borrow().capture.state, "idle");
+        assert!(plan_on_file(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The old pause and resume: the same name (no `-resumed`), the numbering carried on after the burst that was cut off.
+    #[tokio::test]
+    async fn pause_and_resume_keep_the_name_and_the_counter() {
+        let (h, dir) = engine_in("pause", |_| {});
+        open(&h).await;
+        start(&h, || bursts("pausable")).await;
+        until(&h, 30.0, "burst 2", |s| s.capture.burst.unwrap_or(0) >= 2).await;
+        h.call(Command::CapturePause).await.unwrap();
+        let cut = notes(&dir).iter().filter_map(|(_, v)| v["burst"].as_u64()).max().unwrap();
+        assert!(plan_on_file(&dir).is_none(), "a pause by the user is not resumed by a restart");
+        let t0 = Instant::now();
+        while let Err(e) = h.call(Command::CaptureResume).await {
+            // the buffer of the burst that was cut off is still being written: the same wait a person has before pressing Resume
+            assert!(e.contains("still writing") && t0.elapsed().as_secs() < 20, "{e}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        until(&h, 30.0, "the counter carries on", |s| s.capture.burst == Some(cut as u32 + 1)).await;
+        h.call(Command::CaptureStop).await.unwrap();
+        until(&h, 20.0, "stopped", |s| s.capture.state == "idle").await;
+        let notes = notes(&dir);
+        assert!(!notes.iter().any(|(p, _)| p.to_string_lossy().contains("resumed")));
+        let after = notes.iter().find(|(_, v)| v["burst"].as_u64() == Some(cut + 1)).unwrap();
+        assert_eq!((after.1["resumed_after"].clone(), after.1["name"].clone()), (json!("pause"), json!("pausable")));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

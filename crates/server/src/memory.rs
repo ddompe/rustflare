@@ -1,0 +1,191 @@
+//! Memory: what the recorder and the stacker hold, what is free, and how big the capture buffer can be (issue #300, ADR 0035).
+//!
+//! Everything here reads `/proc` (Linux) and returns `None` elsewhere; the functions that decide take plain numbers so they are tested
+//! without a machine.
+
+use serde::Serialize;
+
+/// Memory as the page shows it and the session log records it (all MB; `None` where the machine does not say).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, schemars::JsonSchema)]
+pub struct MemoryStatus {
+    pub total_mb: Option<u64>,
+    /// `MemAvailable`: what a program can still get without the machine swapping. Shared memory (the frame ring) is NOT in it.
+    pub available_mb: Option<u64>,
+    /// `Shmem`: shared memory in use, which is the frame ring (the ring is mapped by the recorder and the stacker, counted once).
+    pub shmem_mb: Option<u64>,
+    /// The recorder's resident memory (which includes its part of the ring) and its proportional set size (the ring split between the
+    /// processes that map it: the number to add up).
+    pub app_rss_mb: Option<u64>,
+    pub app_pss_mb: Option<u64>,
+    /// The stacker (None while it is not connected), its resident memory now and its highest since it started.
+    pub stacker_rss_mb: Option<u64>,
+    pub stacker_peak_mb: Option<u64>,
+    /// The frame ring of the recording that runs or is being stacked: its size, and how many frames it holds.
+    pub ring_mb: Option<u64>,
+    pub ring_frames: Option<usize>,
+    /// Memory pressure: percent of the last 10 s in which some task waited for memory.
+    pub psi_some_avg10: Option<f64>,
+}
+
+fn kb(text: &str, key: &str) -> Option<u64> {
+    text.lines().find(|l| l.starts_with(key))?.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// `(MemTotal, MemAvailable, Shmem)` in MB from the text of `/proc/meminfo`.
+pub fn parse_meminfo(text: &str) -> (Option<u64>, Option<u64>, Option<u64>) {
+    (kb(text, "MemTotal:").map(|k| k / 1024), kb(text, "MemAvailable:").map(|k| k / 1024), kb(text, "Shmem:").map(|k| k / 1024))
+}
+
+/// `(VmRSS, VmHWM)` in MB from the text of `/proc/<pid>/status` (HWM is the highest resident size the process has had).
+pub fn parse_status(text: &str) -> (Option<u64>, Option<u64>) {
+    (kb(text, "VmRSS:").map(|k| k / 1024), kb(text, "VmHWM:").map(|k| k / 1024))
+}
+
+/// `Pss` in MB from the text of `/proc/<pid>/smaps_rollup`.
+pub fn parse_pss(text: &str) -> Option<u64> {
+    kb(text, "Pss:").map(|k| k / 1024)
+}
+
+/// Reads the memory of this machine, the recorder and (when its pid is known) the stacker. The PSS read walks every page of the process, so
+/// callers sample every few seconds, not per frame.
+pub fn sample(stacker_pid: Option<u32>) -> MemoryStatus {
+    let read = |p: &str| std::fs::read_to_string(p).ok();
+    let (total_mb, available_mb, shmem_mb) = read("/proc/meminfo").map(|t| parse_meminfo(&t)).unwrap_or_default();
+    let (app_rss_mb, _) = read("/proc/self/status").map(|t| parse_status(&t)).unwrap_or_default();
+    let app_pss_mb = read("/proc/self/smaps_rollup").and_then(|t| parse_pss(&t));
+    let (stacker_rss_mb, stacker_peak_mb) = stacker_pid.and_then(|p| read(&format!("/proc/{p}/status"))).map(|t| parse_status(&t)).unwrap_or_default();
+    let psi = read("/proc/pressure/memory").unwrap_or_default();
+    let psi_some_avg10 = psi.lines().find(|l| l.starts_with("some")).and_then(|l| l.split_whitespace().find_map(|w| w.strip_prefix("avg10=")?.parse::<f64>().ok()));
+    MemoryStatus { total_mb, available_mb, shmem_mb, app_rss_mb, app_pss_mb, stacker_rss_mb, stacker_peak_mb, ring_mb: None, ring_frames: None, psi_some_avg10 }
+}
+
+/// What the stacker may still grow by (its highest size so far less its size now): memory that looks free but is about to be taken by the
+/// next stack. Zero while nothing is known.
+pub fn stacker_headroom_mb(m: &MemoryStatus) -> u64 {
+    match (m.stacker_peak_mb, m.stacker_rss_mb) {
+        (Some(peak), Some(now)) => peak.saturating_sub(now),
+        _ => 0,
+    }
+}
+
+/// How big the capture buffer is for one sequence, and whether it holds two bursts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BufferPlan {
+    pub frames: usize,
+    /// Frames two bursts take plus a few spare (None: the sequence has no bursts of a known length, so nothing to compare with).
+    pub two_bursts: Option<usize>,
+    /// The sequence's burst fits twice: the next burst never overwrites the one being stacked.
+    pub holds_two: bool,
+    /// What stopped the buffer from being bigger: "memory" (free memory), "setting" (the configured size) or "" (nothing).
+    pub limit: &'static str,
+}
+
+/// Frames of slack on top of two bursts (the frame in flight, the one the writer holds).
+pub const SPARE_FRAMES: usize = 8;
+
+/// The buffer for a sequence, decided ONCE when it starts and kept until it ends (nothing re-measures it while it runs: a buffer that shrank
+/// under memory pressure, which the recorder itself caused, took the stacks away one by one on 2026-12-09).
+///
+/// * the configured size, but at least two bursts (plus spare) when the memory allows: two bursts is what lets the next burst be captured while
+///   the last one is stacked, so a small setting no longer silently turns a stacking recording into video;
+/// * never more than 70 percent of what is free, after setting aside what the stacker is known to grow by;
+/// * at least 4 frames, at most 200 000.
+pub fn plan_buffer(frame_bytes: u64, configured_mb: u64, available_mb: Option<u64>, stacker_headroom_mb: u64, burst_frames: Option<f64>) -> BufferPlan {
+    let fb = frame_bytes.max(1);
+    let two = burst_frames.filter(|b| *b > 0.0).map(|b| 2 * (b.ceil() as usize) + SPARE_FRAMES);
+    let mut budget = configured_mb * 1024 * 1024;
+    let mut limit = "";
+    if let Some(t) = two {
+        let need = t as u64 * fb;
+        if need > budget {
+            budget = need;
+            limit = "setting";
+        }
+    }
+    if let Some(avail) = available_mb {
+        let cap = avail.saturating_sub(stacker_headroom_mb) * 1024 * 1024 * 7 / 10;
+        if cap < budget {
+            budget = cap;
+            limit = "memory";
+        }
+    }
+    let frames = (budget / fb).clamp(4, 200_000) as usize;
+    let holds_two = two.map_or(true, |t| frames >= t);
+    if holds_two && limit == "setting" {
+        limit = "";
+    }
+    BufferPlan { frames, two_bursts: two, holds_two, limit }
+}
+
+/// The sentence for a buffer that cannot hold two bursts: the numbers, and what to change.
+pub fn too_small_text(plan: &BufferPlan, frame_bytes: u64, burst_frames: f64, available_mb: Option<u64>) -> String {
+    let mb = |frames: usize| (frames as u64 * frame_bytes).div_ceil(1024 * 1024);
+    let need = plan.two_bursts.unwrap_or(0);
+    let mut s = format!(
+        "The RAM buffer holds {} frames ({} MB) and a burst is {:.0} frames, so it cannot hold two bursts (it needs {need} frames, {} MB). Stacking from memory needs room for the burst being stacked and the next one: bursts that cannot wait are written as video instead, which fills the drive. ",
+        plan.frames, mb(plan.frames), burst_frames, mb(need));
+    match (plan.limit, available_mb) {
+        ("memory", Some(a)) => s.push_str(&format!("Free memory is the limit ({a} MB free, the buffer may take 70 percent of it): close other programs, restart the recorder and the stacker, or take fewer frames per burst (at most {}), a smaller region or binning.", plan.frames.saturating_sub(SPARE_FRAMES) / 2)),
+        _ => s.push_str(&format!("Raise the RAM buffer in More to at least {} MB, or take fewer frames per burst (at most {}).", mb(need), plan.frames.saturating_sub(SPARE_FRAMES) / 2)),
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FRAME: u64 = 2_457_600; // 1280 x 960 x 16 bit
+
+    #[test]
+    fn the_buffer_grows_to_two_bursts_when_the_memory_allows_it() {
+        // the 2026-12-09 case: a 1024 MB setting and 300-frame bursts of 2.3 MB hold 436 frames, two bursts need 608
+        let p = plan_buffer(FRAME, 1024, Some(6000), 0, Some(300.0));
+        assert!(p.holds_two && p.frames >= 608, "{p:?}");
+        assert_eq!(p.two_bursts, Some(608));
+        assert_eq!(p.limit, "");
+    }
+
+    #[test]
+    fn the_buffer_never_takes_more_than_70_percent_of_what_is_free() {
+        let p = plan_buffer(FRAME, 4096, Some(1000), 0, Some(300.0));
+        assert_eq!(p.frames, 1000 * 1024 * 1024 * 7 / 10 / FRAME as usize);
+        assert!(!p.holds_two);
+        assert_eq!(p.limit, "memory");
+        let text = too_small_text(&p, FRAME, 300.0, Some(1000));
+        assert!(text.contains("Free memory is the limit") && text.contains("cannot hold two bursts"), "{text}");
+    }
+
+    #[test]
+    fn what_the_stacker_will_still_take_is_not_counted_as_free() {
+        let a = plan_buffer(FRAME, 4096, Some(3000), 0, None);
+        let b = plan_buffer(FRAME, 4096, Some(3000), 2000, None);
+        assert!(b.frames < a.frames / 2, "{a:?} {b:?}");
+        let m = MemoryStatus { stacker_peak_mb: Some(2700), stacker_rss_mb: Some(300), ..Default::default() };
+        assert_eq!(stacker_headroom_mb(&m), 2400);
+        assert_eq!(stacker_headroom_mb(&MemoryStatus::default()), 0);
+    }
+
+    #[test]
+    fn a_sequence_without_bursts_has_nothing_to_hold_twice() {
+        let p = plan_buffer(FRAME, 1024, Some(8000), 0, None);
+        assert!(p.holds_two && p.two_bursts.is_none());
+        assert_eq!(p.frames, 1024 * 1024 * 1024 / FRAME as usize);
+    }
+
+    #[test]
+    fn without_a_memory_reading_the_setting_is_used() {
+        let p = plan_buffer(FRAME, 512, None, 0, Some(100.0));
+        assert!(p.holds_two);
+        assert_eq!(p.frames, 512 * 1024 * 1024 / FRAME as usize);
+    }
+
+    #[test]
+    fn the_proc_files_are_read() {
+        let info = "MemTotal:        8000000 kB\nMemFree: 1 kB\nMemAvailable:    2400000 kB\nShmem:           1600000 kB\n";
+        assert_eq!(parse_meminfo(info), (Some(7812), Some(2343), Some(1562)));
+        assert_eq!(parse_status("Name: x\nVmHWM:\t 3200000 kB\nVmRSS:\t 1600000 kB\n"), (Some(1562), Some(3125)));
+        assert_eq!(parse_pss("Rss: 10 kB\nPss:   2048 kB\n"), Some(2));
+        assert_eq!(parse_pss(""), None);
+    }
+}
