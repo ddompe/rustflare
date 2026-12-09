@@ -46,7 +46,9 @@ impl CameraDriver for PlayerOneDriver {
         let (w, h) = (cam.properties().max_width, cam.properties().max_height);
         cam.set_image_size(w, h).map_err(err)?;
         cam.set_image_format(ImageFormat::RAW16).map_err(err)?;
-        Ok(Box::new(PoaCam { cam, format: ImageFormat::RAW16, streaming: false, bin: 1 }))
+        // the bounds query is slow, so ask once: a cooled camera lists a writable target temperature
+        let target_range = if cam.properties().is_has_cooler { cam.config_bounds().target_temperature.map(|b| (b.min, b.max)) } else { None };
+        Ok(Box::new(PoaCam { cam, format: ImageFormat::RAW16, streaming: false, bin: 1, target_range }))
     }
 }
 
@@ -57,6 +59,8 @@ struct PoaCam {
     streaming: bool,
     /// Binning: the frame is the region (in sensor pixels) divided by this.
     bin: u32,
+    /// The target temperature range of a cooled camera (`None`: no cooler).
+    target_range: Option<(i64, i64)>,
 }
 
 impl PoaCam {
@@ -169,6 +173,36 @@ impl Camera for PoaCam {
     }
 
     fn temperature_c(&mut self) -> Option<f64> { self.cam.temperature().ok() }
+
+    /// A camera that says it has a cooler assembly and lists a target temperature has one. Fan and window heater are not offered: the SDK
+    /// only has power percentages for them, which the camera manages by itself when the cooler is on.
+    fn cooler(&mut self) -> Option<CoolerStatus> {
+        let (min, max) = self.target_range?;
+        Some(CoolerStatus {
+            on: self.cam.cooler().unwrap_or(false),
+            target_c: self.cam.target_temp().ok().map(|v| v as f64),
+            target_min_c: Some(min as f64),
+            target_max_c: Some(max as f64),
+            power_pct: self.cam.cooler_power().ok().map(|v| v as f64),
+            fan: None,
+            heater: None,
+        })
+    }
+
+    fn set_cooler(&mut self, req: &CoolerRequest) -> Result<()> {
+        let (min, max) = self.target_range.ok_or_else(|| Error::Unsupported("cooler on this camera".into()))?;
+        if req.fan.is_some() || req.heater.is_some() {
+            return Err(Error::Unsupported("fan and heater switches on this camera".into()));
+        }
+        // the target first, so a cooler switched on does not first chase an old target
+        if let Some(t) = req.target_c {
+            self.cam.set_target_temperature((t.round() as i64).clamp(min, max)).map_err(err)?;
+        }
+        if let Some(on) = req.on {
+            self.cam.set_cooler(on).map_err(err)?;
+        }
+        Ok(())
+    }
 
     fn sensor_size(&self) -> Option<(u32, u32)> {
         let p = self.cam.properties();
