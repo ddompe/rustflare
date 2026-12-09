@@ -8519,7 +8519,12 @@ mod sequence_resume_tests {
         h.call(Command::CapturePause).await.unwrap();
         let cut = notes(&dir).iter().filter_map(|(_, v)| v["burst"].as_u64()).max().unwrap();
         assert!(plan_on_file(&dir).is_none(), "a pause by the user is not resumed by a restart");
-        h.call(Command::CaptureResume).await.unwrap();
+        let t0 = Instant::now();
+        while let Err(e) = h.call(Command::CaptureResume).await {
+            // the buffer of the burst that was cut off is still being written: the same wait a person has before pressing Resume
+            assert!(e.contains("still writing") && t0.elapsed().as_secs() < 20, "{e}");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
         until(&h, 30.0, "the counter carries on", |s| s.capture.burst == Some(cut as u32 + 1)).await;
         h.call(Command::CaptureStop).await.unwrap();
         until(&h, 20.0, "stopped", |s| s.capture.state == "idle").await;
