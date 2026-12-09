@@ -42,17 +42,74 @@ pub fn mount_model(info: &str) -> String {
     info.split(" on ").next().unwrap_or(info).trim().to_string()
 }
 
-pub fn save(file: &Path, ctx: &Context, cal: &Calibration, now_unix: i64) -> Result<(), String> {
-    crate::config::set(file, KEY, json!({ "context": ctx, "calibration": cal, "at": now_unix }))
+/// Which side of the meridian the mount's hour angle was on when the calibration was made (issue #304). A meridian flip turns the picture by
+/// 180 degrees, so a calibration holds only for the side it was made on; the flip turns the stored one over and saves it with the new side.
+/// The side is taken from the hour angle because no driver reports the pier side in a form we can rely on (the AM3's `:GU#` flags change at a
+/// flip but which character is not documented). A mount that stays on its first side past the meridian is called `West` here; that is why a
+/// difference of sides only turns a calibration over when a flip is on record since it was saved (`plan_restore`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Side { East, West }
+
+impl Side {
+    /// The side for saving: the sign of the hour angle (hours, negative before the meridian).
+    pub fn from_hour_angle(ha_h: f64) -> Side { if ha_h > 0.0 { Side::West } else { Side::East } }
+    /// The side for restoring: none within `NEAR_MERIDIAN_H` of the meridian, where the sign says too little.
+    pub fn from_hour_angle_checked(ha_h: f64) -> Option<Side> { (ha_h.abs() >= NEAR_MERIDIAN_H).then(|| Side::from_hour_angle(ha_h)) }
+    pub fn word(self) -> &'static str { match self { Side::East => "east", Side::West => "west" } }
 }
 
-/// The saved calibration when it was made for this camera, optics and mount and is not too old: (calibration, when it was made).
-pub fn load(file: &Path, ctx: &Context, now_unix: i64) -> Option<(Calibration, i64)> {
+/// Within this many hours (3 minutes) of the meridian the side is not read from the hour angle.
+pub const NEAR_MERIDIAN_H: f64 = 0.05;
+
+/// What a saved calibration is to be used as.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Restore { AsSaved, TurnedOver, Refuse(String) }
+
+/// `saved`: the side it was made on (None for a file written before the side was kept); `now`: the mount's side now (None when it cannot be
+/// told); `flipped_since`: a flip that turned the mount over is on record after the calibration was saved. A calibration of the other side is
+/// never used as it is: it is turned over when a flip explains the difference, refused otherwise.
+pub fn plan_restore(saved: Option<Side>, now: Option<Side>, flipped_since: bool) -> Restore {
+    match (saved, now) {
+        (None, _) => Restore::Refuse("it was saved without the side of the pier it was made on, so it may be for the other side".into()),
+        (_, None) => Restore::Refuse("the side of the pier the mount is on cannot be told now (the mount's position is not known, or it is at the meridian)".into()),
+        (Some(a), Some(b)) if a == b => Restore::AsSaved,
+        (Some(a), Some(b)) if flipped_since => { let _ = (a, b); Restore::TurnedOver }
+        (Some(a), Some(b)) => Restore::Refuse(format!("it was made with the mount on the {} side and the mount is on the {} side now, with no meridian flip on record to explain it", a.word(), b.word())),
+    }
+}
+
+pub struct Saved { pub cal: Calibration, pub at: i64, pub side: Option<Side> }
+
+pub fn save(file: &Path, ctx: &Context, cal: &Calibration, now_unix: i64, side: Option<Side>) -> Result<(), String> {
+    crate::config::set(file, KEY, json!({ "context": ctx, "calibration": cal, "at": now_unix, "side": side }))
+}
+
+/// The saved calibration when it was made for this camera, optics and mount and is not too old.
+pub fn load(file: &Path, ctx: &Context, now_unix: i64) -> Option<Saved> {
     let v = crate::config::read(file).remove(KEY)?;
     let saved: Context = serde_json::from_value(v.get("context")?.clone()).ok()?;
     let cal: Calibration = serde_json::from_value(v.get("calibration")?.clone()).ok()?;
     let at = v.get("at").and_then(Value::as_i64)?;
-    (saved == *ctx && (0..=MAX_AGE_S).contains(&(now_unix - at))).then_some((cal, at))
+    let side = v.get("side").and_then(|s| serde_json::from_value(s.clone()).ok());
+    (saved == *ctx && (0..=MAX_AGE_S).contains(&(now_unix - at))).then_some(Saved { cal, at, side })
+}
+
+/// The result of looking for a calibration to bring back: the calibration to use (None when it is refused), when it was saved, and why or how.
+pub struct Restored { pub cal: Option<Calibration>, pub at: i64, pub plan: Restore }
+
+/// Looks the saved calibration up and decides what to do with it (`plan_restore`). A turned-over calibration is saved again at once with the
+/// side it now holds for, so the next start finds it as it is. `flip_turned_unix`: when the last meridian flip that turned the mount over finished.
+pub fn restore(file: &Path, ctx: &Context, now_unix: i64, side_now: Option<Side>, flip_turned_unix: Option<i64>) -> Option<Restored> {
+    let s = load(file, ctx, now_unix)?;
+    let flipped_since = flip_turned_unix.is_some_and(|t| t >= s.at);
+    let plan = plan_restore(s.side, side_now, flipped_since);
+    let cal = match &plan {
+        Restore::AsSaved => Some(s.cal),
+        Restore::TurnedOver => rustflare_tracking::flip::flipped_calibration(&s.cal).inspect(|c| { let _ = save(file, ctx, c, s.at, side_now); }),
+        Restore::Refuse(_) => None,
+    };
+    Some(Restored { cal, at: s.at, plan })
 }
 
 #[cfg(test)]
@@ -74,18 +131,18 @@ mod tests {
     fn the_calibration_comes_back_for_the_same_camera_optics_and_mount() {
         let f = file("same");
         let ctx = Context::new("ZWO ASI533MC Pro", Some(2800.4), Some(3.76), 1, "iOptron HAE69C on /dev/serial/by-id/usb-A-port0");
-        save(&f, &ctx, &cal(), 1_000_000).unwrap();
+        save(&f, &ctx, &cal(), 1_000_000, Some(Side::East)).unwrap();
         // the adapter came back as another port, the focal length is entered a little differently
         let again = Context::new("ZWO ASI533MC Pro", Some(2799.8), Some(3.76), 1, "iOptron HAE69C on /dev/serial/by-id/usb-B-port0");
-        let (c, at) = load(&f, &again, 1_000_100).expect("the same set-up");
-        assert_eq!((c, at), (cal(), 1_000_000));
+        let s = load(&f, &again, 1_000_100).expect("the same set-up");
+        assert_eq!((s.cal, s.at, s.side), (cal(), 1_000_000, Some(Side::East)));
     }
 
     #[test]
     fn another_camera_telescope_binning_or_mount_gets_none() {
         let f = file("other");
         let ctx = Context::new("ZWO ASI533MC Pro", Some(2800.0), Some(3.76), 1, "iOptron HAE69C on /dev/ttyUSB0");
-        save(&f, &ctx, &cal(), 1_000_000).unwrap();
+        save(&f, &ctx, &cal(), 1_000_000, None).unwrap();
         for other in [
             Context::new("Player One Apollo-M MINI", Some(2800.0), Some(3.76), 1, "iOptron HAE69C on /dev/ttyUSB0"),
             Context::new("ZWO ASI533MC Pro", Some(1400.0), Some(3.76), 1, "iOptron HAE69C on /dev/ttyUSB0"),
@@ -102,9 +159,64 @@ mod tests {
         let f = file("old");
         let ctx = Context::new("cam", Some(1000.0), Some(3.0), 1, "mount");
         assert!(load(&f, &ctx, 0).is_none());
-        save(&f, &ctx, &cal(), 1_000).unwrap();
+        save(&f, &ctx, &cal(), 1_000, None).unwrap();
         assert!(load(&f, &ctx, 1_000 + 31 * 24 * 3600).is_none());
         assert!(load(&f, &ctx, 1_000 + 3600).is_some());
         assert!(load(&f, &ctx, 500).is_none(), "a clock that went backwards is not trusted");
+    }
+
+    #[test]
+    fn a_file_from_before_the_side_was_kept_loads_without_one_and_is_refused() {
+        let f = file("noside");
+        let ctx = Context::new("cam", Some(1000.0), Some(3.0), 1, "mount");
+        crate::config::set(&f, KEY, json!({ "context": ctx, "calibration": cal(), "at": 1_000 })).unwrap();
+        let s = load(&f, &ctx, 1_100).unwrap();
+        assert_eq!(s.side, None);
+        assert!(matches!(plan_restore(s.side, Some(Side::West), true), Restore::Refuse(_)));
+    }
+
+    #[test]
+    fn the_side_comes_from_the_hour_angle_and_not_near_the_meridian() {
+        assert_eq!(Side::from_hour_angle(-1.0), Side::East);
+        assert_eq!(Side::from_hour_angle(0.2), Side::West);
+        assert_eq!(Side::from_hour_angle_checked(0.01), None);
+        assert_eq!(Side::from_hour_angle_checked(-0.04), None);
+        assert_eq!(Side::from_hour_angle_checked(0.2), Some(Side::West));
+    }
+
+    #[test]
+    fn a_calibration_of_the_other_side_is_turned_over_with_a_flip_on_record_and_refused_without() {
+        use Side::*;
+        assert_eq!(plan_restore(Some(East), Some(East), false), Restore::AsSaved);
+        assert_eq!(plan_restore(Some(West), Some(West), true), Restore::AsSaved);
+        assert_eq!(plan_restore(Some(East), Some(West), true), Restore::TurnedOver);
+        assert!(matches!(plan_restore(Some(East), Some(West), false), Restore::Refuse(_)));
+        assert!(matches!(plan_restore(Some(East), None, true), Restore::Refuse(_)));
+        assert!(matches!(plan_restore(None, Some(East), true), Restore::Refuse(_)));
+    }
+
+    #[test]
+    fn a_restart_on_the_other_side_of_the_pier_gets_the_calibration_turned_over_or_none() {
+        use Side::*;
+        let f = file("flip");
+        let ctx = Context::new("cam", Some(1000.0), Some(3.0), 1, "mount");
+        save(&f, &ctx, &cal(), 1_000, Some(East)).unwrap();
+        let turned = rustflare_tracking::flip::flipped_calibration(&cal()).unwrap();
+        // the flip finished after the save, the Pi restarted past the meridian
+        let r = restore(&f, &ctx, 1_500, Some(West), Some(1_200)).unwrap();
+        assert_eq!(r.plan, Restore::TurnedOver);
+        assert_eq!(r.cal, Some(turned));
+        assert_ne!(r.cal, Some(cal()), "the pre-flip orientation came back");
+        // saved again for the new side: the next start takes it as it is
+        let r = restore(&f, &ctx, 1_600, Some(West), Some(1_200)).unwrap();
+        assert_eq!((r.plan, r.cal), (Restore::AsSaved, Some(turned)));
+        // no flip on record: the calibration of the other side is refused
+        save(&f, &ctx, &cal(), 1_000, Some(East)).unwrap();
+        let r = restore(&f, &ctx, 1_500, Some(West), None).unwrap();
+        assert!(matches!(r.plan, Restore::Refuse(_)) && r.cal.is_none());
+        let r = restore(&f, &ctx, 1_500, Some(West), Some(900)).unwrap();
+        assert!(r.cal.is_none(), "a flip from before the calibration was saved explains nothing");
+        // the side cannot be told: refused too, whatever the flips
+        assert!(restore(&f, &ctx, 1_500, None, Some(1_200)).unwrap().cal.is_none());
     }
 }
