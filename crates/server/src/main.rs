@@ -10,6 +10,7 @@ mod sampling;
 #[cfg(test)]
 mod bench;
 mod calkey;
+mod calmaster;
 mod calstore;
 mod catalog;
 mod asynclog;

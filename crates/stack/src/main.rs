@@ -9,8 +9,8 @@ const USAGE: &str = "usage: rustflare-stack stack <file.ser>... [options]
 options:
   --keep PERCENT     frames to keep, the best first (default 25)
   --out DIR          where the stacks go (stack: next to each recording in stacks/; session: <folder>/stacks)
-  --flat flat.ser    raw flat-field recording; the master is built from it
-  --dark dark.ser    raw dark recording (repeatable); one is chosen per recording by exposure and gain from the sidecars
+  --flat flat.ser    flat: a saved master (flat_..._master.fits) or a raw recording the master is built from
+  --dark dark.ser    dark: a saved master (dark_..._master.fits) or a raw recording (repeatable); one is chosen per recording by exposure and gain from the sidecars
   --clip SIGMA       sigma-clip the mean (default off, 2.5 is a good start); works on the global-shift stack, so it turns multi-point off
   --refine PERCENT   with --global (or --clip): align a second time against the mean of the best PERCENT of the frames (default 10, 0 = off); multi-point has no second pass
   --global           global alignment only (default: multi-point, a shift and a frame choice per alignment point)

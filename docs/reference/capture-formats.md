@@ -8,7 +8,7 @@ Every file format in detail (SER layout, notes file, stack FITS headers, manifes
 
 Recordings: `<data-dir>/<local date>/<target>_<camera tag>_<setup tag>/<kind>_<local time>[_name].<ext>` (the Pi's local date and time when the recording starts, no `Z`, [ADR 0031](../adr/0031-name-files-in-local-time.md); older files end in `Z` and are UTC; the metadata inside the files is always UTC) with a `.json` sidecar (camera controls, mount and tracker state, the calibration key, details). The folder is named from what is active when the recording starts: the target is the profile (`sun_ha`, `sun_white`, `moon`, `other`) or the planet last gone to (`saturn`); the camera tag is the camera's name without the maker (`ASI533MC-Pro`); the setup tag is the named optical setup (left out when none is in use). Tags are short ASCII without spaces; two names that give the same tag get `-2`, `-3`. They are kept in the settings file (key `tags`), where one can be edited. Every folder with recordings holds a `catalog.json` (below). Folders from before this layout (ADR 0024: `<date>/<kind>_...` without the inner folder) are still read.
 
-Calibration frames go to a library that is reused across nights: `<data-dir>/calibration/<camera tag>/darks/` and `.../flats/`. The file name carries what decides whether it fits: a dark is `dark_g100_o30_10p3ms_16bit_roi512_m10C_20261128_155306.ser` (gain, offset, exposure with `p` for the decimal point, bit depth, `full` or the region's size, sensor temperature with `m` for minus, date and time), a flat is `flat_c11-barlow2x_g100_o30_16bit_full_20261128_155306.ser` (the optical setup instead of the exposure). The note beside it has the full key (see [calibration](../guide/camera.md#darks)).
+Calibration frames go to a library that is reused across nights: `<data-dir>/calibration/<camera tag>/darks/` and `.../flats/`. The file name carries what decides whether it fits: a dark is `dark_g100_o30_10p3ms_16bit_roi512_m10C_20261128_155306` (with `.ser`, or only `_master.fits`: see below) (gain, offset, exposure with `p` for the decimal point, bit depth, `full` or the region's size, sensor temperature with `m` for minus, date and time), a flat is `flat_c11-barlow2x_g100_o30_16bit_full_20261128_155306` (the optical setup instead of the exposure). The note beside it has the full key (see [calibration](../guide/camera.md#darks)).
 
 ## catalog.json
 
@@ -31,8 +31,8 @@ One per recording folder; it says which library dark and flat calibrate each rec
 | `frame_…` | `.png` | 8 or 16-bit grayscale |
 | `seq_…` | `.ser` *or* a folder of `frame_000001.png…` | one sequence; stop by frame count and/or duration |
 | `burst_…_b001` | same | one per burst of a schedule |
-| `flat_…` | `.ser`, `_master.png` | the raw flat frames, and their 16-bit mean (a display convenience; stackers should build their own master from the SER) |
-| `dark_…` | `.ser`, `_master.png` | the raw dark frames (kept since 0.4.1; earlier darks have only the master), and their 16-bit mean |
+| `flat_…` | `_master.fits`, `_master.png`, `.json` (and `.ser` in an older library or with the keep-frames setting) | the master flat: the float mean of the frames with the settings in its header (see [file formats](file-formats.md)), a 16-bit preview, and the note. The raw frames are deleted once the master was written and read back ([ADR 0033](../adr/0033-keep-only-the-master-of-flats-and-darks.md)) |
+| `dark_…` | `_master.fits`, `_master.png`, `.json` (and `.ser` as above) | the master dark (a flat dark too, with `FLATFOR` in the header), built like the flat. Libraries made before ADR 0033 hold the raw frames; `POST /api/calibration/masters` converts them on request |
 | `*.fits` | one file per frame in a folder | header has time, exposure, gain, instrument |
 
 Download from the **Files** screen (see [Record](../guide/record.md#files-file-manager)); a folder can be downloaded as one `.tar` or `/files/<date>/<folder>/<name>`.

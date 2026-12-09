@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, reportError, Status } from '../api'
-import { Segmented } from './ui'
+import { ErrorLine, Segmented, Switch, useAction } from './ui'
 import { Modal } from './Modal'
 import { Flats } from './Flats'
 import { Darks } from './Darks'
@@ -10,6 +10,12 @@ interface LibraryFile {
   kind: 'dark' | 'flat'
   written_utc: string
   frames: number | null
+  /** The saved master (a 32-bit float picture of the average of the frames); null for an older entry that has only its frames. */
+  master?: string | null
+  master_bytes?: number | null
+  /** The individual frames are still on the drive (an older entry, or the setting keeps them). */
+  frames_kept?: boolean
+  frame_bytes?: number
   settings: { exposure_us: number | null; gain: number | null; setup: string | null }
   /** A flat: the exposure it was taken at (its settings carry the imaging exposure restored afterwards) and the dark that goes with it. */
   flat_exposure_us?: number | null
@@ -22,10 +28,10 @@ interface LibraryFile {
   in_live_view: boolean
 }
 interface Pick { file: string | null; match: 'exact' | 'temperature' | 'nearest' | 'none'; differs: string[] }
-export interface Library { camera: string | null; dark: Pick | null; flat: Pick | null; files: LibraryFile[] }
+export interface Library { camera: string | null; dark: Pick | null; flat: Pick | null; files: LibraryFile[]; keep_frames?: boolean }
 
 /** The camera's calibration library with what differs from the camera now (`GET /calibration`: the matcher the recorder uses). */
-export function useLibrary(status: Status | null, live = true): Library | null {
+export function useLibrary(status: Status | null, live = true, reload = 0): Library | null {
   const [lib, setLib] = useState<Library | null>(null)
   const key = `${status?.camera?.name ?? ''}|${status?.darks?.name ?? ''}|${status?.flats?.name ?? ''}|${status?.capture.state ?? ''}`
   const exp = status?.camera?.controls?.map((c) => c.value).join(',') ?? ''
@@ -34,11 +40,12 @@ export function useLibrary(status: Status | null, live = true): Library | null {
     let on = true
     api<Library>('GET', '/calibration').then((l) => on && setLib(l)).catch((e) => reportError(e, 'Reading the calibration library'))
     return () => { on = false }
-  }, [live, key, exp]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [live, key, exp, reload]) // eslint-disable-line react-hooks/exhaustive-deps
   return lib
 }
 
-const baseName = (p: string) => p.split('/').slice(-1)[0].replace(/\.ser$/, '')
+const baseName = (p: string) => p.split('/').slice(-1)[0].replace(/(_master\.fits|\.ser)$/, '')
+const mb = (b: number) => `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB`
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1)
 const ms = (us: number | null) => (us == null ? null : `${(us / 1000).toFixed(us < 10000 ? 2 : 0)} ms`)
 
@@ -89,7 +96,7 @@ function Rows({ kind, lib }: { kind: 'dark' | 'flat'; lib: Library | null }) {
                 {f.in_live_view && <span className="tag">In the live view</span>}
                 {kind === 'dark' && f.flat_for && <span className="tag">Flat dark</span>}
               </div>
-              <div className="hint-text">{f.written_utc ? f.written_utc.slice(0, 10) : ''}{f.frames != null ? ` · ${f.frames} frames` : ''}{kind === 'dark' && ms(f.settings.exposure_us) ? ` · ${ms(f.settings.exposure_us)}` : ''}{f.settings.gain != null ? ` · gain ${Math.round(f.settings.gain)}` : ''}{kind === 'flat' && f.settings.setup ? ` · ${f.settings.setup}` : ''}{kind === 'flat' && ms(f.flat_exposure_us ?? null) ? ` · taken at ${ms(f.flat_exposure_us ?? null)}` : ''}</div>
+              <div className="hint-text">{f.written_utc ? f.written_utc.slice(0, 10) : ''}{f.frames != null ? (f.master ? ` · master of ${f.frames} frames` : ` · ${f.frames} frames, not yet saved as a master`) : ''}{f.master && f.frames_kept ? ` · the frames are kept too (${mb(f.frame_bytes ?? 0)})` : ''}{kind === 'dark' && ms(f.settings.exposure_us) ? ` · ${ms(f.settings.exposure_us)}` : ''}{f.settings.gain != null ? ` · gain ${Math.round(f.settings.gain)}` : ''}{kind === 'flat' && f.settings.setup ? ` · ${f.settings.setup}` : ''}{kind === 'flat' && ms(f.flat_exposure_us ?? null) ? ` · taken at ${ms(f.flat_exposure_us ?? null)}` : ''}</div>
               {kind === 'flat' && <FlatDarkLine f={f} />}
             </li>
           ))}
@@ -99,10 +106,61 @@ function Rows({ kind, lib }: { kind: 'dark' | 'flat'; lib: Library | null }) {
   )
 }
 
+interface Report { dry_run: boolean; items: { action: string; remove_frames: boolean }[]; converted: number; already_masters: number; skipped: number; frames_removed: number; frame_bytes: number; master_bytes_new: number; freed: number }
+
+/** How the library is stored: only the stacked master of a flat or dark is kept (the frames are deleted once it is saved and read back),
+ *  unless this is switched on. Older entries that still have their frames can be converted: look first, then do. */
+function Storage({ lib, onChanged }: { lib: Library | null; onChanged: () => void }) {
+  const { err, busy, run } = useAction()
+  const [report, setReport] = useState<Report | null>(null)
+  const [confirm, setConfirm] = useState(false)
+  const old = (lib?.files ?? []).filter((f) => f.frames_kept)
+  const oldBytes = old.reduce((n, f) => n + (f.frame_bytes ?? 0), 0)
+  const convert = (remove: boolean) => run(async () => { await api('POST', '/calibration/masters', { dry_run: false, remove_frames: remove }); setReport(null); setConfirm(false); onChanged() })
+  return (
+    <div data-testid="cal-storage">
+      <h3 className="cal-h">Storage</h3>
+      <Switch label="Keep the individual frames of new flats and darks" checked={!!lib?.keep_frames} disabled={!lib}
+        onChange={(on) => run(async () => { await api('PUT', '/calibration/keep-frames', { enabled: on }); onChanged() })}
+        hint="Off: a new flat or dark is saved as its stacked master only, and its frames are deleted once the master is saved and checked. If saving the master fails, the frames stay. On: the frames are kept next to it (for finding a problem)." />
+      {old.length > 0 && (
+        <div>
+          <p className="hint-text">{old.length} {old.length === 1 ? 'entry still has' : 'entries still have'} its individual frames ({mb(oldBytes)}). Converting makes the stacked master of each; it never runs by itself.</p>
+          <div className="btnrow tight">
+            <button type="button" className="grow" disabled={busy} onClick={() => run(async () => { setReport(await api<Report>('POST', '/calibration/masters', { dry_run: true, remove_frames: true })) })}>Check what converting would free</button>
+          </div>
+          {report && (
+            <p className="hint-text" role="status" data-testid="cal-convert-report">
+              {report.converted} to convert, {report.already_masters} already have a master{report.skipped ? `, ${report.skipped} left alone` : ''}. Deleting the frames would free {mb(Math.max(0, report.freed))} (frames {mb(report.frame_bytes)}, masters {mb(report.master_bytes_new)}). Nothing has been changed.
+            </p>
+          )}
+          {report && !confirm && (
+            <div className="btnrow tight">
+              <button type="button" className="grow" disabled={busy} onClick={() => convert(false)}>Make masters, keep the frames</button>
+              <button type="button" className="grow" disabled={busy} onClick={() => setConfirm(true)}>Make masters and delete the frames</button>
+            </div>
+          )}
+          {confirm && (
+            <div className="confirm" role="alertdialog" aria-label="Delete the frames">
+              <p>Each master is saved and read back first; the frames of an entry whose master fails are kept. The deleted frames cannot be brought back.</p>
+              <div className="btnrow tight">
+                <button type="button" className="grow" onClick={() => setConfirm(false)}>Cancel</button>
+                <button type="button" className="primary grow" disabled={busy} onClick={() => convert(true)}>Delete the frames</button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      <ErrorLine error={err} />
+    </div>
+  )
+}
+
 /** Flats and darks of the open camera: its library with a match tag for each master, the live-view switches and taking new ones. */
 export function CalibrationModal({ status, onClose, start = 'flat' }: { status: Status | null; onClose: () => void; start?: 'flat' | 'dark' }) {
   const [seg, setSeg] = useState<'flat' | 'dark'>(start)
-  const lib = useLibrary(status)
+  const [reload, setReload] = useState(0)
+  const lib = useLibrary(status, true, reload)
   // while flats or darks run the picture is needed free: the bar shows the progress
   useEffect(() => { if (status?.capture.state === 'flats') onClose() }, [status?.capture.state]) // eslint-disable-line react-hooks/exhaustive-deps
   return (
@@ -114,6 +172,7 @@ export function CalibrationModal({ status, onClose, start = 'flat' }: { status: 
           <Rows kind={seg} lib={lib} />
           <h3 className="cal-h">Live view and new ones</h3>
           {seg === 'flat' ? <Flats status={status} /> : <Darks status={status} />}
+          <Storage lib={lib} onChanged={() => setReload((n) => n + 1)} />
           <p className="hint-text">Recordings stay raw. Stacking picks the best match from this library by itself; a fixed pick is only a fallback (More &gt; Stacking).</p>
         </div>
       </div>
