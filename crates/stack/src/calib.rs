@@ -238,6 +238,17 @@ pub fn choice_from_record(rec: &serde_json::Value, dir: &Path, from: &str) -> Ca
                     None
                 }
             }
+            (Some(f), "temperature") if kind == "dark" => {
+                // right exposure, gain and offset, taken at another sensor temperature: applied, and said in the note
+                let p = dir.join(f);
+                if p.exists() {
+                    out.notes.push(format!("{kind}: {label} (differs in temperature only: applied, from {from})"));
+                    Some(p)
+                } else {
+                    out.notes.push(format!("{kind}: {label} is named in {from} but is not there: not applied"));
+                    None
+                }
+            }
             (Some(_), "nearest") => {
                 let differs = e.get("differs").and_then(|d| d.as_array()).map(|a| a.iter().filter_map(|x| x.as_str()).collect::<Vec<_>>().join(", ")).unwrap_or_default();
                 out.notes.push(format!("{kind}: {label} is only a nearest match (differs: {differs}): not applied"));
@@ -325,6 +336,11 @@ mod record_tests {
         assert_eq!(c.flat, None, "a nearest match is never applied");
         assert!(c.notes.iter().any(|n| n.contains("d.ser (exact match, from the recorder)")), "{:?}", c.notes);
         assert!(c.notes.iter().any(|n| n.contains("only a nearest match (differs: gain)")), "{:?}", c.notes);
+        // a dark that differs only in temperature is applied and says so; a flat with that match word is not
+        let warm = choice_from_record(&json!({ "dark": { "file": "calibration/cam/darks/d.ser", "match": "temperature", "differs": ["temperature"] }, "flat": { "file": "calibration/cam/flats/f.ser", "match": "temperature" } }), &dir, "the recorder");
+        assert_eq!(warm.dark, Some(dir.join("calibration/cam/darks/d.ser")));
+        assert_eq!(warm.flat, None);
+        assert!(warm.notes.iter().any(|n| n.contains("differs in temperature only: applied")), "{:?}", warm.notes);
         // named but gone, and nothing in the library: each says so
         let gone = choice_from_record(&json!({ "dark": { "file": "calibration/cam/darks/gone.ser", "match": "exact" }, "flat": { "file": null, "match": "none" } }), &dir, "the recorder");
         assert_eq!((gone.dark, gone.flat), (None, None));

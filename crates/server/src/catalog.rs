@@ -41,14 +41,18 @@ pub struct Choice {
     pub size: Option<u64>,
 }
 
-/// The library file of `kind` that fits `want` best: no differences is `exact`; otherwise the fewest differences is `nearest`. Of equals,
+/// The library file of `kind` that fits `want` best: no differences is `exact`; a dark that differs only in temperature is `temperature`
+/// (applied); otherwise the fewest differences is `nearest` (not applied). Of equals,
 /// the closest sensor temperature (darks), then the newest. A flat ignores the temperature (it does not depend on the sensor's
 /// temperature): of the flats that fit, the newest wins.
 pub fn choose(lib: &[LibFile], want: &CalKey, kind: Kind) -> Choice {
     let mut best: Option<(&LibFile, Vec<&'static str>)> = None;
     let rank = |f: &LibFile, d: &Vec<&'static str>| {
         let dt = if kind == Kind::Flat { 0 } else { ((f.key.temp_c.unwrap_or(0.0) - want.temp_c.unwrap_or(0.0)).abs() * 10.0) as i64 };
-        (d.len(), dt, std::cmp::Reverse(f.written.clone()))
+        // exposure, gain, offset, region and bit depth rank before the temperature: a dark that differs only in temperature beats one that
+        // differs in anything else
+        let hard = d.iter().filter(|x| **x != "temperature").count();
+        (hard, d.len() - hard, dt, std::cmp::Reverse(f.written.clone()))
     };
     for f in lib.iter().filter(|f| f.kind == kind) {
         let d = differences(&f.key, want, kind);
@@ -58,7 +62,12 @@ pub fn choose(lib: &[LibFile], want: &CalKey, kind: Kind) -> Choice {
     }
     match best {
         None => Choice { file: None, quality: "none", differs: vec![], size: None },
-        Some((f, d)) => Choice { file: Some(f.rel.clone()), quality: if d.is_empty() { "exact" } else { "nearest" }, differs: d, size: Some(f.size) },
+        Some((f, d)) => {
+            // a dark that differs ONLY in temperature is still applied (quality `temperature`): the sensor warms up during a session and
+            // a dark a few degrees off is far better than none
+            let quality = if d.is_empty() { "exact" } else if kind == Kind::Dark && d == ["temperature"] { "temperature" } else { "nearest" };
+            Choice { file: Some(f.rel.clone()), quality, differs: d, size: Some(f.size) }
+        }
     }
 }
 
@@ -192,6 +201,24 @@ mod tests {
             lib("calibration/533/darks/right.ser", Kind::Dark, key(), "2026-11-20T10:00:00Z"),
         ];
         assert_eq!(choose(&l, &key(), Kind::Dark).file.as_deref(), Some("calibration/533/darks/right.ser"));
+    }
+
+    #[test]
+    fn a_dark_with_only_the_temperature_off_beats_one_with_the_wrong_exposure_and_is_applied() {
+        let mut taken = key();
+        taken.temp_c = Some(33.4); // the sensor has since warmed past the tolerance
+        let mut yesterday = key();
+        yesterday.exposure_us = Some(6767.0);
+        yesterday.temp_c = Some(36.5);
+        let mut want = key();
+        want.temp_c = Some(37.0);
+        let l = vec![
+            lib("calibration/533/darks/yesterday.ser", Kind::Dark, yesterday, "2026-12-08T15:00:00Z"),
+            lib("calibration/533/darks/today.ser", Kind::Dark, taken, "2026-12-09T14:00:00Z"),
+        ];
+        let c = choose(&l, &want, Kind::Dark);
+        assert_eq!(c.file.as_deref(), Some("calibration/533/darks/today.ser"));
+        assert_eq!((c.quality, c.differs.clone()), ("temperature", vec!["temperature"]));
     }
 
     #[test]
