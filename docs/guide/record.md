@@ -43,7 +43,7 @@ While anything records, the bar under the picture (on every tab, the Record tab 
 - **Pause** stops writing and remembers what was left: the cycles or bursts not yet done. **Resume** carries on with the next burst: the same name and folder, the burst numbers carry on after the burst that was cut off (no `-resumed` in the names), and each burst's note says it was resumed after a pause. **Discard** (it asks too) forgets the rest of the paused recording; what was recorded is kept.
 - **Stopping** takes a moment when the RAM buffer still holds frames or stacks are queued: the bar says *Stopping: writing 38 frames* or *Stopping: stacking 2 bursts*, counting down, and goes back to Start when it is done. Nothing is lost, and no new burst starts.
 
-The automatic [meridian flip](aim.md#meridian-flip) pauses a running recording the same way and resumes it by itself after a clean flip (files named `…-after-flip`).
+The automatic [meridian flip](aim.md#meridian-flip) pauses a running recording the same way and resumes it by itself after a clean flip: the same name and folder, the burst numbers carried on, and each burst after it says in its note that it was resumed after the flip (`resumed_after`: `flip`, with the gap in seconds). Older recordings (up to 0.21.0) have the `…-after-flip` suffix in their names; they are never renamed.
 
 ## A sequence that carries on by itself
 

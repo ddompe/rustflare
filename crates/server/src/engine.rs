@@ -558,7 +558,7 @@ struct ResumeStart {
     /// The number of the last burst that was started: the next one is numbered after it.
     burst_no: u32,
     lanes_dir: Option<PathBuf>,
-    /// `camera_drop`, `restart` or `pause`, written into each burst's note with the gap.
+    /// `camera_drop`, `restart`, `pause` or `flip`, written into each burst's note with the gap.
     after: &'static str,
     gap_s: f64,
     resumes: Vec<u64>,
@@ -826,7 +826,8 @@ pub struct Engine {
     auto_pre: Option<Value>,
     /// The last capture that was started, and (while an automatic flip has paused one) the one to start again afterwards.
     last_capture: Option<ResumeSpec>,
-    resume_after_flip: Option<ResumeSpec>,
+    /// A recording paused for the automatic flip: what it was, and where its numbering carries on (the name does not change).
+    resume_after_flip: Option<(ResumeSpec, ResumeStart)>,
     resume_at: Option<Instant>,
     /// When the guiding calibration in use was saved, if it is one restored from an earlier session (not made now): shown on the Track tab (issue #135).
     cal_restored_from: Option<String>,
@@ -1678,23 +1679,6 @@ impl Engine {
         Ok(pre)
     }
 
-    /// What is left of the running capture, as a spec that can be started again (cycles or bursts already done are taken off).
-    fn remaining_spec(&self) -> Option<ResumeSpec> {
-        let Job::Capture(j) = &self.job else { return None };
-        let done = j.burst_no.saturating_sub(1);
-        match self.last_capture.clone()? {
-            ResumeSpec::Bursts { name, frames, seconds, interval_s, bursts, format, on_full, home_when_done } => {
-                let bursts = bursts.map(|b| b.saturating_sub(done).max(1));
-                Some(ResumeSpec::Bursts { name, frames, seconds, interval_s, bursts, format, on_full, home_when_done })
-            }
-            ResumeSpec::Lanes { name, kind, cycle_interval_s, lanes, cycles, format, on_full, home_when_done } => {
-                let n = lanes.len().max(1) as u32;
-                let cycles = cycles.map(|c| c.saturating_sub(done / n).max(1));
-                Some(ResumeSpec::Lanes { name, kind, cycle_interval_s, lanes, cycles, format, on_full, home_when_done })
-            }
-        }
-    }
-
     fn spec_command(spec: ResumeSpec, suffix: &str) -> Command {
         let more = |n: Option<String>| {
             if suffix.is_empty() { return n; } // carrying on keeps the name as it was (issue #299)
@@ -2013,11 +1997,15 @@ impl Engine {
             return;
         }
         self.resume_at = None;
-        let Some(spec) = self.resume_after_flip.take() else { return };
-        let cmd = Self::spec_command(spec, "-after-flip");
+        let Some((spec, start)) = self.resume_after_flip.take() else { return };
+        self.resume_start = Some(ResumeStart { burst_no: start.burst_no, lanes_dir: start.lanes_dir.clone(), after: "flip", gap_s: (unix_now() as f64 - start.gap_s).max(0.0), resumes: vec![], started_unix: None });
+        let cmd = Self::spec_command(spec, "");
         match self.handle(cmd) {
             Ok(_) => self.event("capture_resumed", json!({ "after": "meridian flip" })),
-            Err(e) => self.status.error = Some(format!("could not resume the recording after the flip: {e}")),
+            Err(e) => {
+                self.resume_start = None;
+                self.status.error = Some(format!("could not resume the recording after the flip: {e}"));
+            }
         }
         self.publish();
     }
@@ -2087,7 +2075,11 @@ impl Engine {
         if !matches!(self.job, Job::Idle) {
             // pause the recording: it starts again by itself once the flip is done
             if matches!(self.job, Job::Capture(_)) && self.resume_after_flip.is_none() {
-                self.resume_after_flip = self.remaining_spec();
+                // the burst that is cut off stays as it is, the numbering carries on after it and the name does not change (no "-after-flip")
+                if let Some((spec, mut start)) = self.continuation() {
+                    start.after = "flip";
+                    self.resume_after_flip = Some((spec, start));
+                }
             }
             self.abort_job("paused for the automatic meridian flip");
         }
