@@ -78,7 +78,7 @@ const POLICY_HINT: Record<string, string> = {
   always: 'Stacks whenever there is work, even during a recording. It runs at the lowest priority, but it can still slow the writes.',
 }
 
-const label = (c: Calibration) => `${c.path.split('/').slice(-1)[0].replace('.ser', '')} · ${c.frames} frames${c.exposure_us ? ` · ${(c.exposure_us / 1000).toFixed(c.exposure_us < 10000 ? 1 : 0)} ms` : ''}${c.gain != null ? ` · gain ${c.gain}` : ''}`
+const label = (c: Calibration) => `${c.path.split('/').slice(-1)[0].replace(/(_master\.fits|\.ser)$/, '')} · ${c.frames} frames${c.exposure_us ? ` · ${(c.exposure_us / 1000).toFixed(c.exposure_us < 10000 ? 1 : 0)} ms` : ''}${c.gain != null ? ` · gain ${c.gain}` : ''}`
 
 export function Stacking({ info, status, reload, onOpenFiles }: { info: StackInfo | null; status: Status | null; reload: () => void; onOpenFiles: () => void }) {
   const { err, busy, run } = useAction()
@@ -127,7 +127,7 @@ export function Stacking({ info, status, reload, onOpenFiles }: { info: StackInf
   )
 }
 
-const baseName = (p: string) => p.split('/').slice(-1)[0].replace(/\.ser$/, '')
+const baseName = (p: string) => p.split('/').slice(-1)[0].replace(/(_master\.fits|\.ser)$/, '')
 
 /**
  * What calibrates a stack, read-only: the library decides (the same matcher the recorder uses, a nearest match is never applied), what

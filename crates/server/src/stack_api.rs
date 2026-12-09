@@ -39,12 +39,18 @@ fn calibration_files(root: &Path) -> Vec<Value> {
             let p = e.path();
             let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             let kind = if name.starts_with("dark_") { "dark" } else if name.starts_with("flat_") { "flat" } else { continue };
-            if !name.ends_with(".ser") || name.contains("_part") || name.starts_with("._") {
+            let is_master = name.ends_with(rustflare_stack::master::SUFFIX);
+            if !(name.ends_with(".ser") || is_master) || name.contains("_part") || name.starts_with("._") {
                 continue;
             }
-            let Ok(ser) = Ser::open(&p) else { continue };
+            // an entry with a saved master is listed once, by the master (ADR 0033); a raw recording with no master is listed as it always was
+            if !is_master && rustflare_stack::master::master_path(&rustflare_stack::master::stem_of(&p)).exists() {
+                continue;
+            }
+            let frames = if is_master { rustflare_stack::master::frames_of(&p) } else { Ser::open(&p).ok().map(|s| s.frames() as u32) };
+            let Some(frames) = frames else { continue };
             let s = Settings::from_sidecar(&p);
-            out.push(json!({ "path": p.strip_prefix(root).unwrap_or(&p).to_string_lossy(), "kind": kind, "frames": ser.frames(), "exposure_us": s.exposure_us, "gain": s.gain }));
+            out.push(json!({ "path": p.strip_prefix(root).unwrap_or(&p).to_string_lossy(), "kind": kind, "frames": frames, "master": is_master, "exposure_us": s.exposure_us, "gain": s.gain }));
         }
     }
     out.sort_by(|a, b| b["path"].as_str().cmp(&a["path"].as_str()));

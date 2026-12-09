@@ -75,7 +75,7 @@ Region... is greyed, with the reason, while recording or calibrating and on a ca
 
 ## Flats
 
-The Camera tab has one row, **Flats and darks**, with one line of status (*Flat applied · Dark applied · both match*, or *Dark differs: exposure*) and a **Manage** button. Manage opens a sheet (full screen on a phone, a panel on a tablet) with two segments, *Flats* and *Darks*. Each lists the masters in this camera's library with the date, the frames and the settings they were taken with, and a tag against the camera as it is now: *Matches*, or *Differs: exposure, gain...*. The top line, **Automatic: best match**, names the master the recorder will use for recordings and stacks: the same choice it makes for every burst, so what you read here is what is applied. A near match is shown, tagged, and never applied to a stack. Below the list are the live-view switch and the steps to take new ones. The *Flat* and *Dark* lines in the picture's Status overlay open the same sheet.
+The Camera tab has one row, **Flats and darks**, with one line of status (*Flat applied · Dark applied · both match*, or *Dark differs: exposure*) and a **Manage** button. Manage opens a sheet (full screen on a phone, a panel on a tablet) with two segments, *Flats* and *Darks*. Each lists the masters in this camera's library with the date, the number of frames each is the average of and the settings they were taken with, and a tag against the camera as it is now: *Matches*, or *Differs: exposure, gain...*. The top line, **Automatic: best match**, names the master the recorder will use for recordings and stacks: the same choice it makes for every burst, so what you read here is what is applied. A near match is shown, tagged, and never applied to a stack. Below the list are the live-view switch and the steps to take new ones, and a *Storage* block (see [Only the master is kept](#only-the-master-is-kept)). The *Flat* and *Dark* lines in the picture's Status overlay open the same sheet.
 
 1. Open *Manage*, segment *Flats*, press *Start flats...*.
 2. Put the flat cap or a diffuser on and check the level.
@@ -96,6 +96,14 @@ The flat dark is saved in this camera's `darks` folder, with the flat it was tak
 ## Darks
 
 Cap on, the same exposure and gain as on the Sun, then *Capture darks*. The master dark is subtracted from the live view (before the flat). The Status overlay shows *Dark: applied*, or *mismatch* if the camera's settings changed since; the Darks segment then says which setting differs (camera, region, bit depth, gain, offset, exposure or sensor temperature). Each camera keeps its own master dark and flat, remembered across restarts, and a master flat also names the optical setup it was taken with. Recordings stay raw.
+
+### Only the master is kept
+
+A flat, a dark or a flat dark is saved as its **stacked master**: the average of its frames, as a 32-bit float picture (`..._master.fits`, beside a small preview `..._master.png` and the note `.json`). The header says how many frames it is the average of, the exposure, gain, offset, sensor temperature, region, binning, camera and optical setup, and for a flat dark the flat it belongs to. The individual frames are deleted as soon as the master has been saved and read back and found identical; if saving the master fails, the frames stay and a message says so. A recording is never touched: only calibration frames are discarded. The sheet shows *master of 30 frames* for each entry.
+
+The *Storage* block of the sheet has a switch, **Keep the individual frames of new flats and darks** (off by default), for when you want to look at the frames of a flat you doubt. A master cannot be rebuilt once its frames are gone: if a cloud crossed a flat or dust sat on the diffuser, take it again.
+
+Flats and darks taken before this change still have their frames and work as before. When the sheet finds some, *Storage* offers **Check what converting would free**, which changes nothing and says how many entries would become masters and how much space that frees, and then **Make masters, keep the frames** or **Make masters and delete the frames**. Look at one master (`rustflare-stack` reads it, and so does the live view) before you delete the frames. Nothing converts by itself, and conversion is refused while something is recording. See [ADR 0033](../adr/0033-keep-only-the-master-of-flats-and-darks.md).
 
 ## Colour cameras
 

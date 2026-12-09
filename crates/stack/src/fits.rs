@@ -64,9 +64,66 @@ pub fn quoted(v: &str) -> String { text(v) }
 /// Reads a FITS still written by `write` (and similar): 16-bit (with BZERO) or 32-bit float, two axes. Rows come back top-down
 /// (the file has them bottom-up when ROWORDER says so, as ours do).
 pub fn read(path: &Path) -> Result<(usize, usize, Vec<f32>), String> {
+    read_with_cards(path).map(|(w, h, v, _)| (w, h, v))
+}
+
+/// The value of one header card: a quoted string up to its closing quote ('' is a quote inside), otherwise up to the comment.
+fn card_value(rest: &str) -> String {
+    let t = rest.trim_start();
+    if let Some(q) = t.strip_prefix('\'') {
+        let (mut out, mut chars) = (String::new(), q.chars().peekable());
+        while let Some(c) = chars.next() {
+            if c == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    out.push('\'');
+                    chars.next();
+                    continue;
+                }
+                break;
+            }
+            out.push(c);
+        }
+        return out.trim_end().to_string();
+    }
+    t.split('/').next().unwrap_or("").trim().to_string()
+}
+
+/// Only the header cards of a FITS file (the pixels are not read).
+pub fn read_cards(path: &Path) -> Result<Vec<(String, String)>, String> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut head = Vec::new();
+    loop {
+        let mut block = [0u8; 2880];
+        f.read_exact(&mut block).map_err(|_| "not a FITS file".to_string())?;
+        head.extend_from_slice(&block);
+        if block.chunks(80).any(|c| c.starts_with(b"END     ")) || head.len() > 2880 * 64 {
+            break;
+        }
+    }
+    Ok(cards_of(&head))
+}
+
+fn cards_of(head: &[u8]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for c in head.chunks(80) {
+        if c.starts_with(b"END     ") {
+            break;
+        }
+        let line = String::from_utf8_lossy(c).to_string();
+        if line.len() > 10 && line.get(8..10) == Some("= ") {
+            out.push((line[..8].trim().to_string(), card_value(&line[10..])));
+        }
+    }
+    out
+}
+
+/// Like `read`, and the header cards as (key, value) pairs: strings unquoted, comments dropped.
+pub fn read_with_cards(path: &Path) -> Result<(usize, usize, Vec<f32>, Vec<(String, String)>), String> {
     let b = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let end = b.windows(80).step_by(80).position(|c| c.starts_with(b"END     ")).ok_or("not a FITS file")?;
     let head = String::from_utf8_lossy(&b[..(end + 1) * 80]).to_string();
+    let cards = cards_of(head.as_bytes());
     let key = |k: &str| -> Option<String> {
         head.as_bytes().chunks(80).find_map(|c| {
             let line = std::str::from_utf8(c).ok()?;
@@ -88,7 +145,7 @@ pub fn read(path: &Path) -> Result<(usize, usize, Vec<f32>), String> {
         let rows: Vec<Vec<f32>> = v.chunks(w).map(|r| r.to_vec()).collect();
         v = rows.into_iter().rev().flatten().collect();
     }
-    Ok((w, h, v))
+    Ok((w, h, v, cards))
 }
 
 /// An 8-bit preview no wider than `max_w`: box-averaged down, then stretched between the 1st and 99.7th percentile with a gamma of
