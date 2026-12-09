@@ -21,6 +21,7 @@ mod occluder;
 mod eclipse_tests;
 mod browse;
 mod diag;
+mod diag_api;
 mod files;
 mod layout;
 mod logs;

@@ -5169,6 +5169,110 @@
         "x-safety": "debug"
       }
     },
+    "/api/diag": {
+      "get": {
+        "description": "Whether the diagnostic file can be made, how far a collection is, the newest file and what the crash recorder caught.",
+        "operationId": "get_api_diag",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Can the diagnostic file be made, its progress, the newest file, the crash recorder",
+        "tags": [
+          "read"
+        ],
+        "x-safety": "read"
+      }
+    },
+    "/api/diag/collect": {
+      "post": {
+        "description": "Starts making the diagnostic file (`rustflare-diag`, run by systemd as root). With `camera_test: true` the app is stopped for about a minute and started again while every camera is tested; refused while a recording runs.",
+        "operationId": "post_api_diag_collect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Starts making the diagnostic file; with camera_test the app stops for about a minute",
+        "tags": [
+          "moves"
+        ],
+        "x-safety": "moves"
+      }
+    },
+    "/api/diag/download": {
+      "get": {
+        "description": "The newest diagnostic file (.tgz): lsusb, dmesg, logs, the camera test and the crashes the recorder caught. Coordinates, tokens and serial numbers are removed.",
+        "operationId": "get_api_diag_download",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "The newest diagnostic file (.tgz), personal data removed",
+        "tags": [
+          "read"
+        ],
+        "x-safety": "read"
+      }
+    },
     "/api/docs": {
       "get": {
         "description": "A browsable page over the API description, grouped by safety tag.",

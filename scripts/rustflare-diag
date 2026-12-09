@@ -229,10 +229,31 @@ def camera_test(assume_yes):
             subprocess.run(["systemctl", "start", UNIT])
 
 
-def collect(assume_yes=False, camera=True, out_dir=None):
-    out_dir = out_dir or os.path.expanduser("~" + (os.environ.get("SUDO_USER") or ""))
+def progress(path, **kw):
+    """The page in the app reads this file while the collection runs (the app itself is stopped for part of it)."""
+    if not path:
+        return
+    try:
+        old = json.load(open(path)) if os.path.exists(path) else {}
+        old.update(kw)
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(old, f)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, path)
+    except (OSError, ValueError):
+        pass
+
+
+def collect(assume_yes=False, camera=True, out_dir=None, progress_file=None):
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+        os.chmod(out_dir, 0o755)
+    else:
+        out_dir = os.path.expanduser("~" + (os.environ.get("SUDO_USER") or ""))
     if not os.path.isdir(out_dir):
         out_dir = os.getcwd()
+    progress(progress_file, state="running", step="starting", started=stamp(), camera_test=camera, file=None, error=None)
     work = tempfile.mkdtemp(prefix="rustflare-diag-")
     name = f"rustflare-diag-{stamp()}"
     root = os.path.join(work, name)
@@ -250,12 +271,14 @@ def collect(assume_yes=False, camera=True, out_dir=None):
     ]
     for label, fn in steps:
         print(f"  {label} ...", flush=True)
+        progress(progress_file, step=label)
         try:
             fn()
         except Exception as e:  # noqa: BLE001  one failing step must not lose the rest
             write(os.path.join(root, "collect-errors.txt"), f"{label}: {e}\n")
     if camera:
         print("  camera test ...", flush=True)
+        progress(progress_file, step="the camera test (the app is stopped for it and starts again by itself)")
         write(os.path.join(root, "camera-test.txt"), redact_text(camera_test(assume_yes)))
         write(os.path.join(root, "usb-after-test.txt"), redact_text(run(["lsusb", "-t"]) + "\n" + run(["sh", "-c", "dmesg -T 2>&1 | tail -60"])))
     write(os.path.join(root, "README.txt"), f"RustFlare diagnostic bundle made {stamp()} (local time) by rustflare-diag.\nSite coordinates, passwords, tokens, MAC addresses and serial numbers were removed.\nSend this one file to the people who asked for it.\n")
@@ -263,6 +286,13 @@ def collect(assume_yes=False, camera=True, out_dir=None):
     with tarfile.open(target, "w:gz") as tar:
         tar.add(root, arcname=name)
     shutil.rmtree(work, ignore_errors=True)
+    os.chmod(target, 0o644)
+    for old in sorted(glob.glob(os.path.join(out_dir, "rustflare-diag-*.tgz")))[:-3] if out_dir.startswith(STATE_DIR) else []:
+        try:
+            os.remove(old)  # the bundles the app made for the page: the newest three are kept
+        except OSError:
+            pass
+    progress(progress_file, state="done", step="done", file=os.path.basename(target), size=os.path.getsize(target), finished=stamp())
     if os.environ.get("SUDO_USER"):
         try:
             shutil.chown(target, os.environ["SUDO_USER"])
@@ -332,6 +362,7 @@ def watch():
     last = unit_props()
     last_usb = run(["lsusb"])
     last_line = 0.0
+    tick = 0
     print("rustflare-diag watch started", flush=True)
     while True:
         time.sleep(2)
@@ -346,7 +377,8 @@ def watch():
             if not (p.get("Result") == "success" and p.get("ExecMainStatus") in ("0", "")):
                 d = record_crash(last.get("InvocationID"), p, reason)
                 append(log, {"t": stamp(), "event": "app_ended", "reason": reason, "saved": d})
-        usb = run(["lsusb"])
+        tick += 1
+        usb = run(["lsusb"]) if tick % 5 == 0 else last_usb
         if usb != last_usb:
             before, after = set(last_usb.splitlines()), set(usb.splitlines())
             append(log, {"t": stamp(), "event": "usb_changed", "added": sorted(after - before), "removed": sorted(before - after), "dmesg": redact_text(run(["sh", "-c", "dmesg -T 2>&1 | tail -12"]))})
@@ -407,7 +439,12 @@ def main(argv):
     elif cmd == "collect" or cmd.startswith("--"):
         need_root()
         print("Collecting the diagnostic file. This takes a minute or two.")
-        target = collect(assume_yes="--yes" in flags, camera="--no-camera-test" not in flags)
+        opt = lambda n: argv[argv.index(n) + 1] if n in argv and argv.index(n) + 1 < len(argv) else None  # noqa: E731
+        try:
+            target = collect(assume_yes="--yes" in flags, camera="--no-camera-test" not in flags, out_dir=opt("--out"), progress_file=opt("--progress"))
+        except Exception as e:  # noqa: BLE001
+            progress(opt("--progress"), state="failed", error=str(e))
+            raise
         print(f"\nDone. Please send this one file by email:\n\n    {target}\n\nIt is about {os.path.getsize(target) // 1024} KB. Site coordinates, passwords and serial numbers are removed.")
     elif cmd == "watch":
         watch()
@@ -417,7 +454,7 @@ def main(argv):
             write("/etc/systemd/system/%s.service" % WATCH_UNIT, UNIT_FILE)
         subprocess.run(["systemctl", "daemon-reload"])
         subprocess.run(["systemctl", "enable", "--now", WATCH_UNIT])
-        print("The crash recorder is on. It keeps running after a reboot. Use the app as usual; when something crashes, run:  sudo rustflare-diag")
+        print("The crash recorder is on. It keeps running after a reboot. When something crashes, make the file in the app (More, Send diagnostics) or run:  sudo rustflare-diag")
     elif cmd == "watch-off":
         need_root()
         subprocess.run(["systemctl", "disable", "--now", WATCH_UNIT])

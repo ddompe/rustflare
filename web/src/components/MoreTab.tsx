@@ -6,6 +6,7 @@ import { Stacking, stackSummary, useStackInfo } from './Stacking'
 import { gb, StorageSettings, useStorage } from './Storage'
 import { ReadyCard } from './ReadyCard'
 import { SessionLog } from './SessionLog'
+import { Diagnostics } from './Diagnostics'
 import { EclipseSettings } from './EclipseSettings'
 import { useSetting } from '../settings'
 import { OpticalSetupPicker } from './OpticalSetups'
@@ -136,6 +137,7 @@ export function MoreTab({ status, focus, openFiles, openOptics, opticsOpen, open
       {item('advanced', 'Advanced', `RAM buffer ${status?.capture ? `${status.capture.buffer_mb} MB` : 'automatic'} · ${status?.startup.enabled ?? true ? 'reconnects at startup' : 'manual startup'}`, <div><p className="hint-text">Defaults that rarely need a change. A change applies when you press Save or leave the field.</p><h2 className="subhead">RAM buffer</h2><BufferSettings status={status} /><h2 className="subhead">Startup</h2><Startup status={status} /></div>)}
       <h2 className="more-group">Help and records</h2>
       {item('guides', 'Guides and glossary', 'tours and the glossary', <div><p className="hint-text">At the telescope: set the phone's Auto-Lock to Never (Settings, Display and Brightness) for the session, and use Share, Add to Home Screen for a full-screen app.</p><p className="hint-text">Short tours that light up the control being explained, in order of complexity, and a glossary of the words the app uses. The ? in the header opens the same list.</p><button type="button" className="wide" onClick={openGuides}>Open the guides</button></div>)}
+      {item('diagnostics', 'Send diagnostics', 'when something does not work', <Diagnostics status={status} />)}
       {item('foldernames', 'Logs and folder names', `${status?.session_log?.enabled ? 'log recording' : 'log off'} · tags in the names`, <div><h2 className="subhead">Session log</h2><SessionLog status={status} /><h2 className="subhead">Folder names</h2><FolderTags /></div>)}
     </>
   )

@@ -73,6 +73,8 @@ assets = [
   ["../../packaging/rustflare-user", "usr/bin/", "755"],
   ["../../scripts/rustflare-diag", "usr/bin/", "755"],
   ["../../packaging/rustflare-diag-watch.service", "lib/systemd/system/", "644"],
+  ["../../packaging/rustflare-diag-collect.service", "lib/systemd/system/", "644"],
+  ["../../packaging/rustflare-diag-collect-quick.service", "lib/systemd/system/", "644"],
   ["../../scripts/pi-check.sh", "usr/bin/rustflare-check", "755"],
   ["../../scripts/pi-enable-memory-cgroup.sh", "usr/bin/rustflare-memcg", "755"],
   ["../../packaging/rustflare-tls", "usr/bin/", "755"],

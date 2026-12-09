@@ -170,6 +170,9 @@ Read-only except the snapshot and the switch. See [Debugging and logs](debugging
 | `GET /api/debug/events?n=` | the last `n` events (tracking lost/found, guiding, exposure, lanes, captures, flips) |
 | `GET /api/debug/mount?n=&skip_polls=1` | the last `n` commands sent to the mount and its replies |
 | `GET /api/debug/logs` | every file in the logs folders, newest first; drive files from `/files/<path>`, internal ones (`internal/...`) from `/api/debug/internal/<day>/<file>` |
+| `GET /api/diag` | the Send diagnostics page: whether the collector is installed, the progress of a collection, the newest file, whether the crash recorder runs and how many crashes it caught |
+| `POST /api/diag/collect` | starts making the diagnostic file (`{"camera_test":true}` stops the app for about a minute and starts it again; refused while recording) |
+| `GET /api/diag/download` | the newest diagnostic file (`.tgz`) |
 | `POST /api/debug/snapshot` | saves the latest full frame and a note; returns their URLs |
 | `PUT /api/debug/lost-frames` | `{"enabled"}`: keep the frame when tracking is lost (on by default) |
 

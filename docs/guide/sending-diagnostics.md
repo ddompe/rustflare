@@ -1,12 +1,21 @@
 # Sending us what we need when something does not work
 
-A camera that is not found, a mount that is not listed, an app that crashes: we cannot see your computer, so one command collects everything we need into **one file** you email to us. It takes about two minutes, changes nothing on your computer, and removes your site coordinates, passwords, Bluetooth tokens and serial numbers before it writes anything.
+A camera that is not found, a mount that is not listed, an app that crashes: we cannot see your computer, so the app makes **one file** with everything we need and you email it to us. It takes about two minutes, changes nothing on your computer, and removes your site coordinates, passwords, Bluetooth tokens and serial numbers before it writes anything.
 
-You need a terminal on the computer that runs RustFlare (over SSH from your laptop, or on its own screen). The version must be 0.20.0 or newer (the corner of the status bar shows it); on an older one, update first ([Updating](updating.md)).
+The version must be 0.20.0 or newer (the corner of the status bar shows it); on an older one, update first ([Updating](updating.md)).
 
-## 1. Something does not work: collect and send
+## 1. Something does not work: make the file in the app
 
-With everything plugged in the way it fails (the camera or mount connected, and **switched on**), run:
+No terminal needed. With everything plugged in the way it fails (the camera or mount connected, and **switched on**):
+
+1. Open **More** and then **Send diagnostics**.
+2. Leave **Also test the cameras** on if nothing is recording. The app stops for about a minute and starts again by itself (the page reconnects); it is stopped only so the test can have the cameras to itself. The test lists every camera, opens each one, reads its settings and takes ten short frames, in a separate program, so a camera that crashes the test cannot hurt anything and tells us exactly where it stopped. While a recording runs the switch is off and the file is made without it.
+3. Press **Make the diagnostic file**. A line says what it is doing.
+4. When it is done, press **Download** and **email that file to us**, with what you expected ("the ASI2600MC and the ASI120 are plugged in") and what you saw ("only the ASI120 is listed").
+
+## 1b. The same from a terminal
+
+With a terminal on the computer (over SSH, or on its own screen):
 
 ```sh
 sudo rustflare-diag
@@ -22,17 +31,11 @@ scp <your-user>@<the-computer>:rustflare-diag-*.tgz .
 
 If the app is recording and you cannot stop it, run `sudo rustflare-diag --no-camera-test` instead (we then miss the camera test, so tell us which cameras you expect).
 
-## 2. The app crashes: turn the crash recorder on first
+## 2. The app crashes: nothing to turn on
 
-A crash happens when it wants to, so let a small recorder run until it does. Once:
+A small recorder runs in the background from the moment the package is installed (it uses almost nothing). Use RustFlare as you normally do. Each time the app ends in a way you did not ask for, the recorder saves how it ended (for example *signal 11, a crash inside a camera library*), the app's last 400 log lines, the kernel messages around it (a USB camera dropping off the bus, running out of memory), the USB devices, and the power and temperature readings. It also notes every time a USB device appears or disappears.
 
-```sh
-sudo rustflare-diag watch-on
-```
-
-It keeps running after reboots and uses almost nothing. Use RustFlare as you normally do. Each time the app ends in a way you did not ask for, the recorder saves how it ended (for example *signal 11, a crash inside a camera library*), the app's last 400 log lines, the kernel messages around it (a USB camera dropping off the bus, running out of memory), the USB devices, and the power and temperature readings. It also notes every time a USB device appears or disappears.
-
-After a crash, run `sudo rustflare-diag` as in step 1 and send the file: it contains everything the recorder caught. To see what it has caught without sending anything: `rustflare-diag status`. To stop it: `sudo rustflare-diag watch-off`.
+After a crash, make the file as in step 1 and send it: it contains everything the recorder caught. More, Send diagnostics says how many crashes it has caught. In a terminal: `rustflare-diag status`; to stop the recorder: `sudo rustflare-diag watch-off`.
 
 ## Tell us too
 
