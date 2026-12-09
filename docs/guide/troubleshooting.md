@@ -102,6 +102,22 @@ Signs: "camera error" now and then, a recording that stops, guiding that stops b
 
 What the app does when the camera drops: it stops the recording, says so in a notice that stays (with what it stopped), reconnects the camera by itself, and when the picture is back it starts **tracking and guiding** again (held where they were; within ten minutes of the drop). A sequence that was recording is started again by itself (the next burst, the numbers carry on, a countdown with Cancel; [Record](record.md#a-sequence-that-carries-on-by-itself)). Pressing Stop tracking or Stop guiding meanwhile cancels the automatic restart.
 
+### Raspberry Pi 5: the USB current limit
+
+Signs: the camera (or the capture drive) disconnects and comes back under load, sometimes every few minutes, while the Pi's input voltage looks normal; `usb usbN-portM: over-current change` lines in `journalctl -k` or `dmesg` (all ports at once means the Pi cut their power); `clear halt failed` from libusb; the camera dropping with a short cable and a good port.
+
+Why: a Raspberry Pi 5 gives its USB ports **600 mA in total** unless it knows that the power supply can deliver 5 A. With a supply it does not recognise as 5 V / 5 A (many good adapters that deliver 5 A are not recognised), the limit stays at 600 mA, and a camera plus a bus-powered drive can ask for more. **More > Power and computer** says *USB current limit: default* or *lifted*, and the diagnostics file (**More > Send diagnostics**) records it with the supply's input voltage and any over-current lines.
+
+What to do, in this order:
+
+1. **Check the supply.** The official Raspberry Pi 27 W supply, or an adapter that really delivers **5 V at 5 A** (read the label and the maker's data sheet, not only the connector). A phone charger, a 3 A supply or a long thin cable is not enough.
+2. **A powered USB 3 hub** for the camera or the drive is the safe fix whatever the supply: they draw their power from the hub and not from the Pi.
+3. **Only if the supply is verified,** the Pi can be told to allow its ports the full 1.6 A: add `usb_max_current_enable=1` under `[all]` in `/boot/firmware/config.txt` (keep a copy of the file first) and reboot. `vcgencmd get_config usb_max_current_enable` then says `1`.
+
+**Do not lift the limit without verifying the supply.** With a supply that cannot deliver 5 A at 5 V the ports can then draw more than the supply gives: the Pi browns out under load (under-voltage, resets, a camera that disappears, a drive that comes back read-only or corrupted, a damaged SD card), and a cheap adapter can overheat. If you are not sure, leave it at the default and use a powered hub. After changing it, watch the input voltage in More > Power and computer during a long recording: it should stay above about 4.9 V, with no *under-voltage* and `vcgencmd get_throttled` at `0x0`.
+
+On the maintainer's Pi 5, a 5.1 V / 5 A adapter with `usb_max_current_enable=1` ended camera drops that had happened every 2 to 23 minutes (an hour and more without one afterwards); it is one rig, so treat it as an example and not as a guarantee.
+
 ## The drive was pulled without ejecting
 
 Pulling the USB drive during a recording stops the recording cleanly and keeps what was already written (the SER header is updated every 50 frames, so the file opens; `scripts/ser-repair.py` repairs a file that was cut earlier). The frames still in memory are lost, and the app says so until you dismiss it. Afterwards More > Storage names the problem in words:

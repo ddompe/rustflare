@@ -50,7 +50,7 @@ After a crash, make the file as in step 1 and send it: it contains everything th
 |---|---|
 | `usb.txt` | `lsusb`, the USB tree with speeds, the permissions of every USB device (a camera the app is not allowed to open looks like a camera that is not found), the serial devices |
 | `dmesg.txt` | the kernel's messages: a camera that resets, a USB controller that complains, a serial port that appears |
-| `system.txt` | the computer, the versions of the app and of the camera libraries, which camera library the app can load, the udev rules, what else uses the serial ports |
+| `system.txt` | (on a Raspberry Pi 5 also the USB power: `usb_max_current_enable` (0 is the default 600 mA for all ports together, 1 is lifted: [Troubleshooting](troubleshooting.md#raspberry-pi-5-the-usb-current-limit)), the supply's own rating if it said one, the 5 V input voltage and the kernel's over-current lines) the computer, the versions of the app and of the camera libraries, which camera library the app can load, the udev rules, what else uses the serial ports |
 | `camera-test.txt` | the camera self-test, step by step |
 | `app-journal.txt`, `app-logs/` | the app's own log and its event and mount-command logs of the last days |
 | `crashes/`, `watch.jsonl` | what the crash recorder caught |

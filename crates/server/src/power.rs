@@ -70,6 +70,9 @@ pub struct Battery {
 pub struct PiPower {
     /// The 5 V input rail in volts (a Pi 5 reports it; a Pi 4 does not).
     pub input_v: Option<f64>,
+    /// A Pi 5's `usb_max_current_enable` (firmware setting): `Some(true)` lifts the USB ports' total limit from 600 mA to 1.6 A, which is
+    /// only safe on a supply that really delivers 5 V at 5 A; `Some(false)` is the default limit. `None` where the Pi does not say (not a Pi 5).
+    pub usb_max_current: Option<bool>,
     pub undervoltage_now: bool,
     /// Under-voltage has happened since the Pi booted.
     pub undervoltage_since_boot: bool,
@@ -98,6 +101,7 @@ pub fn parse_throttled(text: &str) -> Option<PiPower> {
     let v = u32::from_str_radix(hex, 16).ok()?;
     Some(PiPower {
         input_v: None,
+        usb_max_current: None,
         undervoltage_now: v & 0x1 != 0,
         freq_capped_now: v & 0x2 != 0,
         throttled_now: v & 0x4 != 0,
@@ -112,6 +116,15 @@ pub fn parse_ext5v(text: &str) -> Option<f64> {
     let line = text.lines().find(|l| l.trim_start().starts_with("EXT5V_V"))?;
     let v = line.split('=').nth(1)?.trim().trim_end_matches('V').parse::<f64>().ok()?;
     (v > 0.5 && v < 30.0).then_some(v)
+}
+
+/// `vcgencmd get_config usb_max_current_enable`: `usb_max_current_enable=1`. Only a Pi 5 has the setting: nothing else answers it.
+pub fn parse_usb_max_current(text: &str) -> Option<bool> {
+    match text.trim().strip_prefix("usb_max_current_enable=")?.trim() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
 }
 
 fn read_trim(p: &Path) -> Option<String> {
@@ -216,13 +229,16 @@ pub fn spawn() -> Arc<Mutex<Snapshot>> {
         let lid = has_lid();
         let mut tick = 0u32;
         let mut input_v: Option<f64> = None;
+        let mut usb_max_current: Option<bool> = None;
         loop {
             // the input voltage is a process (`vcgencmd`): every tenth second, and only on a Pi
             if pi && tick % 5 == 0 {
                 input_v = vcgencmd(&["pmic_read_adc"]).and_then(|t| parse_ext5v(&t));
+                // only a Pi 5 (the one that reports its input voltage) has the USB current setting
+                usb_max_current = if input_v.is_some() { vcgencmd(&["get_config", "usb_max_current_enable"]).and_then(|t| parse_usb_max_current(&t)) } else { None };
             }
             let mut p = if pi { read_pi() } else { None };
-            if let Some(pp) = p.as_mut() { pp.input_v = input_v; }
+            if let Some(pp) = p.as_mut() { pp.input_v = input_v; pp.usb_max_current = usb_max_current; }
             let snap = Snapshot { is_pi: pi, pi: p, battery: read_battery(Path::new("/sys/class/power_supply")), can_sleep: sleep, has_lid: lid };
             if let Ok(mut g) = out.lock() { *g = snap; }
             tick = tick.wrapping_add(1);
@@ -344,6 +360,15 @@ mod tests {
         let p = parse_throttled("throttled=0xe").unwrap();
         assert!(p.freq_capped_now && p.throttled_now && p.soft_temp_limit_now && !p.undervoltage_now);
         assert!(parse_throttled("nonsense").is_none() && parse_throttled("throttled=0xzz").is_none());
+    }
+
+    #[test]
+    fn the_usb_current_setting_is_read_from_vcgencmd_and_nothing_else_answers_it() {
+        assert_eq!(parse_usb_max_current("usb_max_current_enable=1\n"), Some(true));
+        assert_eq!(parse_usb_max_current("usb_max_current_enable=0"), Some(false));
+        assert_eq!(parse_usb_max_current(""), None);
+        assert_eq!(parse_usb_max_current("usb_max_current_enable=maybe"), None);
+        assert_eq!(parse_usb_max_current("error=1 error_msg=Command not registered"), None);
     }
 
     #[test]

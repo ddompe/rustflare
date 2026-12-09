@@ -2138,6 +2138,13 @@
           "undervoltage_since_boot": {
             "description": "Under-voltage has happened since the Pi booted.",
             "type": "boolean"
+          },
+          "usb_max_current": {
+            "description": "A Pi 5's `usb_max_current_enable` (firmware setting): `Some(true)` lifts the USB ports' total limit from 600 mA to 1.6 A, which is only safe on a supply that really delivers 5 V at 5 A; `Some(false)` is the default limit. `None` where the Pi does not say (not a Pi 5).",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
