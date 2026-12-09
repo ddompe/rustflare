@@ -44,14 +44,14 @@ export function messagesFor(status: Status | null, storage: StorageInfo | null, 
   const c = status.capture
   const cam = status.camera
   if (status.error && !(lost && /^tracking lost/i.test(status.error))) out.push({ id: 'error', sig: status.error, severity: 'bad', text: explainStatus(status.error) })
-  if (status.auto_flip?.message && (status.auto_flip.stage === 'flipping' || status.auto_flip.stage === 'done')) out.push({ id: 'flip', sig: status.auto_flip.message, severity: 'warn', text: status.auto_flip.message }) // an active flip explains everything else
+  if (status.auto_flip?.message && (status.auto_flip.stage === 'flipping' || status.auto_flip.stage === 'done')) out.push({ id: 'flip', sig: status.auto_flip.stage, severity: 'warn', text: status.auto_flip.message }) // an active flip explains everything else
   if (c.stopped_early) out.push({ id: 'recording.early', sig: c.stopped_early, severity: 'bad', text: c.stopped_early })
   if (c.frames_lost) out.push({ id: 'frames.lost', sig: c.frames_lost, severity: 'bad', text: c.frames_lost })
   if (lost && status.guiding?.dead_reckoning) out.push({ id: 'target', sig: 'dead_reckoning', severity: 'warn', text: 'Sun not visible: guiding goes on from the measured drift to keep the framing.' })
   else if (lost) out.push({ id: 'target', sig: held ? 'lost_held' : 'lost', severity: 'bad', text: held ? 'Target lost: guiding is paused and resumes by itself when the limb is back in view.' : 'Target lost: slew it back into view (Aim) or restart tracking.' })
   else if (held) out.push({ id: 'target', sig: 'held', severity: 'warn', text: 'Guiding is paused until the target is found again.' })
   else if (status.sun_held) out.push({ id: 'sun.held', sig: 'held', severity: 'warn', text: 'Sun hidden or unclear (cloud?): holding its last position.' })
-  if (status.auto_flip?.message && status.auto_flip.stage !== 'off') out.push({ id: 'flip.plan', sig: status.auto_flip.message, severity: 'warn', text: status.auto_flip.message })
+  if (status.auto_flip?.message && status.auto_flip.stage !== 'off') out.push({ id: 'flip.plan', sig: status.auto_flip.stage, severity: 'warn', text: status.auto_flip.message }) // the stage, not the text: the text counts seconds and minutes, and a dismissal must hold
 
   if (saved) out.push({ id: 'recording.saved', sig: saved.file, severity: saved.early ? 'warn' : 'info', text: `Saved ${saved.name}${saved.size != null ? ` · ${sizeText(saved.size)}` : ''}${saved.early ? ' · stopped early' : ''}`, action: { label: 'Open in Files', go: 'files', path: saved.dir } })
   if (storage) {

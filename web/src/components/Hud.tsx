@@ -271,7 +271,7 @@ export function HudLayer({ status, api, previewFps }: { status: Status | null; a
       </Widget>,
     )
   }
-  if ((w('flip').on || hidden) && af && af.enabled && af.message) {
+  if ((w('flip').on || hidden) && af && af.enabled && af.message && af.stage !== 'late' && af.stage !== 'done') { // 'late' and 'done' are said once in the status bar, where they can be dismissed
     out.push(
       <Widget key="flip" id="flip" label="Meridian flip" w={w('flip')} api={api}
         mini={<span>Flip <b className="cv">{af.stage === 'flipping' ? 'now' : af.stage}</b></span>}>

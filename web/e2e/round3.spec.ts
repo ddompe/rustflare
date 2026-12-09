@@ -309,6 +309,25 @@ test.describe('P2c: failures say what to do', () => {
     await expect(page.locator('.sbar-btn')).toContainText('Sun hidden', { timeout: 10_000 })
   })
 
+  test('the meridian flip "late" message stays dismissed while its minutes change, and has no overlay card to get stuck', async ({ page }) => {
+    const flip = { min: 4 }
+    await page.routeWebSocket(/\/api\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      server.onMessage((m) => { try { const s = JSON.parse(String(m)); s.notices = []; s.error = null; s.tracking = null; s.guiding.held = false; s.auto_flip = { enabled: true, record_min: 2, flip_min: 1, stage: 'late', resume_pending: false, message: `Switched on ${flip.min} min after the meridian with no position recorded before it, so there is no flip this time: the mount may already be flipped. It acts at the next crossing.` }; ws.send(JSON.stringify(s)) } catch { ws.send(m) } })
+      ws.onMessage((m) => server.send(m))
+    })
+    await page.goto('/')
+    await page.evaluate(() => localStorage.removeItem('rf.msgGone'))
+    await page.reload()
+    await expect(page.locator('.sbar-btn')).toContainText('Switched on 4 min')
+    await expect(page.getByRole('button', { name: /^Meridian flip overlay/ })).toHaveCount(0) // no overlay card for it
+    await page.locator('.sbar-dismiss').click()
+    await expect(page.locator('.sbar-btn')).toContainText('Ready')
+    flip.min = 5 // a minute later the words change: it must stay dismissed (same stage)
+    await page.waitForTimeout(2500)
+    await expect(page.locator('.sbar-btn')).toContainText('Ready')
+  })
+
   for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) test(`the status bar shows that it opens (${vp.width} px), and every message offers the same Dismiss`, async ({ page }) => {
     const sent = { notices: false }
     await page.routeWebSocket(/\/api\/ws/, (ws) => {

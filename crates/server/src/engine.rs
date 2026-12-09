@@ -828,6 +828,9 @@ pub struct Engine {
     /// The automatic flip was switched on after the moment to flip, with nothing recorded before it: it does nothing this crossing
     /// (the mount may already have been flipped by hand, and flipping it back would turn the Sun away).
     auto_late: bool,
+    /// When the last automatic or manual flip started: for a while after it the mount's own hour angle reading is not trusted to say a new crossing
+    /// is coming or that the flip is late (it jumps while the mount turns over; on 2026-12-09 a finished flip raised "late").
+    flip_started_at: Option<Instant>,
     /// Tries of the automatic flip at this crossing (the mount did not turn over), the earliest time of the next, and whether the flip being
     /// started is an automatic one.
     auto_attempts: u32,
@@ -1089,6 +1092,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_frame_work: Duration::ZERO,
         auto_done: false,
         auto_late: false,
+        flip_started_at: None,
         auto_attempts: 0,
         auto_not_before: None,
         flip_auto: false,
@@ -1712,7 +1716,13 @@ impl Engine {
         // (a mount that has not been read yet is waited for: the position cannot be recorded without it either)
         if self.mount_pointing.is_none() { return; }
         let Some(mins) = self.mount_meridian().map(|v| v.1).or_else(|| self.status.flip_target.as_ref().map(|k| k.minutes_to_meridian)) else { return };
-        if mins > self.auto_flip.record_min + 30.0 {
+        if self.flip.is_some() {
+            self.flip_started_at = Some(self.flip_started_at.unwrap_or_else(Instant::now));
+        }
+        // while the mount turns over and for 10 minutes after, its hour angle is not trusted to say that a new crossing is coming or that the
+        // flip is late (the retries of a flip that did not turn the mount over are not affected)
+        let just_flipped = self.flip.is_some() || self.flip_started_at.is_some_and(|t| t.elapsed() < Duration::from_secs(600));
+        if mins > self.auto_flip.record_min + 30.0 && !just_flipped {
             self.auto_done = false; // a new crossing is coming
             self.auto_late = false;
             self.auto_pre = None;
@@ -1725,7 +1735,7 @@ impl Engine {
         }
         // Switched on after the moment to flip, with no position recorded before it: the mount cannot be told which side of the pier it is on
         // (the same sky position reads the same either way), so a flip now could turn a mount that is already flipped back again.
-        if self.auto_pre.is_none() && mins < -self.auto_flip.flip_min && !self.auto_late && !self.auto_done {
+        if self.auto_pre.is_none() && mins < -self.auto_flip.flip_min && !self.auto_late && !self.auto_done && !just_flipped {
             self.auto_late = true;
             self.event("auto_flip_late", json!({ "minutes_to_meridian": mins, "flip_min": self.auto_flip.flip_min }));
             log::info!("auto flip: switched on {:.0} min after the meridian with nothing recorded: no flip this crossing", -mins);
@@ -1771,6 +1781,7 @@ impl Engine {
             self.last_flip = Some(json!({ "pre": pre }));
         }
         self.flip_auto = true;
+        self.flip_started_at = Some(Instant::now());
         self.auto_attempts += 1;
         let attempt = self.auto_attempts;
         match self.handle(Command::StartFlip { record_only: false, restore }) {
