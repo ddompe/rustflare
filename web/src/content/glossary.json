@@ -263,5 +263,10 @@
     "id": "index-files",
     "term": "Index files",
     "short": "The star patterns plate solving matches against. A longer focal length sees less sky and needs bigger files, so you choose your longest focal length and the storage to spare, and they download in the background."
+  },
+  {
+    "id": "stack-quality",
+    "term": "Stack quality",
+    "short": "A 0 to 100 grade of a finished stack against the other stacks in its folder: Dark or Dim (much darker, from cloud or a shadow), Soft (blurrier) or Noisy. Files can sort by it and pick the poor ones to delete."
   }
 ]

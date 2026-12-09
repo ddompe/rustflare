@@ -44,6 +44,9 @@ pub fn write_fits(target: &Path, s: &Stacked, source: &Path, opts: &Options, flo
             extra.push(("DISCSCAL".into(), format!("{:.3}", d.scale), "black disc radius / Sun radius".into()));
         }
     }
+    if let Some(m) = &s.measure {
+        extra.extend(crate::measure::cards(m));
+    }
     if let Some(t) = r.first_timestamp {
         extra.push(("DATE-OBS".into(), fits::quoted(&iso_utc(t)), "first frame, UTC".into()));
     }

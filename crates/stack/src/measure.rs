@@ -1,0 +1,528 @@
+//! How useful is a finished stack? Measurements of one stack (absolute numbers, stored once) and a grade of a stack against the
+//! OTHER stacks of its folder (derived whenever the folder is listed). See ADR 0036.
+//!
+//! Ranking inside a burst is fine (the stacker keeps the sharp frames); what slips through is a burst that was dark as a whole
+//! (cloud, a palm tree's shadow over the whole picture): its best 10 % is dark, soft or nearly black, and the file looks like any other.
+//! A stack cannot be judged by itself (it depends on the Sun's height, the exposure, the filter), so the grade compares it with its
+//! neighbours made with the same exposure and gain.
+
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+/// Pixels above this fraction of the 95th percentile (of a strided sample) are the disc.
+pub const DISC_FRACTION: f32 = 0.5;
+/// The measures keep this far from the disc's edge (pixels), so the limb does not count as sharpness.
+const EDGE: usize = 8;
+/// Side of the flat block at the disc's centre where the noise is measured.
+const BLOCK: usize = 64;
+
+/// What one stack measured. All relative to the stack's own brightness except `level`, so two stacks compare.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
+pub struct Measure {
+    /// Median of the disc's pixels (the stack's own units).
+    pub level: f64,
+    /// Laplacian variance over the disc divided by level squared: comparable from stack to stack.
+    pub sharp: f64,
+    /// Standard deviation of a small high-pass in a flat block at the disc's centre, divided by level. Huge for a near-black stack.
+    pub noise: f64,
+    /// Brightness difference of the disc's halves (left-right or top-bottom, the larger) over level: a partial shadow.
+    pub gradient: f64,
+    /// A black disc was drawn over the Sun (coronagraph lanes): the numbers describe the corona, and such a stack is not graded.
+    #[serde(default)]
+    pub masked: bool,
+    /// The kept frames' median brightness over the burst's 90th-percentile frame brightness (1 = the best light of the burst), when the
+    /// stacker made the stack.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept_brightness_rel: Option<f64>,
+}
+
+fn median(v: &mut [f32]) -> f32 {
+    if v.is_empty() {
+        return 0.0;
+    }
+    let k = v.len() / 2;
+    *v.select_nth_unstable_by(k, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)).1
+}
+
+/// Measures a stack given as rows top-down. `None` only when the size does not fit the data; a stack with no light or no disc at all is
+/// measured as black (level 0, noise 1000), so it grades `dark`.
+pub fn measure(w: usize, h: usize, data: &[f32], kept_brightness_rel: Option<f64>, masked: bool) -> Option<Measure> {
+    if data.len() != w * h || w < 4 * EDGE || h < 4 * EDGE {
+        return None;
+    }
+    let black = Some(Measure { level: 0.0, sharp: 0.0, noise: 1000.0, gradient: 0.0, masked, kept_brightness_rel });
+    let mut sample: Vec<f32> = data.iter().step_by(7).copied().filter(|v| v.is_finite()).collect();
+    if sample.is_empty() {
+        return black;
+    }
+    sample.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let p95 = sample[((sample.len() - 1) as f64 * 0.95) as usize];
+    if !(p95 > 0.0) {
+        return black;
+    }
+    let thr = DISC_FRACTION * p95;
+    let on = |x: usize, y: usize| data[y * w + x] > thr;
+    // level, centroid and the halves, from every second pixel of every second row
+    let (mut vals, mut sx, mut sy) = (Vec::<f32>::new(), 0.0f64, 0.0f64);
+    for y in (0..h).step_by(2) {
+        for x in (0..w).step_by(2) {
+            if on(x, y) {
+                vals.push(data[y * w + x]);
+                sx += x as f64;
+                sy += y as f64;
+            }
+        }
+    }
+    if vals.len() < 200 {
+        return black;
+    }
+    let (cx, cy) = ((sx / vals.len() as f64) as usize, (sy / vals.len() as f64) as usize);
+    let level = median(&mut vals) as f64;
+    if !(level > 0.0) {
+        return black;
+    }
+    let (mut l, mut r, mut t, mut b) = ((0.0f64, 0usize), (0.0f64, 0usize), (0.0f64, 0usize), (0.0f64, 0usize));
+    for y in (0..h).step_by(2) {
+        for x in (0..w).step_by(2) {
+            if on(x, y) {
+                let v = data[y * w + x] as f64;
+                let (a, c) = (if x < cx { &mut l } else { &mut r }, if y < cy { &mut t } else { &mut b });
+                a.0 += v;
+                a.1 += 1;
+                c.0 += v;
+                c.1 += 1;
+            }
+        }
+    }
+    let mean = |p: (f64, usize)| if p.1 > 0 { p.0 / p.1 as f64 } else { level };
+    let gradient = ((mean(l) - mean(r)).abs().max((mean(t) - mean(b)).abs())) / level;
+
+    // sharpness: the 5-point Laplacian where the disc reaches EDGE pixels in every direction
+    let (mut s, mut s2, mut n) = (0.0f64, 0.0f64, 0usize);
+    for y in EDGE..h - EDGE {
+        for x in EDGE..w - EDGE {
+            if on(x, y) && on(x - EDGE, y) && on(x + EDGE, y) && on(x, y - EDGE) && on(x, y + EDGE) {
+                let i = y * w + x;
+                let lap = (4.0 * data[i] - data[i - 1] - data[i + 1] - data[i - w] - data[i + w]) as f64;
+                s += lap;
+                s2 += lap * lap;
+                n += 1;
+            }
+        }
+    }
+    let sharp = if n >= 200 { ((s2 / n as f64) - (s / n as f64).powi(2)).max(0.0) / (level * level) } else { 0.0 };
+
+    // noise: the residual of every pixel from the mean of its 3x3 neighbourhood, in a block at the centre
+    let (x0, y0) = (cx.saturating_sub(BLOCK / 2).clamp(1, w - BLOCK - 1), cy.saturating_sub(BLOCK / 2).clamp(1, h - BLOCK - 1));
+    let (mut s, mut s2, mut n) = (0.0f64, 0.0f64, 0usize);
+    for y in y0..y0 + BLOCK {
+        for x in x0..x0 + BLOCK {
+            let mut all = true;
+            let mut m = 0.0f64;
+            for dy in 0..3 {
+                for dx in 0..3 {
+                    let (xx, yy) = (x + dx - 1, y + dy - 1);
+                    all &= on(xx, yy);
+                    m += data[yy * w + xx] as f64;
+                }
+            }
+            if all {
+                let d = data[y * w + x] as f64 - m / 9.0;
+                s += d;
+                s2 += d * d;
+                n += 1;
+            }
+        }
+    }
+    let noise = if n >= 100 { ((s2 / n as f64) - (s / n as f64).powi(2)).max(0.0).sqrt() / level } else { 1.0 };
+    Some(Measure { level, sharp, noise, gradient, masked, kept_brightness_rel })
+}
+
+/// The FITS cards a measurement is written as: (key, value, comment).
+pub fn cards(m: &Measure) -> Vec<(String, String, String)> {
+    let mut v = vec![
+        ("STKLEVEL".to_string(), format!("{:.6e}", m.level), "median of the disc pixels".to_string()),
+        ("STKSHARP".to_string(), format!("{:.6e}", m.sharp), "Laplacian variance over the disc / level^2".to_string()),
+        ("STKNOISE".to_string(), format!("{:.6e}", m.noise), "high-pass std at the centre / level".to_string()),
+        ("STKGRAD".to_string(), format!("{:.5}", m.gradient), "disc halves' brightness difference / level".to_string()),
+    ];
+    if let Some(k) = m.kept_brightness_rel {
+        v.push(("KEPTBRIT".to_string(), format!("{k:.4}"), "kept frames' brightness / burst's 90th percentile".to_string()));
+    }
+    v
+}
+
+/// Reads a measurement back from a FITS header's cards (written by `cards`).
+pub fn from_cards(cards: &[(String, String)]) -> Option<Measure> {
+    let f = |k: &str| cards.iter().find(|c| c.0 == k).and_then(|c| c.1.parse::<f64>().ok());
+    Some(Measure { level: f("STKLEVEL")?, sharp: f("STKSHARP")?, noise: f("STKNOISE")?, gradient: f("STKGRAD")?, masked: cards.iter().any(|c| c.0 == "DISCMASK" && c.1 == "T"), kept_brightness_rel: f("KEPTBRIT") })
+}
+
+/// Measures the stacks given (FITS files, or folders searched below), writing each result into the file's header and into the manifest
+/// of the `stacks/` folder above it (`log` hears one line per stack). One at a time, in order. Returns how many were measured.
+pub fn measure_paths(paths: &[std::path::PathBuf], log: &dyn Fn(&str)) -> usize {
+    let mut files = Vec::new();
+    fn walk(p: &Path, out: &mut Vec<std::path::PathBuf>) {
+        if p.is_dir() {
+            let Ok(rd) = std::fs::read_dir(p) else { return };
+            let mut kids: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+            kids.sort();
+            for k in kids {
+                if !k.file_name().map_or(false, |n| n.to_string_lossy().starts_with('.')) {
+                    walk(&k, out);
+                }
+            }
+        } else if p.extension().map_or(false, |e| e == "fits") {
+            out.push(p.to_path_buf());
+        }
+    }
+    for p in paths {
+        walk(p, &mut files);
+    }
+    let mut done = 0;
+    for f in &files {
+        match measure_one(f) {
+            Ok(m) => {
+                done += 1;
+                log(&format!("{}: level {:.4e}, sharp {:.3e}, noise {:.3}, gradient {:.3}", f.display(), m.level, m.sharp, m.noise, m.gradient));
+            }
+            Err(e) => log(&format!("{}: {e}", f.display())),
+        }
+    }
+    done
+}
+
+/// Measures one stack file and records the result in its header and in the manifest (when the file is in it). The pixels are never touched.
+pub fn measure_one(file: &Path) -> Result<Measure, String> {
+    let m = measure_file(file)?.ok_or("the picture is too small to measure")?;
+    // a failed header rewrite (drive full, read-only) leaves the file as it was; the manifest still gets the numbers, which is what the grade reads
+    if let Err(e) = write_header(file, &m) {
+        eprintln!("measure: the header of {} was left as it was: {e}", file.display());
+    }
+    if let Some(out) = file.ancestors().find(|a| a.file_name().map_or(false, |n| n == "stacks")) {
+        let rel = file.strip_prefix(out).map(|r| r.to_string_lossy().to_string()).unwrap_or_default();
+        let mut list = crate::session::read_manifest(out);
+        if let Some(e) = list.iter_mut().find(|e| e.output == rel) {
+            e.measure = Some(m);
+            crate::session::write_manifest(out, &list)?;
+        }
+    }
+    Ok(m)
+}
+
+/// Measures the stack in a FITS file (the pixels are only read).
+pub fn measure_file(path: &Path) -> Result<Option<Measure>, String> {
+    let (w, h, data, cards) = crate::fits::read_with_cards(path)?;
+    let masked = cards.iter().any(|c| c.0 == "DISCMASK" && c.1 == "T");
+    let kept = cards.iter().find(|c| c.0 == "KEPTBRIT").and_then(|c| c.1.parse().ok());
+    Ok(measure(w, h, &data, kept, masked))
+}
+
+/// Writes the measurement's cards into the file's header (replacing earlier ones) without touching the pixels: the new file is made
+/// beside the old one, flushed, given the old one's modification time (so "newest first" does not change) and renamed over it.
+pub fn write_header(path: &Path, m: &Measure) -> Result<(), String> {
+    use std::io::{Read, Write};
+    let mut f = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mtime = f.metadata().and_then(|md| md.modified()).ok();
+    let mut head = Vec::new();
+    loop {
+        let mut block = [0u8; 2880];
+        f.read_exact(&mut block).map_err(|_| "not a FITS file".to_string())?;
+        head.extend_from_slice(&block);
+        if block.chunks(80).any(|c| c.starts_with(b"END     ")) {
+            break;
+        }
+        if head.len() > 2880 * 64 {
+            return Err("not a FITS file".into());
+        }
+    }
+    let mut kept_cards: Vec<Vec<u8>> = Vec::new();
+    for c in head.chunks(80) {
+        if c.starts_with(b"END     ") {
+            break;
+        }
+        let key = String::from_utf8_lossy(&c[..8.min(c.len())]).trim().to_string();
+        if ["STKLEVEL", "STKSHARP", "STKNOISE", "STKGRAD", "KEPTBRIT"].contains(&key.as_str()) {
+            continue;
+        }
+        kept_cards.push(c.to_vec());
+    }
+    for (k, v, c) in cards(m) {
+        kept_cards.push(crate::fits::card(&k, &v, &c).into_bytes());
+    }
+    let mut out: Vec<u8> = kept_cards.concat();
+    out.extend_from_slice(format!("{:<80}", "END").as_bytes());
+    while out.len() % 2880 != 0 {
+        out.push(b' ');
+    }
+    let tmp = path.with_extension("fits.tmp");
+    let result = (|| -> std::io::Result<()> {
+        let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+        w.write_all(&out)?;
+        std::io::copy(&mut f, &mut w)?; // the data, unchanged
+        w.flush()?;
+        let file = w.into_inner().map_err(|e| e.into_error())?;
+        if let Some(t) = mtime {
+            let _ = file.set_modified(t);
+        }
+        file.sync_all()?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => std::fs::rename(&tmp, path).map_err(|e| e.to_string()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(format!("{}: {e}", path.display()))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// The grade: a stack against the other stacks of its folder.
+
+/// Below this share of the folder's median level a stack is `dim`.
+pub const DIM_BELOW: f64 = 0.70;
+/// Below this share it is `dark`.
+pub const DARK_BELOW: f64 = 0.35;
+/// A sharpness below this share of the folder's median is `soft`.
+pub const SOFT_BELOW: f64 = 0.50;
+/// Noise above this multiple of the folder's median is `noisy`; above `DARK_NOISE` it is `dark` (a near-black stack is all noise).
+pub const NOISY_ABOVE: f64 = 2.0;
+pub const DARK_NOISE: f64 = 6.0;
+/// One side of the disc darker than the other by more than this above the folder's median difference: a shadow over part of the picture (`dim`).
+pub const GRADIENT_ABOVE: f64 = 0.20;
+/// A burst whose kept frames were this much dimmer than its best light was taken in changing light (`dim`).
+pub const KEPT_BRIGHTNESS_BELOW: f64 = 0.70;
+/// The fewest measured stacks of one kind (exposure and gain) in a folder that make a reference.
+pub const MIN_REFERENCE: usize = 3;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Grade {
+    /// 0 (useless) to 100.
+    pub quality: u8,
+    /// `good`, `dim`, `soft`, `noisy` or `dark`.
+    pub grade: &'static str,
+    pub reason: String,
+    /// Level and sharpness over the folder's median.
+    pub level_rel: f64,
+    pub sharp_rel: f64,
+}
+
+/// A stack to grade: its measurement and the settings it was made with (stacks of different exposure or gain are different kinds).
+#[derive(Clone, Copy, Debug)]
+pub struct GradeInput {
+    pub measure: Option<Measure>,
+    pub exposure_us: Option<f64>,
+    pub gain: Option<f64>,
+}
+
+fn med(mut v: Vec<f64>) -> f64 {
+    v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    if v.is_empty() { 0.0 } else { v[v.len() / 2] }
+}
+
+fn kind(i: &GradeInput) -> (i64, i64) {
+    (i.exposure_us.map_or(-1, |e| e.round() as i64), i.gain.map_or(-1, |g| (g * 10.0).round() as i64))
+}
+
+/// Grades every stack of a folder against the others of its kind. `None` for a stack with no measurement, a masked one, and a kind with
+/// fewer than `MIN_REFERENCE` measured stacks.
+pub fn grade_folder(items: &[GradeInput]) -> Vec<Option<Grade>> {
+    items
+        .iter()
+        .map(|me| {
+            let m = me.measure.filter(|m| !m.masked)?;
+            let same: Vec<Measure> = items.iter().filter(|o| kind(o) == kind(me)).filter_map(|o| o.measure).filter(|m| !m.masked).collect();
+            if same.len() < MIN_REFERENCE {
+                return None;
+            }
+            let ref_level = med(same.iter().map(|m| m.level).collect());
+            let ref_sharp = med(same.iter().map(|m| m.sharp).collect());
+            let ref_noise = med(same.iter().map(|m| m.noise).collect());
+            let ref_grad = med(same.iter().map(|m| m.gradient).collect());
+            Some(grade_one(&m, ref_level, ref_sharp, ref_noise, ref_grad))
+        })
+        .collect()
+}
+
+fn pct(x: f64) -> String { format!("{:.0} %", x * 100.0) }
+
+/// The grade of one measurement against a reference (the folder's medians).
+pub fn grade_one(m: &Measure, ref_level: f64, ref_sharp: f64, ref_noise: f64, ref_grad: f64) -> Grade {
+    let level_rel = if ref_level > 0.0 { m.level / ref_level } else { 1.0 };
+    let sharp_rel = if ref_sharp > 0.0 { m.sharp / ref_sharp } else { 1.0 };
+    let noise_rel = if ref_noise > 0.0 { m.noise / ref_noise } else { 1.0 };
+    let shade = (m.gradient - ref_grad).max(0.0);
+    // each part 0..1; the quality is the weakest one, so a single fault shows
+    let q_level = (level_rel / 0.9).clamp(0.0, 1.0);
+    let q_sharp = (sharp_rel / 0.8).clamp(0.0, 1.0);
+    let q_noise = (1.0 - (noise_rel - 1.5) / (DARK_NOISE - 1.5)).clamp(0.0, 1.0);
+    let q_shade = (1.0 - shade / (2.0 * GRADIENT_ABOVE)).clamp(0.0, 1.0);
+    let q_burst = m.kept_brightness_rel.map_or(1.0, |k| (k / 0.85).clamp(0.0, 1.0));
+    let quality = (100.0 * q_level.min(q_sharp).min(q_noise).min(q_shade).min(q_burst)).round() as u8;
+    let (grade, reason): (&'static str, String) = if level_rel < DARK_BELOW {
+        ("dark", format!("level {} of this folder's median", pct(level_rel)))
+    } else if noise_rel > DARK_NOISE {
+        ("dark", format!("noise {:.1} times this folder's median (nearly black)", noise_rel))
+    } else if level_rel < DIM_BELOW {
+        ("dim", format!("level {} of this folder's median", pct(level_rel)))
+    } else if shade > GRADIENT_ABOVE {
+        ("dim", format!("one side of the picture is {} darker than the other (a shadow)", pct(m.gradient)))
+    } else if m.kept_brightness_rel.map_or(false, |k| k < KEPT_BRIGHTNESS_BELOW) {
+        ("dim", format!("the light changed during the burst: the kept frames were {} of its brightest", pct(m.kept_brightness_rel.unwrap_or(0.0))))
+    } else if noise_rel > NOISY_ABOVE {
+        ("noisy", format!("noise {:.1} times this folder's median", noise_rel))
+    } else if sharp_rel < SOFT_BELOW {
+        ("soft", format!("sharpness {} of this folder's median", pct(sharp_rel)))
+    } else {
+        ("good", String::new())
+    };
+    Grade { quality, grade, reason, level_rel, sharp_rel }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A disc with some texture, `level` bright, `soft` blurs it, `noise` is noise per pixel as a share of the level, `shade` darkens the left side.
+    pub fn disc(w: usize, h: usize, level: f32, soft: usize, noise: f32, shade: f32, seed: u64) -> Vec<f32> {
+        let mut s = seed;
+        let mut rnd = move || {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 33) as f32) / (1u64 << 31) as f32 - 0.5
+        };
+        let tex: Vec<f32> = (0..w * h).map(|_| rnd()).collect();
+        let tex = if soft > 0 { crate::image::box_blur(&tex, w, h, soft) } else { tex };
+        let r = h as f32 * 0.42;
+        let mut v = vec![0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let d = ((x as f32 - w as f32 / 2.0).powi(2) + (y as f32 - h as f32 / 2.0).powi(2)).sqrt();
+                if d < r {
+                    let t = (1.0 + 0.6 * tex[y * w + x] * if soft > 0 { 2.0 * soft as f32 } else { 1.0 }).max(0.1);
+                    let sh = 1.0 - shade * (1.0 - x as f32 / w as f32);
+                    v[y * w + x] = (level * sh * t + noise * level * 3.0 * rnd()).max(0.0);
+                }
+            }
+        }
+        v
+    }
+
+    fn m(level: f32, soft: usize, noise: f32, shade: f32, seed: u64) -> Measure {
+        measure(240, 180, &disc(240, 180, level, soft, noise, shade, seed), None, false).unwrap()
+    }
+
+    #[test]
+    fn a_dark_stack_has_a_lower_level_and_a_shaded_one_a_gradient() {
+        let (a, b, c) = (m(1000.0, 0, 0.0, 0.0, 1), m(300.0, 0, 0.0, 0.0, 2), m(1000.0, 0, 0.0, 0.8, 3));
+        assert!((b.level / a.level - 0.3).abs() < 0.05, "levels {} {}", a.level, b.level);
+        assert!(c.gradient > 0.25 && a.gradient < 0.05, "gradients {} {}", c.gradient, a.gradient);
+    }
+
+    #[test]
+    fn a_blurred_stack_is_softer_and_a_black_one_is_noisier() {
+        let (a, soft) = (m(1000.0, 0, 0.0, 0.0, 1), m(1000.0, 2, 0.0, 0.0, 2));
+        assert!(soft.sharp < a.sharp * 0.5, "{} {}", soft.sharp, a.sharp);
+        let black = m(5.0, 0, 3.0, 0.0, 4); // a near-black stack: mostly noise
+        assert!(black.noise > 5.0 * a.noise.max(0.01), "{} {}", black.noise, a.noise);
+    }
+
+    #[test]
+    fn a_black_stack_measures_as_black_and_a_wrong_size_as_nothing() {
+        let black = measure(100, 80, &vec![0.0; 8000], None, false).unwrap();
+        assert_eq!((black.level, black.noise), (0.0, 1000.0));
+        assert!(measure(100, 80, &vec![1.0; 100], None, false).is_none(), "the size does not fit the data");
+    }
+
+    #[test]
+    fn a_folder_is_graded_against_its_own_median() {
+        let mut items: Vec<GradeInput> = (0..8).map(|i| GradeInput { measure: Some(m(1000.0 + 20.0 * i as f32, 0, 0.0, 0.0, 10 + i)), exposure_us: Some(500.0), gain: Some(100.0) }).collect();
+        items.push(GradeInput { measure: Some(m(500.0, 0, 0.0, 0.0, 30)), exposure_us: Some(500.0), gain: Some(100.0) }); // dim
+        items.push(GradeInput { measure: Some(m(200.0, 0, 0.0, 0.0, 31)), exposure_us: Some(500.0), gain: Some(100.0) }); // dark
+        items.push(GradeInput { measure: Some(m(1000.0, 2, 0.0, 0.0, 32)), exposure_us: Some(500.0), gain: Some(100.0) }); // soft
+        items.push(GradeInput { measure: Some(m(1000.0, 0, 0.0, 0.8, 33)), exposure_us: Some(500.0), gain: Some(100.0) }); // shadow on one side
+        items.push(GradeInput { measure: Some(m(4.0, 0, 3.0, 0.0, 34)), exposure_us: Some(500.0), gain: Some(100.0) }); // nearly black
+        items.push(GradeInput { measure: None, exposure_us: Some(500.0), gain: Some(100.0) }); // not measured yet
+        items.push(GradeInput { measure: Some(m(100.0, 0, 0.0, 0.0, 35)), exposure_us: Some(9000.0), gain: Some(100.0) }); // alone of its exposure: no reference
+        let g = grade_folder(&items);
+        for (i, x) in g.iter().take(8).enumerate() {
+            assert_eq!(x.as_ref().unwrap().grade, "good", "stack {i}: {:?}", x);
+            assert!(x.as_ref().unwrap().quality >= 85);
+        }
+        assert_eq!(g[8].as_ref().unwrap().grade, "dim", "{:?}", g[8]);
+        assert_eq!(g[9].as_ref().unwrap().grade, "dark", "{:?}", g[9]);
+        assert_eq!(g[10].as_ref().unwrap().grade, "soft", "{:?}", g[10]);
+        assert_eq!(g[11].as_ref().unwrap().grade, "dim", "{:?}", g[11]);
+        assert_eq!(g[12].as_ref().unwrap().grade, "dark", "{:?}", g[12]);
+        assert!(g[13].is_none() && g[14].is_none());
+        assert!(g[9].as_ref().unwrap().reason.contains("% of this folder's median"));
+        assert!(g[9].as_ref().unwrap().quality < g[8].as_ref().unwrap().quality && g[8].as_ref().unwrap().quality < 60);
+    }
+
+    #[test]
+    fn the_same_stack_is_good_in_a_dim_folder_and_dark_in_a_bright_one() {
+        let mk = |l: f32| (0..5).map(|i| GradeInput { measure: Some(m(l, 0, 0.0, 0.0, 40 + i)), exposure_us: None, gain: None }).collect::<Vec<_>>();
+        let mut dim_folder = mk(100.0);
+        dim_folder.push(GradeInput { measure: Some(m(100.0, 0, 0.0, 0.0, 50)), exposure_us: None, gain: None });
+        assert_eq!(grade_folder(&dim_folder)[5].as_ref().unwrap().grade, "good");
+        let mut bright_folder = mk(1000.0);
+        bright_folder.push(GradeInput { measure: Some(m(100.0, 0, 0.0, 0.0, 50)), exposure_us: None, gain: None });
+        assert_eq!(grade_folder(&bright_folder)[5].as_ref().unwrap().grade, "dark");
+    }
+
+    #[test]
+    fn a_few_stacks_are_not_a_reference_and_masked_ones_are_not_graded() {
+        let one = GradeInput { measure: Some(m(1000.0, 0, 0.0, 0.0, 1)), exposure_us: None, gain: None };
+        assert!(grade_folder(&[one, one])[0].is_none());
+        let mut masked = one.measure.unwrap();
+        masked.masked = true;
+        let g = grade_folder(&[one, one, one, GradeInput { measure: Some(masked), ..one }]);
+        assert!(g[0].is_some() && g[3].is_none());
+    }
+
+    #[test]
+    fn the_header_cards_read_back_and_the_pixels_do_not_change() {
+        let dir = std::env::temp_dir().join(format!("rf-measure-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = (240, 180);
+        let data = disc(w, h, 1000.0, 0, 0.0, 0.0, 9);
+        let p = dir.join("stack_a.fits");
+        crate::fits::write(&p, w, h, &data, true, &[("EXPTIME".into(), "0.5".into(), "".into())]).unwrap();
+        let before = std::fs::metadata(&p).unwrap().modified().unwrap();
+        let got = measure_file(&p).unwrap().unwrap();
+        write_header(&p, &got).unwrap();
+        write_header(&p, &got).unwrap(); // twice: the cards are replaced, not added
+        assert_eq!(std::fs::metadata(&p).unwrap().modified().unwrap(), before, "the file keeps its time, so the newest-first order stays");
+        let (rw, rh, back, cards) = crate::fits::read_with_cards(&p).unwrap();
+        assert_eq!((rw, rh, &back), (w, h, &data));
+        assert_eq!(cards.iter().filter(|c| c.0 == "STKLEVEL").count(), 1);
+        assert!(cards.iter().any(|c| c.0 == "EXPTIME"));
+        let read = from_cards(&cards).unwrap();
+        assert!((read.level - got.level).abs() < 1e-3 * got.level && (read.sharp - got.sharp).abs() < 1e-3 * got.sharp);
+        assert!(!dir.join("stack_a.fits.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn measuring_a_folder_fills_the_manifest_and_the_header_and_leaves_other_entries_alone() {
+        let root = std::env::temp_dir().join(format!("rf-measure-folder-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let out = root.join("stacks");
+        std::fs::create_dir_all(out.join("2026-12-08")).unwrap();
+        let (w, h) = (240, 180);
+        let mut list = Vec::new();
+        for i in 0..3 {
+            crate::fits::write(&out.join(format!("2026-12-08/stack_{i}.fits")), w, h, &disc(w, h, 500.0 + 100.0 * i as f32, 0, 0.0, 0.0, 70 + i), true, &[]).unwrap();
+            list.push(crate::session::Entry { source: format!("2026-12-08/seq_{i}.ser"), output: format!("2026-12-08/stack_{i}.fits"), frames: 10, kept: 3, signal: 1.0, shift_rms_px: 0.0, refine_change_px: 0.0, clipped_fraction: 0.0, exposure_us: None, gain: None, dark_applied: false, flat_applied: false, flat_dark_applied: false, notes: vec![], seconds: 1.0, phases: vec![], disc: None, measure: None });
+        }
+        crate::session::write_manifest(&out, &list).unwrap();
+        let n = measure_paths(&[out.join("2026-12-08")], &|_| {});
+        assert_eq!(n, 3);
+        let back = crate::session::read_manifest(&out);
+        assert!(back.iter().all(|e| e.measure.is_some()));
+        assert!(back[2].measure.unwrap().level > back[0].measure.unwrap().level);
+        let cards = crate::fits::read_cards(&out.join("2026-12-08/stack_1.fits")).unwrap();
+        assert!(cards.iter().any(|c| c.0 == "STKLEVEL"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

@@ -91,6 +91,8 @@ The stack is a one-recording product: its frames can be recomputed any time from
 
 A JSON array, one object per stack: `source` and `output` (paths relative to the data folder and to `stacks/`), `frames`, `kept`, `signal`, `shift_rms_px`, `refine_change_px`, `clipped_fraction`, `exposure_us`, `gain`, `dark_applied`, `flat_applied`, `notes` (what was left out and why, for example "no dark matches …", "the disc's edge could not be found"), `seconds`, `phases` (time per step) and, for prominence lanes, `disc` (`x`, `y`, `r`, `how`, `masked`, `scale`). A recording with an entry is not stacked again, whether or not its FITS still exists. Do not edit it by hand: the app's Re-stack removes entries and files together.
 
+A stack that has been measured (ADR 0036) also has `measure`: `{level, sharp, noise, gradient, masked, kept_brightness_rel?}` (absolute numbers; the grade is not stored). The same numbers are in the stack's FITS header as `STKLEVEL`, `STKSHARP`, `STKNOISE`, `STKGRAD` and `KEPTBRIT`. Deleting a stack leaves its entry in the manifest, so the stacker does not make it again.
+
 ## `stack.json` (stacker settings)
 
 `enabled`, `policy` (`when_idle`, `between_bursts`, `always`), `min_gap_s`, `keep_percent` (1 to 100), `multipoint`, `threads` (1 to 4), `float`, `flat` and `darks` (raw recordings, relative to the data folder), `include_unmarked`, `telemetry`, `disc_mask` (draw the black disc on prominence stacks, default on) and `disc_scale` (0.8 to 1.2, default 1.0; a disc taken from the recorded positions gets at least 1.03). Missing keys take their defaults. Changing a setting affects stacks made afterwards.

@@ -503,3 +503,131 @@ fn the_catalog_finds_a_dark_whose_frames_were_deleted_after_its_master_was_saved
     assert_eq!(c.dark, Some(m));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- the rank test bench: dim frames in a burst, and a folder of stacks with a few poor ones ----
+
+const SW: usize = 96;
+const SH: usize = 72;
+
+fn small_scene(seed: u64) -> Vec<f32> {
+    let mut r = Rng(seed);
+    let noise: Vec<f32> = (0..SW * SH).map(|_| r.next() - 0.5).collect();
+    let tex = box_blur(&box_blur(&noise, SW, SH, 1), SW, SH, 1);
+    (0..SW * SH)
+        .map(|i| {
+            let (x, y) = ((i % SW) as f32, (i / SW) as f32);
+            let d = ((x - 48.0).powi(2) + (y - 36.0).powi(2)).sqrt();
+            20000.0 / (1.0 + ((d - 27.0) / 1.2).exp()) * (1.0 + 7.0 * tex[i]) + 300.0
+        })
+        .collect()
+}
+
+fn write_small_ser(path: &std::path::Path, frames: &[Vec<f32>]) {
+    use rustflare_core::{Frame, PixelFormat};
+    let mut w = rustflare_capture::ser::SerWriter::create(path, SW as u32, SH as u32, PixelFormat::Mono16, "test", "test").unwrap();
+    for f in frames {
+        let data: Vec<u8> = f.iter().flat_map(|&v| (v.clamp(0.0, 65535.0) as u16).to_le_bytes()).collect();
+        w.write_frame(&Frame::new(SW as u32, SH as u32, PixelFormat::Mono16, data)).unwrap();
+    }
+    w.finalize().unwrap();
+}
+
+/// 64 frames of 96x72: the scene with seeing jitter, a blur of 0, 1 or 2 pixels (every third frame each) and photon + read noise. A quarter are
+/// dimmed (by 5 to 50 %, every other one also with a soft gradient across the picture, like a shadow's penumbra), spread over all three blurs.
+/// Returns the frames, each one's brightness factor and its blur.
+fn dim_burst() -> (Vec<Vec<f32>>, Vec<f32>, Vec<usize>) {
+    let base = small_scene(5);
+    let mut r = Rng(1234);
+    let (mut frames, mut factors, mut blurs) = (Vec::new(), Vec::new(), Vec::new());
+    for i in 0..64usize {
+        let dim = i % 4 == 3;
+        let g = if dim { 1.0 - (0.05 + 0.45 * (((i / 4) % 8) as f32 / 7.0)) } else { 1.0 };
+        let soft_gradient = dim && (i / 4) % 2 == 0;
+        let blur_r = i % 3;
+        let scene = if blur_r > 0 { box_blur(&base, SW, SH, blur_r) } else { base.clone() };
+        let mut f = vec![0f32; SW * SH];
+        accumulate_shifted(&mut f, &scene, SW, SH, -(1.5 * r.gauss()) as f64, -(1.5 * r.gauss()) as f64);
+        for (k, v) in f.iter_mut().enumerate() {
+            let shade = if soft_gradient { 1.0 - 0.5 * (k % SW) as f32 / SW as f32 } else { 1.0 };
+            let signal = *v * g * shade;
+            *v = (signal + (signal.max(0.0)).sqrt() * 2.0 * r.gauss() + 30.0 * r.gauss()).max(3.0);
+        }
+        factors.push(g);
+        blurs.push(blur_r);
+        frames.push(f);
+    }
+    (frames, factors, blurs)
+}
+
+/// What this bench pins down (measured; ADR 0036 and scripts/analysis/rank_bench.py): the frame score is per unit of brightness on purpose (light
+/// changes during a burst, and a dim frame is rescaled to the kept frames' median), so dimming alone neither attracts nor repels a frame;
+/// what must hold is that the ranking still finds the sharp frames when a quarter of the burst is dimmed, that the stack's level is that
+/// of the full-light frames, and that `kept_brightness_rel` tells how much of the kept light was the burst's best.
+#[test]
+fn rank_bench_the_ranking_finds_the_sharp_frames_in_a_burst_with_dim_ones() {
+    let dir = std::env::temp_dir().join(format!("rf-rank-bench-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("dim.ser");
+    let (frames, factors, blurs) = dim_burst();
+    write_small_ser(&path, &frames);
+    let o = Options { keep: 0.25, threads: 2, multipoint: false, ..Options::default() };
+    let s = stack_ser(&path, &o, &Calibration::default()).unwrap();
+    let kept = &s.report.kept_frames;
+    assert_eq!(kept.len(), 16);
+    let sharp = kept.iter().filter(|&&i| blurs[i] == 0).count();
+    let dim_kept = kept.iter().filter(|&&i| factors[i] < 1.0).count();
+    // the numbers a change to the ranking has to be judged by (the same table for a real recording: scripts/analysis/rank_bench.py)
+    eprintln!("kept {} frames: {sharp} unblurred, {dim_kept} dimmed (16 of 64 were), kept_brightness_rel {:.3}", kept.len(), s.report.kept_brightness_rel);
+    assert!(sharp >= 12, "only {sharp} of the 16 kept frames are unblurred");
+    assert!(dim_kept < 8, "{dim_kept} of the 16 kept frames are dimmed ones: dimming must not attract the ranking");
+    assert!(s.report.kept_brightness_rel > 0.6 && s.report.kept_brightness_rel <= 1.0 + 1e-9, "kept_brightness_rel {}", s.report.kept_brightness_rel);
+    // the stack is at the level of the full-light frames, not dragged down by the dimmed ones
+    let base = small_scene(5);
+    let level = |d: &[f32]| (20..SH - 20).flat_map(|y| (30..SW - 30).map(move |x| d[y * SW + x] as f64)).sum::<f64>() / ((SH - 40) * (SW - 60)) as f64;
+    let ratio = level(&s.data) / level(&base);
+    assert!((ratio - 1.0).abs() < 0.12, "the stack's level is {ratio} of the scene's");
+    // and a stack made of the worst frames is poorer by the split-half detail measure
+    let worst = stack_ser(&path, &Options { rank: Rank::Worst, ..o.clone() }, &Calibration::default()).unwrap();
+    assert!(s.report.signal > worst.report.signal * 1.2, "{} vs {}", s.report.signal, worst.report.signal);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn rank_bench_a_burst_dark_as_a_whole_is_graded_dark_against_its_folder() {
+    use rustflare_stack::measure::{grade_folder, measure_file, GradeInput};
+    use rustflare_stack::output::write_fits;
+    use rustflare_stack::calib::Settings;
+    let dir = std::env::temp_dir().join(format!("rf-rank-folder-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let base = small_scene(5);
+    let o = Options { keep: 0.25, threads: 2, multipoint: false, ..Options::default() };
+    // 8 bursts: five in full light, one at 40 % (cloud), one at 8 % (nearly black), one blurred (seeing); each stacked and written as a FITS
+    let mut inputs = Vec::new();
+    let mut want = Vec::new();
+    for (k, (g, blur_r, want_grade)) in [(1.0f32, 0usize, "good"), (0.95, 0, "good"), (1.05, 0, "good"), (1.0, 0, "good"), (0.97, 0, "good"), (0.4, 0, "dim"), (0.08, 0, "dark"), (1.0, 2, "soft")].into_iter().enumerate() {
+        let mut r = Rng(900 + k as u64);
+        let scene: Vec<f32> = if blur_r > 0 { box_blur(&base, SW, SH, blur_r) } else { base.clone() };
+        let frames: Vec<Vec<f32>> = (0..24)
+            .map(|_| {
+                let mut f = vec![0f32; SW * SH];
+                accumulate_shifted(&mut f, &scene, SW, SH, -(1.0 * r.gauss()) as f64, -(1.0 * r.gauss()) as f64);
+                f.iter().map(|&v| (v * g + (v * g).max(0.0).sqrt() * 2.0 * r.gauss() + 30.0 * r.gauss()).max(3.0)).collect()
+            })
+            .collect();
+        let ser = dir.join(format!("b{k}.ser"));
+        write_small_ser(&ser, &frames);
+        let s = stack_ser(&ser, &o, &Calibration::default()).unwrap();
+        let fits = dir.join(format!("stack_b{k}.fits"));
+        write_fits(&fits, &s, &ser, &o, true, Settings::default()).unwrap();
+        let m = measure_file(&fits).unwrap();
+        inputs.push(GradeInput { measure: m, exposure_us: Some(1000.0), gain: Some(100.0) });
+        want.push(want_grade);
+    }
+    let g = grade_folder(&inputs);
+    for (k, w) in want.iter().enumerate() {
+        let got = g[k].as_ref().unwrap();
+        assert_eq!(&got.grade, w, "stack {k}: {:?} from {:?}", got, inputs[k].measure);
+    }
+    assert!(g[6].as_ref().unwrap().quality < g[5].as_ref().unwrap().quality && g[5].as_ref().unwrap().quality < g[0].as_ref().unwrap().quality);
+    let _ = std::fs::remove_dir_all(&dir);
+}

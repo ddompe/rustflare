@@ -8,7 +8,18 @@ interface StackInfo { frames: number | null; kept: number | null; seconds: numbe
 interface Entry {
   name: string; path: string; dir: boolean; type: string; size: number; files: number; capped: boolean; modified: number | null
   stack?: { output: string; info: StackInfo }; from?: { source: string; info: StackInfo }
+  /** A stack's usefulness (ADR 0036): measured at all, and, when three or more stacks of its folder were made the same way, its grade against them. */
+  measured?: boolean; quality?: number; grade?: Grade; reason?: string; level_rel?: number; sharp_rel?: number
 }
+type Grade = 'good' | 'dim' | 'soft' | 'noisy' | 'dark'
+const GRADE_WORD: Record<Grade, string> = { good: 'Good', dim: 'Dim', soft: 'Soft', noisy: 'Noisy', dark: 'Dark' }
+/** The grades "Select the poor stacks" picks. A noisy stack is only marked: it may be a long exposure that is simply grainy. */
+const POOR: Grade[] = ['dark', 'dim', 'soft']
+type SortKey = 'name' | 'new' | 'big' | 'quality' | 'bright' | 'sharp'
+const QUALITY_SORTS: SortKey[] = ['quality', 'bright', 'sharp']
+/** The number a quality sort orders by (smaller = worse); a stack that cannot be compared yet has none and goes last. */
+const rankValue = (e: Entry, key: SortKey): number | undefined => (key === 'quality' ? e.quality : key === 'bright' ? e.level_rel : e.sharp_rel)
+interface MeasureState { queued: number; done: number; failed: number; current: string | null; last_error: string | null }
 
 /** The parts of a recording folder's name (`saturn_ASI533MC-Pro_c11-barlow2x`, `sun_ha_Apollo-M-MINI`): target, camera tag and setup tag. The tags have no underscores; the target may (sun_ha, sun_white). */
 export function folderParts(name: string): { target: string; camera: string; setup: string } | null {
@@ -123,7 +134,8 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
   const { data: storage } = useStorage()
   const [stats, setStats] = useState<Record<string, StatsOrError>>({})
   const [sel, setSel] = useState<Set<string>>(new Set())
-  const [sort, setSort] = useState<'name' | 'new' | 'big'>('name')
+  const [sort, setSort] = useState<SortKey>('name')
+  const [bestFirst, setBestFirst] = useState(false) // the quality sorts start with the worst, because those are the ones to look at
   const [q, setQ] = useState('')
   const [hour, setHour] = useState<number | null>(null) // local hour of the day, to jump to in a folder with many items
   const [found, setFound] = useState<{ query: string; entries: Entry[]; capped: boolean } | null>(null) // the result of a search across all folders
@@ -174,14 +186,19 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
     const f = entries.filter((e) => (!q || e.name.toLowerCase().includes(q.toLowerCase())) && (hour == null || (e.modified != null && new Date(e.modified * 1000).getHours() === hour)))
     const dates = entries.filter((e) => e.dir).length > 0 && entries.filter((e) => e.dir).every((e) => /^\d{4}-\d\d-\d\d$/.test(e.name))
     const mixed = mixedClocks(entries.map((e) => e.name)) // old UTC names and new local ones side by side: by the file time, the same clock for both
-    const by = (a: Entry, b: Entry) => (sort === 'big' ? b.size - a.size : sort === 'new' ? (b.modified ?? 0) - (a.modified ?? 0) : mixed && !a.dir && !b.dir ? (a.modified ?? 0) - (b.modified ?? 0) || a.name.localeCompare(b.name) : cwd === '' || (dates && a.dir && b.dir) ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name, undefined, { numeric: true }))
+    const byRank = (a: Entry, b: Entry) => {
+      const [x, y] = [rankValue(a, sort), rankValue(b, sort)]
+      if (x == null || y == null) return x == null && y == null ? a.name.localeCompare(b.name, undefined, { numeric: true }) : x == null ? 1 : -1 // not measured: last either way
+      return (bestFirst ? y - x : x - y) || a.name.localeCompare(b.name, undefined, { numeric: true })
+    }
+    const by = (a: Entry, b: Entry) => (QUALITY_SORTS.includes(sort) ? byRank(a, b) : sort === 'big' ? b.size - a.size : sort === 'new' ? (b.modified ?? 0) - (a.modified ?? 0) : mixed && !a.dir && !b.dir ? (a.modified ?? 0) - (b.modified ?? 0) || a.name.localeCompare(b.name) : cwd === '' || (dates && a.dir && b.dir) ? b.name.localeCompare(a.name) : a.name.localeCompare(b.name, undefined, { numeric: true }))
     return f.sort((a, b) => (cwd === '' ? rank(a) - rank(b) : Number(b.dir) - Number(a.dir)) || by(a, b))
-  }, [entries, q, sort, cwd, hour])
+  }, [entries, q, sort, bestFirst, cwd, hour])
 
   const stacksShown = useMemo(() => shown.filter((e) => e.type === 'stack'), [shown])
   const grid = view === 'grid' && stacksShown.length > 0
   const visible = shown.slice(0, limit)
-  useEffect(() => { setLimit(120) }, [q, sort, hour])
+  useEffect(() => { setLimit(120) }, [q, sort, bestFirst, hour])
   const hours = useMemo(() => {
     const files = entries.filter((e) => !e.dir && e.modified != null)
     if (files.length < 30) return []
@@ -199,6 +216,35 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
     catch (e) { setStats((x) => ({ ...x, [p]: { error: e instanceof Error ? e.message : String(e) } })) }
   }
   const recs = shown.filter((e) => e.type === 'recording')
+  const poor = entries.filter((e) => e.type === 'stack' && e.grade != null && POOR.includes(e.grade))
+  const unmeasured = entries.filter((e) => e.type === 'stack' && e.from != null && e.measured === false)
+  const ranked = entries.some((e) => e.type === 'stack' && e.quality != null)
+  const [measure, setMeasure] = useState<MeasureState | null>(null)
+  const [measuring, setMeasuring] = useState(false)
+  const startMeasure = async () => {
+    setErr(null); setNote(null)
+    try {
+      const r = await api<{ queued: number; already_measured: number }>('POST', '/stack/measure', { path: cwd })
+      if (r.queued > 0) { setMeasure({ queued: r.queued, done: 0, failed: 0, current: null, last_error: null }); setMeasuring(true) }
+    } catch (e) { setErr(e instanceof Error ? e.message : String(e)) }
+  }
+  // while the stacker measures, ask it how far it is and read the folder again when it is done
+  useEffect(() => {
+    if (!measuring) return
+    let alive = true
+    let first = true
+    let base = 0
+    const t = setInterval(async () => {
+      try {
+        const r = await api<{ measure: MeasureState }>('GET', '/stack/measure')
+        if (!alive) return
+        if (first) { base = r.measure.done; first = false }
+        setMeasure({ ...r.measure, done: r.measure.done - base })
+        if (r.measure.queued === 0 && !r.measure.current) { setMeasuring(false); setBump((k) => k + 1); setNote(r.measure.failed ? 'Measuring is over; some stacks could not be read.' : 'Measuring is over.') }
+      } catch { /* the next tick tries again */ }
+    }, 3000)
+    return () => { alive = false; clearInterval(t) }
+  }, [measuring])
   const checkAll = async () => { setChecking(true); for (const f of recs) await check(f.path); setChecking(false) }
   const toggle = (p: string) => setSel((s) => { const n = new Set(s); if (n.has(p)) n.delete(p); else n.add(p); return n })
   const okStat = (p: string) => { const s = stats[p]; return s && !('error' in s) ? s : undefined }
@@ -242,11 +288,14 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
               : <span className="fm-name">{f.name}</span>}
             {!['stack', 'recording', 'notes', 'file', 'image', 'fits', 'folder', 'day'].includes(f.type) && <span className="tag">{TYPE_LABEL[f.type] ?? f.type}</span>}
             {f.stack && <button type="button" className="tag ok linkish" onClick={() => go(parentOf(f.stack!.output))}>Stacked, show</button>}
+            {f.type === 'stack' && f.grade && f.grade !== 'good' && <span className={`tag warn fm-grade ${f.grade}`} title={f.reason}>{GRADE_WORD[f.grade]}</span>}
+            {f.type === 'stack' && f.quality != null && <span className="muted fm-q" title={`Quality ${f.quality} of 100, against the other stacks of this folder${f.reason ? `: ${f.reason}` : ''}`}>{f.quality}</span>}
             {s?.mostly_dark && <span className="tag warn" title={`${Math.round(s.dark_fraction * 100)}% of sampled frames are dark`}>Mostly dark</span>}
             {s && !s.complete && <span className="tag warn" title="The file ends early: the recording was cut off">Incomplete</span>}
           </div>
           <div className="muted fm-sub">
             {inSearch && <>in {parentOf(f.path) || 'the top'} · </>}{f.type === 'stacks' && <>Your finished stacks, by day · </>}{when(f.modified)}{f.modified ? ' · ' : ''}{f.dir ? `${plural(f.files, 'file')} · ` : ''}{f.capped ? 'at least ' : ''}{size(f.size)}{utcNote(f.name, f.path) ? ` · ${utcNote(f.name, f.path)}` : ''}
+            {f.type === 'stack' && f.grade && f.grade !== 'good' && f.reason && <> · {f.reason}</>}
             {f.type === 'stack' && info && <> · best {info.kept} of {info.frames} frames{info.seconds ? ` · stacked in ${info.seconds.toFixed(0)} s` : ''}{info.dark || info.flat ? ` · ${[info.dark && 'dark', info.flat && 'flat'].filter(Boolean).join(' + ')} applied` : ' · no dark or flat'}{(info.dark_note || info.flat_note) && <span className="fm-calnote"><br />{info.dark_note ? `Dark: ${info.dark_note}` : 'Dark: none'}<br />{info.flat_note ? `Flat: ${info.flat_note}` : 'Flat: none'}</span>}</>}
             {s && <> · {s.width}×{s.height} · {s.depth}-bit · {s.frames_present}/{s.frames} frames{s.fps ? ` · ${s.fps.toFixed(1)} fps` : ''}{s.duration_s ? ` · ${s.duration_s.toFixed(1)} s` : ''} · brightness {Math.round(s.mean_avg * 100)}% (min {Math.round(s.mean_min * 100)}, max {Math.round(s.mean_max * 100)})</>}
             {st && 'error' in st && <> · {st.error}</>}
@@ -302,7 +351,14 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
         {q.trim().length >= 2 && <button type="button" disabled={searching} onClick={search}>{searching ? 'Searching…' : 'Search all folders'}</button>}
         <label className="fm-sort">Sort <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
           <option value="name">Name</option><option value="new">Newest first</option><option value="big">Largest first</option>
+          {ranked && <><option value="quality">Quality</option><option value="bright">Brightness</option><option value="sharp">Sharpness</option></>}
         </select></label>
+        {QUALITY_SORTS.includes(sort) && <button type="button" aria-pressed={bestFirst} onClick={() => setBestFirst(!bestFirst)}>{bestFirst ? 'Best first' : 'Worst first'}</button>}
+        {poor.length > 0 && <button type="button" title="Picks every stack here graded dark, dim or soft; the usual Delete button then asks before anything goes" onClick={() => { setSel(new Set(poor.map((f) => f.path))); setAsk(false) }}>Select the poor stacks ({poor.length})</button>}
+        {unmeasured.length > 0 && <span className="hint-text fm-measure" role="status">{measuring && measure
+          ? `Measuring the stacks: ${measure.done} done, ${measure.queued + (measure.current ? 1 : 0)} to go. The stacker does it between jobs.`
+          : <>{plural(unmeasured.length, 'stack')} here {unmeasured.length === 1 ? 'is' : 'are'} not measured yet, so {unmeasured.length === 1 ? 'it' : 'they'} cannot be ranked. </>}
+          {!measuring && <button type="button" className="small" disabled={busy} title={busy ? 'Not while recording or writing' : 'Asks the stacker to measure the old stacks of this folder, one at a time, when nothing is recording. The pictures are not changed.'} onClick={startMeasure}>Measure</button>}</span>}
         {selectable.length > 0 && <button type="button" onClick={() => setSel(sel.size === selectable.length ? new Set() : new Set(selectable.map((f) => f.path)))}>{sel.size === selectable.length && sel.size > 0 ? 'Select none' : 'Select all'}</button>}
         {recs.length > 0 && <button type="button" disabled={checking || busy} onClick={checkAll}>{checking ? 'Checking…' : `Check ${plural(recs.length, 'recording')}`}</button>}
         {total > 1e9 && cwd !== '' && <div className="hint-text fm-big">{size(total)} is a long download over Wi-Fi: keep this tab open until it finishes. The file is a .tar, which opens by double-click on a Mac or PC.</div>}
@@ -346,6 +402,7 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
                 <li key={f.path} className={sel.has(f.path) ? 'sel' : ''}>
                   <button type="button" className="fm-cell" aria-label={`Preview ${f.name}`} onClick={() => setPeek(stacksShown.findIndex((x) => x.path === f.path))}>
                     <img loading="lazy" alt="" src={`/api/stack/thumb/${f.path.replace(/^stacks\//, '')}`} />
+                    {f.quality != null && <span className={`fm-cellq ${f.grade ?? ''}`} title={f.reason || `Quality ${f.quality} of 100`}>{f.grade && f.grade !== 'good' ? `${GRADE_WORD[f.grade]} · ` : ''}{f.quality}</span>}
                     <span className="fm-cellname">{f.name.replace(/^stack_/, '').replace(/\.fits$/, '')}</span>
                   </button>
                   <label className="fm-cellcheck"><input type="checkbox" checked={sel.has(f.path)} onChange={() => toggle(f.path)} aria-label={`Select ${f.name}`} /></label>
@@ -415,7 +472,7 @@ function Peek({ items, index, setIndex }: { items: Entry[]; index: number; setIn
     <div className="fm-peek" role="dialog" aria-modal="true" aria-label={`Preview of ${f.name}`}>
       <header>
         <b>{f.name}</b>
-        <span className="muted">{index + 1} of {items.length}{info ? ` · best ${info.kept} of ${info.frames} frames` : ''}</span>
+        <span className="muted">{index + 1} of {items.length}{info ? ` · best ${info.kept} of ${info.frames} frames` : ''}{f.quality != null ? ` · quality ${f.quality}${f.grade && f.grade !== 'good' ? `, ${GRADE_WORD[f.grade].toLowerCase()}: ${f.reason}` : ''}` : ''}</span>
         <button ref={ref} type="button" onClick={() => setIndex(null)} aria-label="Close preview"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg></button>
       </header>
       <img alt={`Preview of ${f.name}, stretched for display`} src={`/api/stack/thumb/${f.path.replace(/^stacks\//, '')}`} />
