@@ -26,6 +26,7 @@ mod diag_api;
 mod files;
 mod layout;
 mod logs;
+mod memory;
 mod preview;
 mod security;
 mod sessionlog;

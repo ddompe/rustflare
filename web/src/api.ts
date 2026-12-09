@@ -110,6 +110,7 @@ export interface Status {
     home_when_done?: boolean; dropped?: number; paused?: boolean; paused_reason?: string | null; stopped_early?: string | null; frames_lost?: string | null; eta_s?: number | null; /** set while a stop is being carried out: frames still being written and stacks still queued (absent or null: not stopping) */ stopping?: { writing_frames: number | null; stacks_pending: number; since_s: number } | null; direct_io?: { wanted: boolean; active: boolean; problem: string | null }; buffer_queued: number; buffer_capacity: number; buffer_mb: number; drive_mb_s?: number | null; drive_link_mbps?: number | null; ram_available_mb: number | null; disk_mb_s: number
   }
   after_burst?: AfterBurst
+  memory?: { total_mb: number | null; available_mb: number | null; shmem_mb: number | null; app_rss_mb: number | null; app_pss_mb: number | null; stacker_rss_mb: number | null; stacker_peak_mb: number | null; ring_mb: number | null; ring_frames: number | null; psi_some_avg10: number | null }
   notices?: Notice[]
   /** USB trouble that was seen (never predicted): absent until a camera drop or a lost drive happened. */
   usb_trouble?: UsbTrouble | null

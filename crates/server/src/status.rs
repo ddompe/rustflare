@@ -750,6 +750,8 @@ pub struct Status {
     pub guiding: GuidingStatus,
     pub capture: CaptureStatus,
     pub after_burst: AfterBurstStatus,
+    /// Memory of the machine, the recorder and the stacker, and the frame ring, sampled every 5 s (issue #300).
+    pub memory: crate::memory::MemoryStatus,
     pub notices: Vec<Notice>,
     /// USB trouble that was actually seen this session (a camera that stopped answering, a capture drive that vanished or failed a write): None until it happens.
     pub usb_trouble: Option<UsbTroubleStatus>,
@@ -802,6 +804,7 @@ impl Default for Status {
             guiding: GuidingStatus { state: "off", calibration: None, calibration_from: None, target: None, error_px: None, held: false, dead_reckoning: false, pulses_capturing: 0, pulses_between: 0, pulses_held: 0, pulses_forced: 0, correction_held: false, last_forced: None },
             capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, home_when_done: false, direct_io: DirectIoStatus::default(), stopping: None },
             after_burst: AfterBurstStatus::default(),
+            memory: Default::default(),
             notices: Vec::new(),
             usb_trouble: None,
             error: None,

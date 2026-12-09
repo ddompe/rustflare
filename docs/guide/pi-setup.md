@@ -29,7 +29,7 @@ Frames go into a RAM buffer and a separate thread writes them to the drive, so a
 | 8 GB | **4096 MB** | leaves about 3.5 GB for the system, the stacker (up to about 1 GB) and the page cache. At the camera's full rate it holds about 12 seconds of video |
 | 4 GB | 2048 MB | the same reasoning |
 
-The default is 1 GB and the value is capped at 70 % of free memory. To set it without the page: `curl -sk -X PUT -H 'content-type: application/json' -d '{"mb":4096}' https://<pi>:8443/api/capture/buffer`. A bigger buffer is not better: when memory gets tight the kernel starts reclaiming and swapping, which is what stalls a recording.
+The default is 1 GB and the value is capped at 70 % of free memory (less what the stacker is known to grow by). The number is **frames of the buffer**, measured once when a recording starts; while it runs nothing shrinks it. When bursts are stacked from memory the buffer is raised to hold at least two bursts if the memory allows, and a notice says so if it does not. The ring is shared memory: it does not count as free, so look at the recorder's and the stacker's sizes in `status.memory` rather than at the free memory alone. To set it without the page: `curl -sk -X PUT -H 'content-type: application/json' -d '{"mb":4096}' https://<pi>:8443/api/capture/buffer`. A bigger buffer is not better: when memory gets tight the kernel starts reclaiming and swapping, which is what stalls a recording.
 
 **Swap.** Raspberry Pi OS swaps to compressed RAM (zram) and the default `vm.swappiness` is 60, which lets the kernel push even a recording buffer into it under pressure. Lower it:
 

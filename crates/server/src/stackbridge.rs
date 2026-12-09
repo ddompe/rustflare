@@ -8,7 +8,7 @@ use serde_json::Value;
 use std::os::fd::RawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub enum Event {
@@ -22,6 +22,8 @@ struct Shared {
     conn: Mutex<Option<(u64, UnixStream)>>,
     events: Mutex<Vec<Event>>,
     generation: AtomicU64,
+    /// The stacker's process id, from its `hello` (0 until it says), for reading its memory.
+    pid: AtomicU32,
 }
 
 #[derive(Clone)]
@@ -32,7 +34,7 @@ pub struct Bridge {
 impl Bridge {
     /// Starts listening. If the socket cannot be made the bridge simply never connects (the recorder works without a stacker).
     pub fn start(path: &Path) -> Bridge {
-        let shared = Arc::new(Shared { conn: Mutex::new(None), events: Mutex::new(Vec::new()), generation: AtomicU64::new(0) });
+        let shared = Arc::new(Shared { conn: Mutex::new(None), events: Mutex::new(Vec::new()), generation: AtomicU64::new(0), pid: AtomicU32::new(0) });
         let _ = std::fs::remove_file(path);
         match UnixListener::bind(path) {
             Ok(listener) => {
@@ -50,6 +52,9 @@ impl Bridge {
                             let mut rx = Receiver::new(reader);
                             while let Ok(Some(msg)) = rx.recv() {
                                 if let Ok(v) = serde_json::from_slice::<Value>(&msg) {
+                                    if v["t"] == "hello" {
+                                        sh2.pid.store(v["pid"].as_u64().unwrap_or(0) as u32, Ordering::Relaxed);
+                                    }
                                     if v["t"] == "done" {
                                         sh2.events.lock().unwrap().push(Event::Done(v));
                                     }
@@ -58,6 +63,7 @@ impl Bridge {
                             let mut c = sh2.conn.lock().unwrap();
                             if c.as_ref().map(|(g, _)| *g) == Some(gen) {
                                 *c = None;
+                                sh2.pid.store(0, Ordering::Relaxed);
                             }
                             sh2.events.lock().unwrap().push(Event::Disconnected);
                         });
@@ -80,6 +86,11 @@ impl Bridge {
     }
 
     pub fn send_ring(&self, ring_no: u64, fd: RawFd) -> bool { self.send(&serde_json::json!({ "t": "ring", "ring": ring_no }), Some(fd)) }
+    /// Tells the stacker it may unmap a ring: its recording is over. A ring the stacker still maps keeps its shared memory resident (up to
+    /// several GB) after the recorder has let go of it.
+    pub fn release_ring(&self, ring_no: u64) -> bool { self.send(&serde_json::json!({ "t": "release", "ring": ring_no }), None) }
+    /// The connected stacker's process id.
+    pub fn pid(&self) -> Option<u32> { Some(self.shared.pid.load(Ordering::Relaxed)).filter(|p| *p != 0 && self.connected()) }
     pub fn send_burst(&self, msg: &Value) -> bool { self.send(msg, None) }
 
     pub fn drain(&self) -> Vec<Event> { std::mem::take(&mut *self.shared.events.lock().unwrap()) }
