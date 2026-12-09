@@ -28,33 +28,32 @@ test('More has the switch for resuming an interrupted sequence, on by default, a
   expect((await capture(page)).auto_resume.window_min).toBe(15)
 })
 
-test('after a camera drop the pending resume is a chip and a bar with Cancel; Cancel forgets the sequence', async ({ page }) => {
+// The drop itself is not made here: it would count as USB trouble in the status bar for an hour and disturb every test after it. The engine tests
+// (crates/server/src/engine.rs, sequence_resume_tests) make real drops and restarts on the simulators; this shows what the screen does with the state.
+async function patchStatusLive(page: Page, patch: (s: any) => void) { // eslint-disable-line @typescript-eslint/no-explicit-any
+  await page.routeWebSocket(/\/api\/ws/, (ws) => {
+    const server = ws.connectToServer()
+    server.onMessage((m) => { try { const s = JSON.parse(String(m)); patch(s); ws.send(JSON.stringify(s)) } catch { ws.send(m) } })
+    ws.onMessage((m) => server.send(m))
+  })
+}
+
+test('a pending resume is a chip on the picture and a bar with Cancel; Cancel asks the server to forget the sequence', async ({ page }) => {
+  let cancels = 0
+  await page.route('**/api/capture/resume-pending/cancel', (route) => { cancels++; return route.fulfill({ json: {} }) })
+  await patchStatusLive(page, (s) => { s.capture.resume_pending = { after: 'camera_drop', in_s: 7.4, waiting_for: null, burst: 45, bursts_total: 100, attempts: 0 } })
   await page.goto('/')
-  await expect.poll(async () => (await post(page, '/capture/bursts', { name: 'rs', frames: 3, interval_s: 3, bursts: 50, format: 'ser' })).ok(), { timeout: 10_000 }).toBe(true)
-  await expect.poll(async () => (await capture(page)).burst ?? 0, { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
-  expect((await capture(page)).plan?.name).toBe('rs')
-  expect((await post(page, '/debug/sim-camera-drop')).ok()).toBe(true)
-  await expect.poll(async () => (await capture(page)).resume_pending?.waiting_for, { timeout: 10_000 }).toBe('the camera')
-  await expect(page.locator('.recbar')).toContainText('Resuming: waiting for the camera')
-  // the camera is back (a reconnect on a real system): a countdown, shown as a chip on the picture and on the bar
-  await expect.poll(async () => (await post(page, '/camera/open', { driver: 'simulator', id: 'sim0' })).ok(), { timeout: 10_000 }).toBe(true)
-  await expect(page.locator('.recbar')).toContainText(/Resuming in \d+ s/, { timeout: 15_000 })
-  await expect(page.locator('.chips, .picture-chips, [class*="chip"]').filter({ hasText: /Resuming in \d+ s/ }).first()).toBeVisible()
+  await expect(page.locator('.recbar')).toContainText('Resuming in 8 s')
+  await expect(page.locator('.recbar')).toContainText('The camera dropped · burst 45 of 100, same name')
+  await expect(page.locator('.chips .chip.resume')).toContainText('Resuming in 8 s')
   await page.locator('.recbar').getByRole('button', { name: 'Cancel' }).click()
-  await expect.poll(async () => (await capture(page)).resume_pending, { timeout: 5_000 }).toBeNull()
-  expect((await capture(page)).plan).toBeNull()
-  await page.waitForTimeout(1500)
-  expect((await capture(page)).state).toBe('idle')
+  await expect.poll(() => cancels).toBe(1)
 })
 
-test('left alone, the pending resume starts the next burst with the numbering carried on', async ({ page }) => {
+test('while the camera or the drive is awaited the same chip says what it waits for', async ({ page }) => {
+  await patchStatusLive(page, (s) => { s.capture.resume_pending = { after: 'restart', in_s: null, waiting_for: 'tracking', burst: 12, bursts_total: null, attempts: 1 } })
   await page.goto('/')
-  await expect.poll(async () => (await post(page, '/capture/bursts', { name: 'rs2', frames: 3, interval_s: 3, bursts: 50, format: 'ser' })).ok(), { timeout: 10_000 }).toBe(true)
-  await expect.poll(async () => (await capture(page)).burst ?? 0, { timeout: 15_000 }).toBeGreaterThanOrEqual(1)
-  await post(page, '/debug/sim-camera-drop')
-  const cut = (await capture(page)).plan.burst as number
-  // the camera is opened again once the buffer of the cut-off burst is written (a real system reconnects by itself)
-  await expect.poll(async () => (await post(page, '/camera/open', { driver: 'simulator', id: 'sim0' })).ok(), { timeout: 10_000 }).toBe(true)
-  await expect.poll(async () => (await capture(page)).burst, { timeout: 30_000 }).toBe(cut + 1)
-  expect((await capture(page)).last_resume.after).toBe('camera_drop')
+  await expect(page.locator('.recbar')).toContainText('Resuming: waiting for tracking')
+  await expect(page.locator('.recbar')).toContainText('The app restarted · burst 12, same name')
+  await expect(page.locator('.chips .chip.resume')).toContainText('Resuming: waiting for tracking')
 })
