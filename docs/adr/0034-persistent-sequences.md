@@ -1,4 +1,4 @@
-# 0033. A sequence is a plan on the app's own disk and carries on after a drop or a restart
+# 0034. A sequence is a plan on the app's own disk and carries on after a drop or a restart
 
 - Status: Accepted (simulators only; not yet run on a real camera or a Pi)
 - Date: 2026-12-09

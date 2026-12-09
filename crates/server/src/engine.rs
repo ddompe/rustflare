@@ -249,6 +249,8 @@ pub enum Command {
     DebugSnapshot,
     /// Save the frame and a note whenever tracking is lost (debugging).
     SetLostFrames { enabled: bool },
+    /// Keep the individual frames of a new dark or flat next to its master (debugging; off by default, ADR 0033).
+    SetKeepCalibrationFrames { enabled: bool },
     /// Automatic meridian flip on/off and its timing (minutes before the meridian to record, minutes after to flip).
     SetAutoFlip { enabled: bool, record_min: f64, flip_min: f64 },
     /// Region of interest: either centred, covering `fraction` of the sensor in each direction (1.0 = full frame), or a custom `region`
@@ -774,6 +776,8 @@ pub struct Engine {
     cal_restore_tried: Option<crate::calstore::Context>,
     /// Debug aid: keep the frame (and what the software knew) whenever tracking is lost. Setting `debug.lost_frames`, on by default.
     save_lost: bool,
+    /// Keep the raw frames of a dark or flat after its master was saved. Setting `calibration_frames.keep`, off by default (ADR 0033).
+    keep_cal_frames: bool,
     /// Last trustworthy Sun measurement (with the frame size): held for the mask and overlays while clouds hide the limb.
     sun_model: crate::sunmodel::SunModel,
     /// What the mount does on its own, learned while guiding works.
@@ -1097,6 +1101,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         fail_since: None,
         fail_saved: false,
         last_sun_event: Instant::now() - Duration::from_secs(60),
+        keep_cal_frames: crate::config::read(storage.config_file()).get("calibration_frames").and_then(|d| d.get("keep")).and_then(|v| v.as_bool()).unwrap_or(false),
         save_lost: crate::config::read(storage.config_file()).get("debug").and_then(|d| d.get("lost_frames")).and_then(|v| v.as_bool()).unwrap_or(true),
         lost_saved: 0,
         guide_hold: None,
@@ -1270,13 +1275,30 @@ fn load_pause_guide(storage: &Storage) -> bool {
     crate::config::read(storage.config_file()).get("guide").and_then(|g| g.get("pause_while_recording")).and_then(|v| v.as_bool()).unwrap_or(false)
 }
 
+/// The master of a library entry as the 16-bit frame the live view works with. `p` is the master's picture (`..._master.png`, the name the
+/// settings remember) or its FITS: when the float master (ADR 0033) is there it is read, rounded to 16 bits, and the picture is the
+/// fallback for a library that has only pictures.
+fn read_master_frame(p: &std::path::Path) -> Result<Frame, String> {
+    let fits = rustflare_stack::master::master_path(&rustflare_stack::master::stem_of(p));
+    if fits.exists() {
+        match rustflare_stack::master::read(&fits) {
+            Ok(m) => {
+                let data: Vec<u8> = m.data.iter().flat_map(|v| (v.round().clamp(0.0, 65535.0) as u16).to_le_bytes()).collect();
+                return Ok(Frame::new(m.width as u32, m.height as u32, rustflare_core::PixelFormat::Mono16, data));
+            }
+            Err(e) => log::warn!("{}: {e}: the picture is used instead", fits.display()),
+        }
+    }
+    read_png(p).map_err(|e| e.to_string())
+}
+
 /// Loads a master flat from the storage folder (`rel` relative to it) and installs it.
 /// `flat_dark` is the master picture of the dark taken at the flat's own exposure (see `Engine::flat_dark_png_for`); it is taken off the flat
 /// first, and a flat dark that cannot be read is left out (the flat still loads, without it).
 fn load_flat(storage: &Storage, flat: &rustflare_capture::SharedFlat, rel: &str, enabled: bool, flat_dark: Option<&str>) -> Result<(), String> {
-    let m = crate::files::resolve(&storage.dir(), rel).and_then(|p| read_png(&p).map_err(|e| e.to_string()))?;
+    let m = crate::files::resolve(&storage.dir(), rel).and_then(|p| read_master_frame(&p))?;
     let fd = flat_dark.and_then(|n| {
-        let r = crate::files::resolve(&storage.dir(), n).and_then(|p| read_png(&p).map_err(|e| e.to_string())).and_then(|f| rustflare_capture::DarkFrame::from_master(&f).map_err(|e| e.to_string()));
+        let r = crate::files::resolve(&storage.dir(), n).and_then(|p| read_master_frame(&p)).and_then(|f| rustflare_capture::DarkFrame::from_master(&f).map_err(|e| e.to_string()));
         r.map_err(|e| log::warn!("flat dark {n} not used: {e}")).ok().map(|d| (n.to_string(), d))
     });
     let (ff, used) = match rustflare_capture::FlatField::from_master_with_dark(&m, fd.as_ref().map(|(_, d)| d)) {
@@ -1297,7 +1319,7 @@ fn load_flat(storage: &Storage, flat: &rustflare_capture::SharedFlat, rel: &str,
 
 /// Loads a master dark the same way; its exposure and gain are given when known.
 fn load_dark(storage: &Storage, flat: &rustflare_capture::SharedFlat, rel: &str, enabled: bool, exposure_us: Option<f64>, gain: Option<f64>) -> Result<(), String> {
-    let m = crate::files::resolve(&storage.dir(), rel).and_then(|p| read_png(&p).map_err(|e| e.to_string()))?;
+    let m = crate::files::resolve(&storage.dir(), rel).and_then(|p| read_master_frame(&p))?;
     let df = rustflare_capture::DarkFrame::from_master(&m).map_err(|e| e.to_string())?;
     let mut s = flat.lock().unwrap();
     s.dark = Some(std::sync::Arc::new(df));
@@ -3006,7 +3028,9 @@ impl Engine {
                             let new = match done.get(&file) {
                                 Some(n) => n.clone(),
                                 None => {
-                                    let src = dir.join(&file);
+                                    // a raw recording that was deleted after its master was saved is copied as its master
+                                    let named = dir.join(&file);
+                                    let src = rustflare_stack::master::resolve(&named).unwrap_or(named);
                                     let Some(name) = src.file_name().map(|n| n.to_string_lossy().to_string()) else { continue };
                                     if !src.is_file() {
                                         missing.push(file.clone());
@@ -3015,7 +3039,7 @@ impl Engine {
                                     let dst = target.join(&name);
                                     if !dst.exists() {
                                         bytes += std::fs::copy(&src, &dst).map_err(|e| format!("copying {name}: {e}"))?;
-                                        let _ = std::fs::copy(src.with_extension("json"), dst.with_extension("json"));
+                                        let _ = std::fs::copy(rustflare_stack::master::note_path(&src), rustflare_stack::master::note_path(&dst));
                                         copied += 1;
                                     }
                                     let n = format!("calibration/{name}");
@@ -3126,6 +3150,11 @@ impl Engine {
                 let frame = self.last_frame.clone().ok_or("no frame received yet")?;
                 let path = self.save_frame_note(&frame, "debug", "snapshot requested").ok_or("could not write the snapshot (storage?)")?;
                 Ok(json!({ "png": format!("/files/{path}.png"), "note": format!("/files/{path}.json") }))
+            }
+            Command::SetKeepCalibrationFrames { enabled } => {
+                crate::config::set(self.storage.config_file(), "calibration_frames", json!({ "keep": enabled }))?;
+                self.keep_cal_frames = enabled;
+                Ok(json!({ "keep_frames": enabled }))
             }
             Command::SetLostFrames { enabled } => {
                 self.save_lost = enabled;
@@ -3581,9 +3610,9 @@ impl Engine {
                 let now = self.cal_key().ok_or("no camera open")?;
                 let want = flat.or_else(|| self.flat.lock().unwrap().name.clone()).ok_or("no flat to take flat darks for: take flats first, or name one")?;
                 // a flat is named by its raw recording (.ser) or by its master picture
-                let ser = match want.strip_suffix("_master.png") { Some(stem) => format!("{stem}.ser"), None => want.clone() };
+                let want_stem = crate::calmaster::lib_stem(&want).to_string();
                 let lib = self.scan_library();
-                let f = lib.iter().find(|f| f.kind == crate::calkey::Kind::Flat && f.rel == ser && f.key.camera == now.camera).ok_or_else(|| format!("{want} is not a flat of this camera's library"))?;
+                let f = lib.iter().find(|f| f.kind == crate::calkey::Kind::Flat && crate::calmaster::lib_stem(&f.rel) == want_stem && f.key.camera == now.camera).ok_or_else(|| format!("{want} is not a flat of this camera's library"))?;
                 let used = f.flat_exposure_us.ok_or("that flat's note does not say the exposure it was taken at (flats from before the notes carried it): take the flat again")?;
                 let mut taken = f.key.clone();
                 taken.exposure_us = Some(used);
@@ -6185,20 +6214,38 @@ impl Engine {
         for cam in cams.flatten().map(|e| e.path()).filter(|p| p.is_dir()) {
             for (sub, kind) in [("darks", crate::calkey::Kind::Dark), ("flats", crate::calkey::Kind::Flat)] {
                 let Ok(rd) = std::fs::read_dir(cam.join(sub)) else { continue };
+                let mut done = std::collections::HashSet::new();
                 for e in rd.flatten() {
-                    let p = e.path();
                     let name = e.file_name().to_string_lossy().to_string();
-                    if !name.ends_with(".ser") || name.contains("_part") || name.starts_with("._") {
+                    if !(name.ends_with(".ser") || name.ends_with(rustflare_stack::master::SUFFIX)) || name.contains("_part") || name.starts_with("._") {
                         continue;
                     }
-                    let Some(note) = std::fs::read(p.with_extension("json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
+                    // an entry is its master (ADR 0033) or, in a library from before, its raw recording; with both, the master
+                    let stem = rustflare_stack::master::stem_of(&e.path());
+                    if !done.insert(stem.clone()) {
+                        continue;
+                    }
+                    let master = rustflare_stack::master::master_path(&stem);
+                    let p = if master.exists() { master } else { stem.with_file_name(format!("{}.ser", stem.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())) };
+                    if !p.exists() {
+                        continue;
+                    }
+                    let Some(note) = std::fs::read(rustflare_stack::master::note_path(&p)).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
                     let Some(key) = crate::calkey::read_from_note(&note) else { continue };
                     // a flat's key holds the exposure RESTORED after it; the one it was taken at is in the details. A flat dark names its flat there.
                     let detail = |k: &str| note.get("details").and_then(|d| d.get(k)).cloned();
                     let flat_exposure_us = if kind == crate::calkey::Kind::Flat { detail("exposure_us").and_then(|v| v.as_f64()).or_else(|| note.get("exposure_us").and_then(|v| v.as_f64())) } else { None };
                     let flat_for = if kind == crate::calkey::Kind::Dark { detail("flat_for").and_then(|v| v.as_str().map(String::from)) } else { None };
-                    out.push(crate::catalog::LibFile { rel: rel(&root, &p), kind, key, size: e.metadata().map_or(0, |m| m.len()), written: note.get("written_utc").and_then(|v| v.as_str()).unwrap_or("").to_string(), flat_exposure_us, flat_for });
+                    out.push(crate::catalog::LibFile { rel: rel(&root, &p), kind, key, size: p.metadata().map_or(0, |m| m.len()), written: note.get("written_utc").and_then(|v| v.as_str()).unwrap_or("").to_string(), flat_exposure_us, flat_for });
                 }
+            }
+        }
+        // a flat dark names its flat by the file the flat had when the dark was taken (its raw recording, later perhaps only its master):
+        // point it at the file the library has for that entry now, so the catalog's comparison of names still finds it
+        let flats: std::collections::HashMap<String, String> = out.iter().filter(|f| f.kind == crate::calkey::Kind::Flat).map(|f| (crate::calmaster::lib_stem(&f.rel).to_string(), f.rel.clone())).collect();
+        for f in out.iter_mut() {
+            if let Some(now) = f.flat_for.as_deref().and_then(|ff| flats.get(crate::calmaster::lib_stem(ff))) {
+                f.flat_for = Some(now.clone());
             }
         }
         out
@@ -6802,18 +6849,23 @@ impl Engine {
                 let n = writer.finalize().unwrap_or(frames);
                 let master = stem.with_file_name(format!("{}_master", stem.file_name().unwrap().to_string_lossy())).with_extension("png");
                 let master_frame = acc.master().map_err(s);
+                // the picture is a preview (and what the live view falls back on); the float master is the product (ADR 0033)
                 let master_res = master_frame.as_ref().map_err(|e| e.clone()).and_then(|m| write_png(&master, m).map_err(s));
-                if let (Ok(m), Ok(())) = (&master_frame, &master_res) {
+                self.set_exposure(original_exposure);
+                let fits_res = self.save_master_fits(&stem, crate::calkey::Kind::Flat, &acc, exposure_used, None);
+                if let (Ok(m), true) = (&master_frame, master_res.is_ok() || fits_res.is_ok()) {
                     let rel_png = rel(&self.data_dir(), &master);
                     self.install_flat(m, rel_png);
                 }
-                self.set_exposure(original_exposure);
-                if let Err(e) = master_res {
+                if let (Err(e), Err(_)) = (&master_res, &fits_res) {
                     self.status.error = Some(format!("master flat failed: {e}"));
                 }
                 let sc = self.sidecar("flats", json!({ "frames": n, "exposure_us": exposure_used, "target_level": target.level, "final_mean": mean, "master": master.file_name().map(|n| n.to_string_lossy().to_string()), "restored_exposure_us": original_exposure, "calibration_key": self.cal_key() }));
                 self.write_sidecar(&stem, &sc);
-                self.finish_capture(Some(rel(&self.data_dir(), &stem.with_extension("ser"))), "saved");
+                let ser = stem.with_extension("ser");
+                let gone = self.finish_calibration_frames(&stem, &ser, &fits_res, "flat");
+                let file = if gone { rel(&self.data_dir(), fits_res.as_ref().unwrap()) } else { rel(&self.data_dir(), &ser) };
+                self.finish_capture(Some(file), "saved");
                 Job::Idle
             }
         }
@@ -6863,7 +6915,16 @@ impl Engine {
             let _ = w.finalize();
         }
         let master = d.stem.with_file_name(format!("{}_master", d.stem.file_name().unwrap().to_string_lossy())).with_extension("png");
-        let res = std::fs::create_dir_all(master.parent().unwrap()).map_err(s).and_then(|_| d.acc.master().map_err(s)).and_then(|m| write_png(&master, &m).map_err(s).map(|_| m));
+        let frame_res = std::fs::create_dir_all(master.parent().unwrap()).map_err(s).and_then(|_| d.acc.master().map_err(s));
+        // the picture is a preview; the float master is the product (ADR 0033)
+        let png_res = frame_res.as_ref().map_err(|e| e.clone()).and_then(|m| write_png(&master, m).map_err(s));
+        let flat_stem = d.flat_for.as_deref().map(|f| crate::calmaster::lib_stem(f).rsplit('/').next().unwrap_or(f).to_string());
+        let fits_res = self.save_master_fits(&d.stem, crate::calkey::Kind::Dark, &d.acc, d.exposure_us, flat_stem.as_deref());
+        let res = match (frame_res, png_res) {
+            (Ok(m), Ok(())) => Ok(m),
+            (Ok(m), Err(_)) if fits_res.is_ok() => Ok(m),
+            (Ok(_), Err(e)) | (Err(e), _) => Err(e),
+        };
         match res {
             Ok(m) => {
                 let rel_png = rel(&self.data_dir(), &master);
@@ -6883,6 +6944,8 @@ impl Engine {
                         }
                         let sc = self.sidecar("darks", json!({ "frames": d.frames, "exposure_us": d.exposure_us, "gain": d.gain, "master": rel_png, "calibration_key": self.cal_key(), "flat_for": d.flat_for }));
                         self.write_sidecar(&d.stem, &sc);
+                        let ser = d.stem.with_extension("ser");
+                        self.finish_calibration_frames(&d.stem, &ser, &fits_res, if d.flat_for.is_some() { "flat dark" } else { "dark" });
                         self.refresh_flat_dark(); // the live flat uses it from now on
                         self.finish_capture(Some(rel_png), "saved");
                     }
@@ -7039,7 +7102,7 @@ impl Engine {
     /// now, and the dark and flat the recorder would choose (the same `catalog::choose` it uses for every burst).
     fn calibration_library(&self) -> Value {
         let root = self.data_dir();
-        let Some(now) = self.cal_key() else { return json!({ "camera": null, "files": [], "dark": null, "flat": null }) };
+        let Some(now) = self.cal_key() else { return json!({ "camera": null, "files": [], "dark": null, "flat": null, "keep_frames": self.keep_cal_frames }) };
         let lib: Vec<_> = self.scan_library().into_iter().filter(|f| f.key.camera == now.camera).collect();
         let pick = |kind| {
             let c = crate::catalog::choose(&lib, &now, kind);
@@ -7051,9 +7114,16 @@ impl Engine {
             .iter()
             .map(|f| {
                 let differs = crate::calkey::differences(&f.key, &now, f.kind);
-                let master = f.rel.strip_suffix(".ser").map(|s| format!("{s}_master.png"));
-                let in_live_view = master.as_ref().is_some_and(|m| live.0.as_ref() == Some(m) || live.1.as_ref() == Some(m));
-                let frames = rustflare_stack::ser::Ser::open(&root.join(&f.rel)).map(|s| s.frames()).ok();
+                // the entry is its saved master (ADR 0033) and, when they were kept or the library is older, its raw frames
+                let stem = crate::calmaster::lib_stem(&f.rel);
+                let picture = format!("{stem}_master.png");
+                let in_live_view = live.0.as_ref() == Some(&picture) || live.1.as_ref() == Some(&picture);
+                let master_file = root.join(format!("{stem}{}", rustflare_stack::master::SUFFIX));
+                let ser_file = root.join(format!("{stem}.ser"));
+                let has_master = master_file.exists();
+                let frames = if has_master { rustflare_stack::master::frames_of(&master_file) } else { rustflare_stack::ser::Ser::open(&ser_file).map(|s| s.frames() as u32).ok() };
+                let frames_kept = ser_file.exists();
+                let frame_bytes = if frames_kept { crate::calmaster::frame_bytes(&ser_file) } else { 0 };
                 // a flat: the dark that goes with it (taken at its own exposure); a dark: the flat it was taken for
                 let flat_dark = (f.kind == crate::calkey::Kind::Flat).then(|| {
                     let c = crate::catalog::choose_flat_dark(&lib, f);
@@ -7061,6 +7131,8 @@ impl Engine {
                 });
                 json!({
                     "file": f.rel, "kind": if f.kind == crate::calkey::Kind::Dark { "dark" } else { "flat" }, "written_utc": f.written, "frames": frames,
+                    "master": has_master.then(|| format!("{stem}{}", rustflare_stack::master::SUFFIX)), "master_bytes": has_master.then(|| master_file.metadata().map_or(0, |m| m.len())),
+                    "frames_kept": frames_kept, "frame_bytes": frame_bytes,
                     "flat_exposure_us": f.flat_exposure_us, "flat_for": f.flat_for, "flat_dark": flat_dark,
                     "settings": f.key, "differs": differs, "matches": differs.is_empty(), "in_live_view": in_live_view,
                     "chosen": dark["file"] == json!(f.rel) || flat["file"] == json!(f.rel),
@@ -7068,7 +7140,7 @@ impl Engine {
             })
             .collect();
         files.sort_by(|a, b| b["written_utc"].as_str().cmp(&a["written_utc"].as_str()));
-        json!({ "camera": now.camera, "settings": now, "dark": dark, "flat": flat, "files": files })
+        json!({ "camera": now.camera, "settings": now, "dark": dark, "flat": flat, "files": files, "keep_frames": self.keep_cal_frames })
     }
 
     /// The settings the camera has now, as a calibration key; `None` without a camera.
@@ -7090,7 +7162,7 @@ impl Engine {
 
     /// The note beside a master (`<stem>_master.png` has `<stem>.json`).
     fn master_note(&self, rel: &str) -> Option<Value> {
-        let stem = rel.strip_suffix("_master.png")?;
+        let stem = crate::calmaster::lib_stem(rel);
         let path = crate::files::resolve(&self.storage.dir(), &format!("{stem}.json")).ok()?;
         serde_json::from_slice(&std::fs::read(path).ok()?).ok()
     }
@@ -7207,6 +7279,48 @@ impl Engine {
         self.publish();
     }
 
+    /// Saves the float master (`<stem>_master.fits`) of the frames in `acc`, written and read back (ADR 0033). `Err` says why it is not
+    /// there; the frames must then stay.
+    fn save_master_fits(&self, stem: &std::path::Path, kind: crate::calkey::Kind, acc: &FlatAccumulator, exposure_us: f64, flat_for: Option<&str>) -> Result<PathBuf, String> {
+        let data = acc.master_f32().map_err(s)?;
+        let (w, h) = acc.size();
+        let key = self.cal_key();
+        let cards = crate::calmaster::cards(&crate::calmaster::Source { kind, frames: acc.count(), exposure_us: Some(exposure_us), key: key.as_ref(), flat_for, origin: "capture" });
+        crate::calmaster::store(stem, w as usize, h as usize, &data, &cards)
+    }
+
+    /// After the note is written: records the master in it and deletes the raw frames, unless the setting keeps them. The frames are the
+    /// only copy until the master has been written and read back, so a master that failed leaves them and tells the owner. Returns whether
+    /// the frames are gone.
+    fn finish_calibration_frames(&mut self, stem: &std::path::Path, ser: &std::path::Path, saved: &Result<PathBuf, String>, what: &str) -> bool {
+        match saved {
+            Err(e) => {
+                if ser.exists() {
+                    self.notice("warning", format!("The master {what} could not be saved ({e}), so its individual frames are kept."));
+                }
+                false
+            }
+            Ok(m) => {
+                let keep = self.keep_cal_frames;
+                crate::calmaster::mark_note(stem, m, keep || !ser.exists());
+                if keep {
+                    return false;
+                }
+                match crate::calmaster::discard_frames(ser) {
+                    Ok(0) => false,
+                    Ok(bytes) => {
+                        self.event("calibration_frames_discarded", json!({ "kind": what, "master": rel(&self.data_dir(), m), "bytes": bytes }));
+                        true
+                    }
+                    Err(e) => {
+                        self.notice("warning", format!("The master {what} is saved, but its individual frames could not be deleted: {e}."));
+                        false
+                    }
+                }
+            }
+        }
+    }
+
     /// Installs a freshly captured master flat and turns the correction on.
     fn install_flat(&mut self, master: &Frame, rel_png: String) {
         match rustflare_capture::FlatField::from_master(master) {
@@ -7229,12 +7343,12 @@ impl Engine {
     /// match only (the same rule the catalog gives the stacker). `None` when there is none or its master picture is not there.
     fn flat_dark_png_for(&self, flat_png: &str) -> Option<String> {
         let stem = flat_png.strip_suffix("_master.png")?;
-        let ser = format!("{stem}.ser");
         let lib = self.scan_library();
-        let flat = lib.iter().find(|f| f.kind == crate::calkey::Kind::Flat && f.rel == ser)?;
+        let flat = lib.iter().find(|f| f.kind == crate::calkey::Kind::Flat && crate::calmaster::lib_stem(&f.rel) == stem)?;
         let c = crate::catalog::choose_flat_dark(&lib, flat);
-        let png = format!("{}_master.png", c.file.filter(|_| c.quality == "exact")?.strip_suffix(".ser")?);
-        self.data_dir().join(&png).exists().then_some(png)
+        let png = format!("{}_master.png", crate::calmaster::lib_stem(&c.file.filter(|_| c.quality == "exact")?));
+        let (picture, fits) = (self.data_dir().join(&png), self.data_dir().join(format!("{}{}", crate::calmaster::lib_stem(&png), rustflare_stack::master::SUFFIX)));
+        (picture.exists() || fits.exists()).then_some(png)
     }
 
     /// Rebuilds the live view's flat with the flat dark the library has for it now (after a flat dark was taken or a flat installed).
@@ -9025,7 +9139,8 @@ mod calibration_load_and_stop_tests {
         assert_eq!(now, imaging, "the imaging exposure is put back");
         let dark_png = s.flats.flat_dark.clone().unwrap();
         let dark_note: Value = serde_json::from_slice(&std::fs::read(dir.join("data").join(dark_png.replace("_master.png", ".json"))).unwrap()).unwrap();
-        assert_eq!(dark_note["details"]["flat_for"], json!(flat_png.replace("_master.png", ".ser")));
+        // the flat is named by its library file, which is its master now that the frames are not kept (ADR 0033)
+        assert_eq!(dark_note["details"]["flat_for"], json!(flat_png.replace("_master.png", "_master.fits")));
         assert_eq!(dark_note["calibration_key"]["exposure_us"].as_f64().unwrap(), used, "its key is the flat's own exposure, so it is an ordinary dark of those settings");
         assert!(dark_png.contains("/darks/"), "{dark_png}");
         // the library lists the match beside the flat
@@ -9033,6 +9148,55 @@ mod calibration_load_and_stop_tests {
         let flat = lib["files"].as_array().unwrap().iter().find(|f| f["kind"] == "flat").unwrap().clone();
         assert_eq!(flat["flat_dark"]["match"], "exact");
         assert_eq!(flat["flat_exposure_us"].as_f64().unwrap(), used);
+        // the frames are gone, the float masters are there with their frame counts, and the library says so
+        let data = dir.join("data");
+        assert!(walk(&data).iter().all(|p| p.extension().map_or(true, |e| e != "ser" || p.to_string_lossy().contains("/burst"))), "no raw calibration frames are left");
+        assert_eq!((flat["master"].as_str(), flat["frames"].as_u64(), flat["frames_kept"].clone()), (Some(flat_png.replace("_master.png", "_master.fits").as_str()), Some(3), json!(false)));
+        assert!(flat["file"].as_str().unwrap().ends_with("_master.fits"));
+        let m = rustflare_stack::master::read(&data.join(flat_png.replace("_master.png", "_master.fits"))).unwrap();
+        assert_eq!((m.frames(), m.rejected(), m.card("IMAGETYP")), (Some(3), Some(0), Some("Master Flat")));
+        let dm = rustflare_stack::master::read(&data.join(dark_png.replace("_master.png", "_master.fits"))).unwrap();
+        assert_eq!((dm.frames(), dm.card("FLATFOR").is_some()), (Some(2), true));
+        assert_eq!(lib["keep_frames"], json!(false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// ADR 0033: the setting that keeps the frames, and an older library (frames and a picture only) next to a new master.
+    #[tokio::test]
+    async fn the_setting_keeps_the_frames_and_an_older_library_of_frames_still_lists() {
+        let (h, dir) = engine("keepframes");
+        let data = dir.join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        until(&h, 15.0, "a frame", |s| s.camera.as_ref().is_some_and(|c| c.width > 0)).await;
+        h.call(Command::StopTracking).await.unwrap();
+        assert_eq!(h.call(Command::SetKeepCalibrationFrames { enabled: true }).await.unwrap()["keep_frames"], json!(true));
+        let t0 = Instant::now();
+        loop {
+            match h.call(Command::CaptureDarks { name: None, frames: 3 }).await {
+                Ok(_) => break,
+                Err(e) if e.contains("no frame received yet") && t0.elapsed().as_secs() < 15 => tokio::time::sleep(Duration::from_millis(200)).await,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        until(&h, 60.0, "the darks", |s| s.capture.state == "idle" && s.darks.available).await;
+        let files = walk(&data);
+        let ext = |e: &str| files.iter().filter(|p| p.to_string_lossy().contains("/darks/") && p.to_string_lossy().ends_with(e)).count();
+        assert_eq!((ext(".ser"), ext("_master.fits"), ext("_master.png"), ext(".json")), (1, 1, 1, 1), "frames kept beside the master, picture and note: {files:?}");
+        // an older library: raw frames, a note and a picture, no master FITS (copied from the new one, which is then removed)
+        let ser = files.iter().find(|p| p.to_string_lossy().contains("/darks/") && p.extension().is_some_and(|e| e == "ser")).unwrap().clone();
+        let old = ser.with_file_name("dark_old.ser");
+        for (from, to) in [(ser.clone(), old.clone()), (ser.with_extension("json"), old.with_extension("json"))] {
+            std::fs::copy(from, to).unwrap();
+        }
+        let lib = h.call(Command::CalibrationLibrary).await.unwrap();
+        assert_eq!(lib["keep_frames"], json!(true));
+        let darks: Vec<&Value> = lib["files"].as_array().unwrap().iter().filter(|f| f["kind"] == "dark").collect();
+        assert_eq!(darks.len(), 2);
+        let new = darks.iter().find(|f| f["master"].is_string()).unwrap();
+        let older = darks.iter().find(|f| f["master"].is_null()).unwrap();
+        assert_eq!((new["frames"].as_u64(), new["frames_kept"].clone(), new["file"].as_str().unwrap().ends_with("_master.fits")), (Some(3), json!(true), true));
+        assert_eq!((older["frames"].as_u64(), older["frames_kept"].clone(), older["file"].as_str().unwrap().ends_with("dark_old.ser")), (Some(3), json!(true), true), "a library of frames alone works as before");
         let _ = std::fs::remove_dir_all(dir);
     }
 

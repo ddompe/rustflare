@@ -81,6 +81,18 @@ impl FlatAccumulator {
 
     pub fn count(&self) -> u32 { self.n }
 
+    pub fn size(&self) -> (u32, u32) { (self.width, self.height) }
+
+    /// The mean image in 32-bit float, not rounded: the same numbers the stacker builds from the raw frames (8-bit input is scaled by 257,
+    /// as its SER reader does). This is what the saved master holds (ADR 0033).
+    pub fn master_f32(&self) -> Result<Vec<f32>> {
+        if self.n == 0 {
+            return Err(Error::Invalid("no flat frames accumulated".into()));
+        }
+        let scale = if self.format == PixelFormat::Mono8 { 257.0 } else { 1.0 };
+        Ok(self.sum.iter().map(|s| (*s as f64 * scale / self.n as f64) as f32).collect())
+    }
+
     /// Mean image, always returned as Mono16 (8-bit input is scaled by 257).
     pub fn master(&self) -> Result<Frame> {
         if self.n == 0 {

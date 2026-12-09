@@ -6,6 +6,7 @@ pub mod disc;
 pub mod fft2;
 pub mod fits;
 pub mod image;
+pub mod master;
 pub mod multipoint;
 pub mod output;
 pub mod ser;

@@ -33,7 +33,7 @@ test('after flats the sheet offers flat darks, each flat row says whether its da
   const imaging = ((await status(page)).camera.controls as { id: string; value: number }[]).find((c) => c.id === 'exposure_us')!.value
   await prompt.getByRole('button', { name: 'Capture' }).click()
   // the sheet closes while the frames are taken: wait, then open it again
-  const flatFile = ((await status(page)).flats.name as string).replace('_master.png', '.ser')
+  const flatFile = ((await status(page)).flats.name as string).replace('_master.png', '_master.fits')
   await expect.poll(async () => ((await (await page.request.get('/api/calibration')).json()).files as { kind: string; flat_for?: string }[]).some((f) => f.kind === 'dark' && f.flat_for === flatFile), { timeout: 60_000 }).toBe(true)
   await expect.poll(async () => (await status(page)).flats.flat_dark, { timeout: 30_000 }).toMatch(/\/darks\/dark_.*_master\.png$/)
   await expect.poll(async () => (await status(page)).capture.state, { timeout: 60_000 }).toBe('idle')

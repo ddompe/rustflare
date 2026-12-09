@@ -1,5 +1,6 @@
-//! Master dark and flat frames, built here from the raw dark and flat recordings (SER) and applied to every frame before it is
-//! judged or stacked. Nothing is read from derived files such as the recorder's PNG masters: the raw frames are the product.
+//! Master dark and flat frames, applied to every frame before it is judged or stacked. A library entry is read from its saved master
+//! (`<stem>_master.fits`, 32-bit float: ADR 0033) when there is one, and otherwise built here from the raw recording (SER), as older
+//! libraries and a library that keeps its frames have them. The recorder's 16-bit PNG pictures are previews and are never read.
 
 use crate::ser::Ser;
 use std::path::Path;
@@ -18,8 +19,24 @@ pub struct Calibration {
     pub flat_dark_applied: bool,
 }
 
-/// The mean of all the frames of a raw SER recording, in float (no rounding, no intermediate file format).
+/// The mean image of a library entry: its saved master when there is one (`path` is the master FITS, or the raw recording whose master
+/// sits beside it, or a raw recording that was deleted), otherwise the mean of the raw frames.
 fn mean_of(path: &Path) -> Result<(usize, usize, Vec<f32>), String> {
+    let is_master = path.extension().map_or(false, |e| e.eq_ignore_ascii_case("fits"));
+    let master = if is_master { Some(path.to_path_buf()) } else { Some(crate::master::master_path(&crate::master::stem_of(path))).filter(|m| m.exists()) };
+    if let Some(m) = master {
+        match crate::master::read(&m) {
+            Ok(m) if m.width * m.height > 0 => return Ok((m.width, m.height, m.data)),
+            Ok(_) => {}
+            Err(e) if is_master || !path.exists() => return Err(e),
+            Err(_) => {} // a master that cannot be read: the frames are still there
+        }
+    }
+    mean_of_ser(path)
+}
+
+/// The mean of all the frames of a raw SER recording, in float (no rounding, no intermediate file format).
+pub fn mean_of_ser(path: &Path) -> Result<(usize, usize, Vec<f32>), String> {
     let ser = Ser::open(path).map_err(|e| e.to_string())?;
     let (w, h, n) = (ser.width, ser.height, ser.frames());
     if n == 0 {
@@ -126,7 +143,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn from_sidecar(recording: &Path) -> Settings {
-        let Ok(text) = std::fs::read_to_string(recording.with_extension("json")) else { return Settings::default() };
+        let Ok(text) = std::fs::read_to_string(crate::master::note_path(recording)) else { return Settings::default() };
         let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return Settings::default() };
         let num = |a: &str, b: &str| v.get(a).and_then(|c| c.get(b)).and_then(|x| x.as_f64());
         Settings { exposure_us: num("controls", "exposure_us").or_else(|| num("details", "exposure_us")), gain: num("controls", "gain").or_else(|| num("details", "gain")) }
@@ -229,9 +246,21 @@ pub fn choice_from_record(rec: &serde_json::Value, dir: &Path, from: &str) -> Ca
         let label = file.map(|f| f.rsplit('/').next().unwrap_or(f).to_string()).unwrap_or_default();
         let path = match (file, how) {
             (Some(f), "exact") => {
-                let p = dir.join(f);
+                // a raw recording that was deleted after its master was saved is read from the master
+                let p = crate::master::resolve(&dir.join(f)).unwrap_or_else(|| dir.join(f));
                 if p.exists() {
                     out.notes.push(format!("{kind}: {label} (exact match, from {from})"));
+                    Some(p)
+                } else {
+                    out.notes.push(format!("{kind}: {label} is named in {from} but is not there: not applied"));
+                    None
+                }
+            }
+            (Some(f), "temperature") if kind == "dark" => {
+                // right exposure, gain and offset, taken at another sensor temperature: applied, and said in the note
+                let p = dir.join(f);
+                if p.exists() {
+                    out.notes.push(format!("{kind}: {label} (differs in temperature only: applied, from {from})"));
                     Some(p)
                 } else {
                     out.notes.push(format!("{kind}: {label} is named in {from} but is not there: not applied"));
@@ -325,6 +354,11 @@ mod record_tests {
         assert_eq!(c.flat, None, "a nearest match is never applied");
         assert!(c.notes.iter().any(|n| n.contains("d.ser (exact match, from the recorder)")), "{:?}", c.notes);
         assert!(c.notes.iter().any(|n| n.contains("only a nearest match (differs: gain)")), "{:?}", c.notes);
+        // a dark that differs only in temperature is applied and says so; a flat with that match word is not
+        let warm = choice_from_record(&json!({ "dark": { "file": "calibration/cam/darks/d.ser", "match": "temperature", "differs": ["temperature"] }, "flat": { "file": "calibration/cam/flats/f.ser", "match": "temperature" } }), &dir, "the recorder");
+        assert_eq!(warm.dark, Some(dir.join("calibration/cam/darks/d.ser")));
+        assert_eq!(warm.flat, None);
+        assert!(warm.notes.iter().any(|n| n.contains("differs in temperature only: applied")), "{:?}", warm.notes);
         // named but gone, and nothing in the library: each says so
         let gone = choice_from_record(&json!({ "dark": { "file": "calibration/cam/darks/gone.ser", "match": "exact" }, "flat": { "file": null, "match": "none" } }), &dir, "the recorder");
         assert_eq!((gone.dark, gone.flat), (None, None));

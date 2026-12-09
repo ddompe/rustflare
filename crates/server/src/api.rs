@@ -118,6 +118,8 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/storage/eject", post(storage_eject))
         .route("/api/flats/applied", put(flats_applied))
         .route("/api/calibration", get(|s| run(s, Command::CalibrationLibrary)))
+        .route("/api/calibration/keep-frames", put(calibration_keep_frames))
+        .route("/api/calibration/masters", post(calibration_masters))
         .route("/api/guiding/params", put(guide_params))
         .route("/api/coronagraph", put(coronagraph))
         .route("/api/mount/autoflip", put(mount_autoflip))
@@ -809,6 +811,31 @@ struct FocusBody { enabled: bool, #[serde(default)] reset: bool }
 /// Focus assist: a sharpness score and its history while the user turns the focuser by hand.
 async fn focus(s: State<AppState>, Json(b): Json<FocusBody>) -> Res {
     run(s, Command::SetFocus { enabled: b.enabled, reset: b.reset }).await
+}
+
+#[derive(Deserialize)]
+struct KeepFramesBody { enabled: bool }
+/// Whether the individual frames of a new dark or flat are kept next to its master (off by default; ADR 0033).
+async fn calibration_keep_frames(s: State<AppState>, Json(b): Json<KeepFramesBody>) -> Res {
+    run(s, Command::SetKeepCalibrationFrames { enabled: b.enabled }).await
+}
+
+#[derive(Deserialize, Default)]
+struct MastersBody { dry_run: Option<bool>, remove_frames: Option<bool> }
+/// Turns the raw darks and flats of the library into float masters (ADR 0033). It only runs when asked, and only says what it would do
+/// unless `dry_run` is false; the frames are deleted only with `remove_frames`. A real run is refused while something is being recorded.
+async fn calibration_masters(State(st): State<AppState>, body: Option<Json<MastersBody>>) -> Res {
+    let b = body.map(|b| b.0).unwrap_or_default();
+    let (dry_run, remove_frames) = (b.dry_run.unwrap_or(true), b.remove_frames.unwrap_or(false));
+    if !dry_run && st.engine.status.borrow().capture.state != "idle" {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "a recording or capture is running: convert the calibration library when it has finished" }))).into_response();
+    }
+    let root = st.storage.dir();
+    match tokio::task::spawn_blocking(move || crate::calmaster::migrate(&root, dry_run, remove_frames)).await {
+        Ok(Ok(r)) => Json(serde_json::to_value(r).unwrap_or_default()).into_response(),
+        Ok(Err(e)) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
 }
 
 #[derive(Deserialize, Default)]

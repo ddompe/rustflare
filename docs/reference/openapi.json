@@ -3534,7 +3534,7 @@
   "paths": {
     "/api/calibration": {
       "get": {
-        "description": "The raw darks and flats in the open camera's library with what differs from the camera now (`files[].differs`, `matches`, `chosen`, `in_live_view`), the camera's settings (`settings`) and the dark and flat the recorder would choose (`dark`, `flat`: `file`, `match` exact, nearest or none, `differs`): the same choice it makes for every burst. `camera` is null without an open camera",
+        "description": "The darks and flats in the open camera's library with what differs from the camera now (`files[].differs`, `matches`, `chosen`, `in_live_view`), the camera's settings (`settings`) and the dark and flat the recorder would choose (`dark`, `flat`: `file`, `match` exact, nearest or none, `differs`): the same choice it makes for every burst. An entry is its saved master (`files[].master`, a 32-bit float FITS with `frames` the number of frames it is the mean of, `master_bytes`) and, when they were kept or the library is older, its raw frames (`frames_kept`, `frame_bytes`); `file` is the master when there is one, otherwise the raw recording. `keep_frames` is the setting that keeps the frames of new ones. `camera` is null without an open camera",
         "operationId": "get_api_calibration",
         "responses": {
           "200": {
@@ -3561,6 +3561,90 @@
           "read"
         ],
         "x-safety": "read"
+      }
+    },
+    "/api/calibration/keep-frames": {
+      "put": {
+        "description": "Body: `{\"enabled\"}`. A new dark or flat is saved as its master only: the frames are deleted once the master was written and read back. With `enabled` true they are kept next to it (a debugging aid; default false). Saved in the settings file and reported as `keep_frames` by `GET /api/calibration`",
+        "operationId": "put_api_calibration_keep_frames",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Calibration: keep the individual frames",
+        "tags": [
+          "settings"
+        ],
+        "x-safety": "settings"
+      }
+    },
+    "/api/calibration/masters": {
+      "post": {
+        "description": "Body: `{\"dry_run\"?, \"remove_frames\"?}`. Turns the raw darks and flats of the library (`calibration/<camera>/darks|flats/*.ser`) into float masters (`*_master.fits`, written and read back) and, only with `remove_frames` true, deletes the frames of those whose master is there and checks out. `dry_run` defaults to TRUE: nothing is written or deleted, the answer says what would happen. Returns `{dry_run, remove_frames, items: [{file, action: convert|has_master|skipped, frames, frame_bytes, master, master_bytes, remove_frames, freed, why}], converted, already_masters, skipped, frames_removed, frame_bytes, master_bytes_new, freed}` (bytes; `freed` is the frames deleted minus the masters written). A real run is refused while a recording or capture runs. It never runs by itself",
+        "operationId": "post_api_calibration_masters",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Calibration: convert the library to masters",
+        "tags": [
+          "destructive"
+        ],
+        "x-safety": "destructive"
       }
     },
     "/api/camera/binning": {

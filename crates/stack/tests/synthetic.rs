@@ -434,3 +434,72 @@ fn a_flat_dark_makes_the_stack_flatter_than_a_flat_with_its_own_dark_current_lef
     assert!(a > 3.0 * b, "without it the glow and the hot column stay in the stack: {a} vs {b}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn save_master(ser: &std::path::Path) -> std::path::PathBuf {
+    use rustflare_stack::master;
+    let (w, h, mean) = rustflare_stack::calib::mean_of_ser(ser).unwrap();
+    let m = master::master_path(&master::stem_of(ser));
+    master::write_verified(&m, w, h, &mean, &[master::int("NFRAMES", 6, "frames"), master::int("NREJECT", 0, "")]).unwrap();
+    m
+}
+
+#[test]
+fn a_saved_master_calibrates_exactly_like_the_frames_it_was_made_from_and_replaces_them() {
+    let dir = std::env::temp_dir().join(format!("rf-stack-master-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut r = Rng(21);
+    let dark: Vec<Vec<f32>> = (0..6).map(|_| (0..W * H).map(|_| 200.0 + 4.0 * r.gauss()).collect()).collect();
+    let flat: Vec<Vec<f32>> = (0..6).map(|_| (0..W * H).map(|i| 200.0 + 20000.0 * (1.0 - 0.3 * ((i % W) as f32 / W as f32)) + 20.0 * r.gauss()).collect()).collect();
+    write_ser(&dir.join("dark_a.ser"), &dark);
+    write_ser(&dir.join("flat_a.ser"), &flat);
+    let old = Calibration::load(Some(&dir.join("dark_a.ser")), Some(&dir.join("flat_a.ser"))).unwrap();
+    let (dm, fm) = (save_master(&dir.join("dark_a.ser")), save_master(&dir.join("flat_a.ser")));
+    let bits = |a: &Calibration| (a.dark.as_ref().unwrap().iter().map(|v| v.to_bits()).collect::<Vec<_>>(), a.flat.as_ref().unwrap().iter().map(|v| v.to_bits()).collect::<Vec<_>>());
+    // the master FITS named directly, the raw recording with its master beside it, and the raw recording gone: all the same numbers
+    let direct = Calibration::load(Some(&dm), Some(&fm)).unwrap();
+    assert_eq!(bits(&direct), bits(&old), "the master holds the mean the stacker built from the frames");
+    assert_eq!(bits(&Calibration::load(Some(&dir.join("dark_a.ser")), Some(&dir.join("flat_a.ser"))).unwrap()), bits(&old));
+    std::fs::remove_file(dir.join("dark_a.ser")).unwrap();
+    std::fs::remove_file(dir.join("flat_a.ser")).unwrap();
+    assert_eq!(bits(&Calibration::load(Some(&dir.join("dark_a.ser")), Some(&dir.join("flat_a.ser"))).unwrap()), bits(&old), "a recording that was deleted is read from its master");
+    // the note beside the master is the one of the entry (exposure and gain for the dark matching)
+    std::fs::write(dir.join("dark_a.json"), r#"{"controls":{"exposure_us":6767.0,"gain":71.0}}"#).unwrap();
+    assert_eq!(rustflare_stack::calib::Settings::from_sidecar(&dm).gain, Some(71.0));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn when_the_frames_and_the_master_are_both_there_the_master_is_used_and_a_library_of_frames_alone_still_works() {
+    let dir = std::env::temp_dir().join(format!("rf-stack-both-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let dark: Vec<Vec<f32>> = (0..4).map(|_| vec![300.0; W * H]).collect();
+    write_ser(&dir.join("dark_both.ser"), &dark);
+    write_ser(&dir.join("dark_old.ser"), &dark);
+    rustflare_stack::master::write_verified(&rustflare_stack::master::master_path(&dir.join("dark_both")), W, H, &vec![310.5; W * H], &[rustflare_stack::master::int("NFRAMES", 4, "")]).unwrap();
+    let both = Calibration::load(Some(&dir.join("dark_both.ser")), None).unwrap();
+    assert_eq!(both.dark.unwrap()[7], 310.5, "the master wins over the frames");
+    let old = Calibration::load(Some(&dir.join("dark_old.ser")), None).unwrap();
+    assert_eq!(old.dark.unwrap()[7], 300.0, "frames alone are averaged as before");
+    // a master that cannot be read does not lose the dark while the frames are there
+    std::fs::write(dir.join("dark_old_master.fits"), b"not a fits file").unwrap();
+    assert_eq!(Calibration::load(Some(&dir.join("dark_old.ser")), None).unwrap().dark.unwrap()[7], 300.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_catalog_finds_a_dark_whose_frames_were_deleted_after_its_master_was_saved() {
+    use rustflare_stack::calib::choice_from_record;
+    let dir = std::env::temp_dir().join(format!("rf-stack-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let lib = dir.join("calibration/cam/darks");
+    std::fs::create_dir_all(&lib).unwrap();
+    write_ser(&lib.join("dark_x.ser"), &[vec![5.0; W * H]]);
+    let m = save_master(&lib.join("dark_x.ser"));
+    std::fs::remove_file(lib.join("dark_x.ser")).unwrap();
+    let rec = serde_json::json!({ "dark": { "file": "calibration/cam/darks/dark_x.ser", "match": "exact", "differs": [] }, "flat": { "file": null, "match": "none" } });
+    let c = choice_from_record(&rec, &dir, "catalog.json");
+    assert_eq!(c.dark, Some(m));
+    let _ = std::fs::remove_dir_all(&dir);
+}
