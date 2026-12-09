@@ -19,6 +19,9 @@ use std::time::Duration;
 /// OnStep's serial default is 9600 baud; some builds (and a USB serial that ignores the rate) use 115200. The first that answers `:GVP#` is used.
 const BAUDS: [u32; 2] = [9_600, 115_200];
 const REPLY_TIMEOUT: Duration = Duration::from_millis(1_500);
+/// Many OnStep boards (a Mega, a Teensy, an ESP32 behind a USB-serial chip) reset when the port is opened and need a moment to boot before
+/// they answer; the first command is sent after this.
+const BOOT_WAIT: Duration = Duration::from_millis(1_500);
 /// The longest a guide pulse is asked for; the engine re-issues, so this is only a safety bound.
 const GUIDE_PULSE_MS: u32 = 2_500;
 
@@ -83,6 +86,7 @@ impl OnStep<Box<dyn serialport::SerialPort>> {
                 .timeout(REPLY_TIMEOUT)
                 .open()
                 .map_err(|e| Error::Mount(format!("opening {device}: {e}")))?;
+            std::thread::sleep(BOOT_WAIT);
             match OnStep::new(port, device) {
                 Ok(m) => return Ok(m),
                 Err(e) => last = e.to_string(),
@@ -95,7 +99,8 @@ impl OnStep<Box<dyn serialport::SerialPort>> {
 /// Asks a serial port whether an OnStep controller is behind it (read-only: `:GVP#`, at 9600 and then 115200 baud). Returns "OnStep" and its version.
 pub fn probe(device: &str) -> Option<String> {
     for baud in BAUDS {
-        let mut port = serialport::new(device, baud).timeout(Duration::from_millis(500)).open().ok()?;
+        let mut port = serialport::new(device, baud).timeout(REPLY_TIMEOUT).open().ok()?;
+        std::thread::sleep(BOOT_WAIT);
         if let Ok(r) = send(&mut port, ":GVP#", Reply::Hash) {
             if is_onstep(&String::from_utf8_lossy(&r)) {
                 let v = send(&mut port, ":GVN#", Reply::Hash).ok().map(|v| String::from_utf8_lossy(&v).trim().to_string()).unwrap_or_default();
