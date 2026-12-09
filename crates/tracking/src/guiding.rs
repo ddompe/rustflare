@@ -167,6 +167,10 @@ pub struct Guider {
     last_sent: bool,
     growing: u32,
     diverged: bool,
+    /// Second divergence rule (a wrong orientation seen early, issue #304): the averaged offsets at the last judgements, each reached after
+    /// pulses were sent for the one before it (the list starts again at any judgement that sent nothing, and when the target moves).
+    trend: VecDeque<(Instant, f64)>,
+    trend_target: Vec2,
     /// The caller does not want a pulse started now (frames are being recorded): the guider keeps collecting and averaging, so
     /// `filtered_error` stays current, but `judge` sends nothing and changes nothing else. See `set_hold`.
     hold: bool,
@@ -176,10 +180,18 @@ pub struct Guider {
 
 /// Judgements in a row with a growing offset after pulses that mean the guider is making it worse.
 const DIVERGE_AFTER: u32 = 3;
+/// The same watchdog also stops a steady growth that is slower to show in judgements (lane recordings judge once per burst, 20 to 30 s apart): the
+/// offset is this many pixels larger than at the oldest judgement in the last `TREND_WINDOW`, never falling by more than `TREND_STEP_SLACK_PX`
+/// from one judgement to the next, with at least `TREND_MIN_CORRECTIONS` corrections sent in between. The live case (issue #304) grew 74 to 107 px
+/// in 50 s; seeing is a few pixels and a planet's wander is corrected as it comes, so neither does this twice in a row.
+pub const TREND_GROWTH_PX: f64 = 25.0;
+pub const TREND_WINDOW: Duration = Duration::from_secs(90);
+pub const TREND_MIN_CORRECTIONS: usize = 2;
+const TREND_STEP_SLACK_PX: f64 = 3.0;
 
 impl Guider {
     pub fn new(target: Vec2, cal: Calibration, params: GuideParams) -> Guider {
-        Guider { target, cal, params, samples: VecDeque::new(), pending: VecDeque::new(), pulse_end: None, judge_after: None, filtered_error: None, quick: false, applied: Vec2::default(), sparse: false, drift: None, last_judge: None, pending_offset: None, last_offset_len: None, integral: Vec2::default(), last_sent: false, growing: 0, diverged: false, hold: false, budget: None }
+        Guider { target, cal, params, samples: VecDeque::new(), pending: VecDeque::new(), pulse_end: None, judge_after: None, filtered_error: None, quick: false, applied: Vec2::default(), sparse: false, drift: None, last_judge: None, pending_offset: None, last_offset_len: None, integral: Vec2::default(), last_sent: false, growing: 0, diverged: false, trend: VecDeque::new(), trend_target: target, hold: false, budget: None }
     }
 
     /// The error kept growing after corrections, three judgements in a row: the guider should stop, the mount is not doing what the calibration says.
@@ -295,6 +307,15 @@ impl Guider {
             if self.growing >= DIVERGE_AFTER && len > 3.0 * self.params.deadband_px { self.diverged = true; }
         } else {
             self.growing = 0;
+        }
+        // trend rule: steady growth over a few corrections, whatever the per-judgement ratio
+        if !self.last_sent || (self.target - self.trend_target).len() > 0.5 { self.trend.clear(); }
+        self.trend_target = self.target;
+        self.trend.push_back((now, len));
+        while self.trend.front().is_some_and(|(t, _)| now.duration_since(*t) > TREND_WINDOW) { self.trend.pop_front(); }
+        if let Some(&(_, first)) = self.trend.front() {
+            let steady = self.trend.iter().zip(self.trend.iter().skip(1)).all(|(a, b)| b.1 >= a.1 - TREND_STEP_SLACK_PX);
+            if self.trend.len() > TREND_MIN_CORRECTIONS && steady && len - first > TREND_GROWTH_PX && len > 3.0 * self.params.deadband_px { self.diverged = true; }
         }
         self.last_offset_len = Some(len);
         self.last_sent = false;
@@ -1007,6 +1028,62 @@ mod tests {
             found = g.diverged();
         }
         assert!(found, "reversed axes were not noticed");
+    }
+
+    /// Issue #304: lane recordings judge once per burst. A mount that moves the wrong way (a calibration of the other side of the pier) is stopped
+    /// within `TREND_WINDOW` plus one judgement of the first wrong correction, well before the Sun leaves the frame, and a healthy guider is not.
+    #[test]
+    fn a_wrong_orientation_is_stopped_early_in_burst_guiding_and_a_healthy_burst_guider_is_not() {
+        fn run_bursts(w: &mut World, g: &mut Guider, secs: f64, stop_on_diverged: bool) -> Option<(f64, f64)> {
+            let start = w.elapsed();
+            let mut i = 0u32;
+            while w.elapsed() - start < secs {
+                let phase = i % 250; // a burst of 1 s every 25 s
+                if phase < 10 {
+                    let m = w.measured();
+                    if let Some(c) = g.step(w.now, m) { w.issue(c); }
+                } else {
+                    if phase == 10 { if let Some(c) = g.judge_now(w.now) { w.issue(c); } }
+                    if let Some(c) = g.tick(w.now) { w.issue(c); }
+                }
+                w.tick();
+                i += 1;
+                if stop_on_diverged && g.diverged() { return Some((w.elapsed() - start, (w.pos - g.target).len())); }
+            }
+            None
+        }
+        let mut w = World::new(TRACKING_DRIFT, 3.5);
+        let cal = calibrate(&mut w);
+        let mut g = Guider::new(w.pos, cal, GuideParams::default());
+        g.set_sparse(true);
+        g.set_drift(Some(TRACKING_DRIFT));
+        assert!(run_bursts(&mut w, &mut g, 900.0, true).is_none(), "a healthy burst guider was flagged");
+        // the flip turned the picture over and the old calibration was restored: both directions are reversed, 74 px off to begin with
+        let (p, q) = axis_dirs();
+        w.axes = Some((p * -1.0, q * -1.0));
+        w.drift = Vec2::default();
+        g.set_drift(None);
+        w.pos = g.target + Vec2::new(52.0, 52.0);
+        let (secs, err) = run_bursts(&mut w, &mut g, 600.0, true).expect("a wrong orientation was not noticed");
+        assert!(secs <= 120.0, "stopped after {secs:.0} s");
+        assert!(err < 150.0, "the Sun was {err:.0} px away when it stopped");
+    }
+
+    /// A planet that wanders (periodic error, seeing) while guided with the planet tuning is not flagged by the trend rule.
+    #[test]
+    fn a_wandering_planet_does_not_trip_the_trend_rule() {
+        let mut w = World::new(Vec2::default(), 1.7);
+        w.wander = Some((Vec2::new(0.8, 0.6), 12.0, 240.0));
+        let cal = calibrate(&mut w);
+        let mut g = Guider::new(w.pos, cal, GuideParams::default().planet());
+        g.set_sparse(true);
+        for i in 0..18000u32 {
+            let phase = i % 250;
+            if phase < 10 { let m = w.measured(); if let Some(c) = g.step(w.now, m) { w.issue(c); } }
+            else { if phase == 10 { if let Some(c) = g.judge_now(w.now) { w.issue(c); } } if let Some(c) = g.tick(w.now) { w.issue(c); } }
+            w.tick();
+            assert!(!g.diverged(), "flagged at {:.0} s", w.elapsed());
+        }
     }
 
     #[test]

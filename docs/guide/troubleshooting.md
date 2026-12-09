@@ -58,9 +58,9 @@ A ZWO EAF is found by itself when it is plugged in; the Focus tab says *No focus
 
 Brief losses (under 2 seconds) are ignored. Longer ones show in the status bar; guiding goes on from the measured drift if it can, and resumes by itself. If the Sun really moved a long way and came back, read the mount log: see [Debugging and logs](../reference/debugging.md#reading-them).
 
-### Guiding stopped: "the error grew after three corrections in a row"
+### Guiding stopped: "the error kept growing after the corrections"
 
-The guider noticed that each correction made the offset larger, three times running, so the mount is not moving the way the calibration says. The usual causes are a meridian flip (the picture turns over by about 180 degrees: calibrate again), a calibration restored from the other side of the pier, or a calibration made on a bad measurement (cloud, a shadow). Press **Calibrate**, then **Hold position** again. Seeing and ordinary drift never trigger this.
+The guider noticed that the corrections made the offset larger: three judgements in a row each larger than the one before, or (the faster rule, for recordings that are judged once per burst) a steady growth of more than 25 px over two or more corrections within 90 seconds, with the target not moved in between. So the mount is not moving the way the calibration says. The usual causes are a meridian flip (the picture turns over by about 180 degrees: calibrate again), a calibration restored from the other side of the pier (the app turns a saved calibration over, or refuses it, but cannot know about a flip done by hand while it was off), or a calibration made on a bad measurement (cloud, a shadow). Press **Calibrate**, then **Hold position** again. Seeing and ordinary drift never trigger this.
 
 ### The mount stopped tracking past the meridian
 
