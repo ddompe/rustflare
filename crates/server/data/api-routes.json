@@ -486,8 +486,22 @@
   "method": "POST",
   "path": "/api/capture/resume",
   "tag": "session",
-  "summary": "Starts the paused recording again (files named …-resumed)",
-  "description": "starts the paused recording again (files named `…-resumed`)"
+  "summary": "Starts the paused recording again, same name, numbering carried on",
+  "description": "starts the paused recording again: the same name (no suffix), the burst counter carried on after the burst that was cut off, and each burst's `.json` note says `resumed_after: \"pause\"` and `gap_s`"
+ },
+ {
+  "method": "PUT",
+  "path": "/api/capture/auto-resume",
+  "tag": "settings",
+  "summary": "Sets whether an interrupted sequence resumes by itself (default on) and how old its plan may be",
+  "description": "Persistent sequences (issue #299). Body: `{\"enabled\"?, \"window_min\"?}`: whether a sequence cut off by a camera drop or an app restart starts again by itself, and how many minutes after its last sign of life it still may (1 to 240, default 15). The plan is kept on the app's own disk (`sequence.plan` next to the settings file), cleared by Stop, the end of the sequence and a cancel. State in `status.capture`: `plan`, `resumes` (in the last hour, at most 6), `last_resume`, `resume_pending`, `auto_resume`"
+ },
+ {
+  "method": "POST",
+  "path": "/api/capture/resume-pending/cancel",
+  "tag": "session",
+  "summary": "Cancels a resume that is pending (Resuming in N s) and forgets the plan",
+  "description": "cancels a sequence that is waiting to start again by itself after a camera drop or an app restart (`status.capture.resume_pending`) and forgets its plan; an error when none is pending"
  },
  {
   "method": "GET",
