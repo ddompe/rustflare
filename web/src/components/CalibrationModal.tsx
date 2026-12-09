@@ -13,7 +13,7 @@ interface LibraryFile {
   settings: { exposure_us: number | null; gain: number | null; setup: string | null }
   /** A flat: the exposure it was taken at (its settings carry the imaging exposure restored afterwards) and the dark that goes with it. */
   flat_exposure_us?: number | null
-  flat_dark?: { file: string | null; match: 'exact' | 'nearest' | 'none'; differs: string[] } | null
+  flat_dark?: { file: string | null; match: 'exact' | 'temperature' | 'nearest' | 'none'; differs: string[] } | null
   /** A dark taken for one flat (its .ser). */
   flat_for?: string | null
   differs: string[]
@@ -21,7 +21,7 @@ interface LibraryFile {
   chosen: boolean
   in_live_view: boolean
 }
-interface Pick { file: string | null; match: 'exact' | 'nearest' | 'none'; differs: string[] }
+interface Pick { file: string | null; match: 'exact' | 'temperature' | 'nearest' | 'none'; differs: string[] }
 export interface Library { camera: string | null; dark: Pick | null; flat: Pick | null; files: LibraryFile[] }
 
 /** The camera's calibration library with what differs from the camera now (`GET /calibration`: the matcher the recorder uses). */
@@ -71,10 +71,10 @@ function Rows({ kind, lib }: { kind: 'dark' | 'flat'; lib: Library | null }) {
   return (
     <div>
       <div className="cal-auto" role="status">
-        <b>Automatic: best match</b>
+        <b>{kind === 'flat' ? 'Automatic: newest flat that fits' : 'Automatic: best match'}</b>
         <div className="hint-text">
           {!lib ? 'Reading the library…'
-            : pick?.file ? <>The recorder uses <b>{baseName(pick.file)}</b>{pick.match === 'exact' ? ' (settings match)' : ` (nearest: differs in ${pick.differs.join(', ')}, so it is not applied to stacks)`}.</>
+            : pick?.file ? <>The recorder uses <b>{baseName(pick.file)}</b>{pick.match === 'exact' ? ' (settings match)' : pick.match === 'temperature' ? ' (taken at another sensor temperature: still applied)' : ` (nearest: differs in ${pick.differs.join(', ')}, so it is not applied to stacks)`}.</>
             : <>No {word} in this camera's library yet. Recordings are stacked without one.</>}
         </div>
       </div>
@@ -85,7 +85,7 @@ function Rows({ kind, lib }: { kind: 'dark' | 'flat'; lib: Library | null }) {
               <div className="setup-row-head">
                 <b>{baseName(f.file)}</b>
                 <span className={`tag ${f.matches ? 'ok' : 'warn'}`}>{f.matches ? 'Matches' : `Differs: ${f.differs.join(', ')}`}</span>
-                {f.chosen && <span className="tag">Automatic pick</span>}
+                {f.chosen && <span className="tag">{kind === 'flat' ? 'Newest that fits' : 'Automatic pick'}</span>}
                 {f.in_live_view && <span className="tag">In the live view</span>}
                 {kind === 'dark' && f.flat_for && <span className="tag">Flat dark</span>}
               </div>
