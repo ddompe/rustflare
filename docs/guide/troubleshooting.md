@@ -118,6 +118,18 @@ What to do, in this order:
 
 On the maintainer's Pi 5, a 5.1 V / 5 A adapter with `usb_max_current_enable=1` ended camera drops that had happened every 2 to 23 minutes (an hour and more without one afterwards); it is one rig, so treat it as an example and not as a guarantee.
 
+### A small x86 computer, a laptop or a virtual machine: the camera is not found, or drops off
+
+Check these first (More > Send diagnostics collects them for you; `usb.txt` and `system.txt`):
+
+1. **Is the camera on the bus at all?** `lsusb` (package `usbutils`, installed with RustFlare) lists it: a ZWO camera as `03c3:`, a Player One as `a0a0:`. Not listed: another cable, another port (a USB 3 port directly on the computer, not a hub or a front-panel extension), and for a virtual machine pass the USB device through to it.
+2. **At USB 3 speed?** `lsusb -t` should say `5000M` for a USB 3 camera. `480M` means it fell back to USB 2 (cable, port or hub).
+3. **USB autosuspend.** Many Linux computers let the kernel switch idle USB devices off to save power, and a camera that is powered down drops off the bus. `system.txt` lists `usbcore.autosuspend` (`-1` is off; the default is 2 seconds) and, for each device, `control=on` (never suspended) or `control=auto`. For one camera: `echo on | sudo tee /sys/bus/usb/devices/<id>/power/control`, where `<id>` is the device's name in that list (for example `1-2`). For all devices, after a backup of `/etc/default/grub`, add `usbcore.autosuspend=-1` to `GRUB_CMDLINE_LINUX_DEFAULT`, run `sudo update-grub` and reboot: it affects every USB device of the computer, and is the usual fix for a camera that disappears after a few minutes of idle.
+4. **The controller.** `system.txt` names the USB controller chip. Some controllers or hubs misbehave under a camera's full speed: another port (they are often on different controllers), or a powered USB 3 hub, are the things to try. A BIOS option called *USB power saving* or *ErP* can switch ports off too.
+5. **A laptop on battery** may limit USB power: try it on mains.
+
+The kernel's `dmesg.txt` shows a camera that resets (`USB disconnect`, then `new SuperSpeed USB device` a second later) and any `xhci` messages.
+
 ## The drive was pulled without ejecting
 
 Pulling the USB drive during a recording stops the recording cleanly and keeps what was already written (the SER header is updated every 50 frames, so the file opens; `scripts/ser-repair.py` repairs a file that was cut earlier). The frames still in memory are lost, and the app says so until you dismiss it. Afterwards More > Storage names the problem in words:

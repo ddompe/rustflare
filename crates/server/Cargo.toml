@@ -54,9 +54,9 @@ license-file = ["../../LICENSE", "0"]
 extended-description = "Headless web-controlled solar and planetary imaging for a Raspberry Pi or an x86-64 Linux computer: Player One and ZWO cameras, ZWO, iOptron, OnStep and Sky-Watcher mounts, tracking, guiding, flats."
 section = "science"
 priority = "optional"
-depends = "libc6 (>= 2.35), libusb-1.0-0, python3, curl, ca-certificates"
-# libasi (ZWO cameras and the EAF) is in Debian non-free and Ubuntu multiverse; bluez is for a Bluetooth mount; avahi-daemon gives the <name>.local address; astrometry.net is the plate solver (its index files are downloaded from More, Plate solving)
-recommends = "libasi, bluez, avahi-daemon, astrometry.net"
+depends = "libc6 (>= 2.35), libusb-1.0-0, usbutils, python3, curl, ca-certificates"
+# usbutils (lsusb: the first thing a camera that is not found needs) and pciutils (lspci: which USB controller) are read by rustflare-diag; libasi (ZWO cameras and the EAF) is in Debian non-free and Ubuntu multiverse; bluez is for a Bluetooth mount; avahi-daemon gives the <name>.local address; astrometry.net is the plate solver (its index files are downloaded from More, Plate solving)
+recommends = "libasi, bluez, avahi-daemon, astrometry.net, pciutils"
 maintainer-scripts = "../../packaging/"
 conf-files = ["/etc/default/rustflare"]
 assets = [
