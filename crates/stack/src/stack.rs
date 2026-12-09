@@ -101,6 +101,8 @@ pub struct Report {
     pub stack_seconds: f64,
     pub flat_applied: bool,
     pub dark_applied: bool,
+    /// The flat had its own dark (taken at the flat's exposure) taken off before it was normalised.
+    pub flat_dark_applied: bool,
 }
 
 pub struct Stacked {
@@ -595,6 +597,7 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
         stack_seconds: t1.elapsed().as_secs_f64(),
         flat_applied: cal.flat.is_some(),
         dark_applied: cal.dark.is_some(),
+        flat_dark_applied: cal.flat.is_some() && cal.flat_dark_applied,
     };
     Ok(Stacked { width: w, height: h, data, report, disc: None })
 }

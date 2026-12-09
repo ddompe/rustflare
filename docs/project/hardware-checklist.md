@@ -55,6 +55,7 @@ Open: the Sun slid about 330 px along the secondary (Dec) axis three times, roug
 |---|---|---|
 | #66, #70 | Safe eject | More > Storage > *Eject drive safely* while idle ("Safe to remove"); try it while recording (refused); replug the stick, storage re-detects it |
 | #57 | USB mount recovery | With the mount on USB: `echo 1-2 \| sudo tee /sys/bus/usb/drivers/usb/unbind` then `bind`; the banner clears and tracking state is read back within ~10 s |
+| #289 | Flat darks | Real flats on the dim diffuser (seconds), cap on, then *Take flat darks (cap on)...* in Camera > Flats and darks: the exposure goes to the flat's own and comes back, 20 frames, a `dark_..._flatdark` master in `calibration/<camera>/darks/` whose note has `details.flat_for`; the flat row says *Flat dark: matches*; the live view flattens without the glow; stack a recording: FITS `FLATDARK = T` and the fixed pattern that moved with the Sun is gone. Simulator only so far |
 | #68 | Flats | Diffuser on, Record > Flats > *Start flats...*: exposure converges to ~50 %, master flat written, the live view evens out, overlay shows *Flat: applied*; restart the service, it is remembered |
 | #59 | Guider on a real sky | Calibrate, *Hold position* for 20+ minutes; no oscillation, few pulses per minute; try the Track > *Guiding settings* |
 | #3 | Tracking on real H-alpha | limb tracker finds the partial disc; radius matches Optics |

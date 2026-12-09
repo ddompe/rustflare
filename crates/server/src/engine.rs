@@ -264,6 +264,8 @@ pub enum Command {
     CaptureProminence { name: Option<String>, factor: f64 },
     /// Master dark from `frames` frames at the current exposure and gain.
     CaptureDarks { name: Option<String>, frames: u32 },
+    /// Master dark at a flat's own exposure, gain and offset (cap on), linked to that flat (default: the flat in the live view).
+    CaptureFlatDarks { flat: Option<String>, frames: u32 },
     SetDarkApplied { enabled: bool },
     /// Prominence view: mask the Sun's disc in the live view (display only).
     SetCoronagraph { enabled: bool, scale: f64 },
@@ -458,6 +460,10 @@ struct Darks {
     skip: u32,
     /// The raw dark frames, kept next to the master so any stacker can build its own (raw data is the product).
     raw: Option<SerWriter>,
+    /// A flat dark: the flat (its `.ser`, relative to the storage folder) it was taken for.
+    flat_for: Option<String>,
+    /// The exposure to put back when this ends (a flat dark is taken at the flat's exposure, not the imaging one).
+    restore_exposure: Option<f64>,
 }
 
 /// Two-exposure prominence capture: the disc at the current exposure, then a much longer one.
@@ -1199,13 +1205,27 @@ fn load_pause_guide(storage: &Storage) -> bool {
 }
 
 /// Loads a master flat from the storage folder (`rel` relative to it) and installs it.
-fn load_flat(storage: &Storage, flat: &rustflare_capture::SharedFlat, rel: &str, enabled: bool) -> Result<(), String> {
+/// `flat_dark` is the master picture of the dark taken at the flat's own exposure (see `Engine::flat_dark_png_for`); it is taken off the flat
+/// first, and a flat dark that cannot be read is left out (the flat still loads, without it).
+fn load_flat(storage: &Storage, flat: &rustflare_capture::SharedFlat, rel: &str, enabled: bool, flat_dark: Option<&str>) -> Result<(), String> {
     let m = crate::files::resolve(&storage.dir(), rel).and_then(|p| read_png(&p).map_err(|e| e.to_string()))?;
-    let ff = rustflare_capture::FlatField::from_master(&m).map_err(|e| e.to_string())?;
+    let fd = flat_dark.and_then(|n| {
+        let r = crate::files::resolve(&storage.dir(), n).and_then(|p| read_png(&p).map_err(|e| e.to_string())).and_then(|f| rustflare_capture::DarkFrame::from_master(&f).map_err(|e| e.to_string()));
+        r.map_err(|e| log::warn!("flat dark {n} not used: {e}")).ok().map(|d| (n.to_string(), d))
+    });
+    let (ff, used) = match rustflare_capture::FlatField::from_master_with_dark(&m, fd.as_ref().map(|(_, d)| d)) {
+        Ok(ff) => (ff, fd.map(|(n, _)| n)),
+        Err(e) if fd.is_some() => {
+            log::warn!("flat dark not used for {rel}: {e}");
+            (rustflare_capture::FlatField::from_master(&m).map_err(|e| e.to_string())?, None)
+        }
+        Err(e) => return Err(e.to_string()),
+    };
     let mut s = flat.lock().unwrap();
     s.field = Some(std::sync::Arc::new(ff));
     s.enabled = enabled;
     s.name = Some(rel.to_string());
+    s.flat_dark_name = used;
     Ok(())
 }
 
@@ -1993,7 +2013,7 @@ impl Engine {
                 _ => Vec::new(),
             };
             self.status.darks = DarksStatus { available: s.dark.is_some(), applied: s.dark_enabled && s.dark.is_some(), name: s.dark_name.clone(), exposure_us: s.dark_exposure_us, gain: s.dark_gain, matches_camera: dark_differs.is_empty(), differs: dark_differs, load_error: self.pending_cal.iter().find(|p| p.kind == "dark").map(|p| p.why.clone()) };
-            self.status.flats = FlatsStatus { available: s.field.is_some(), applied: s.enabled && s.field.is_some(), name: s.name.clone(), differs: flat_differs, load_error: self.pending_cal.iter().find(|p| p.kind == "flat").map(|p| p.why.clone()) };
+            self.status.flats = FlatsStatus { available: s.field.is_some(), applied: s.enabled && s.field.is_some(), name: s.name.clone(), differs: flat_differs, flat_dark: s.flat_dark_name.clone(), load_error: self.pending_cal.iter().find(|p| p.kind == "flat").map(|p| p.why.clone()) };
         }
         let gp = self.guide_params;
         self.status.guide_params = GuideParamsStatus { window_s: gp.window.as_secs_f64(), deadband_px: gp.deadband_px, gain: gp.gain, speed: gp.speed, fast_speed: gp.fast_speed, fast_above_px: gp.fast_above_px, pause_while_recording: self.pause_guide_while_recording };
@@ -2665,7 +2685,7 @@ impl Engine {
                 let mut done: std::collections::HashMap<String, String> = Default::default();
                 if let Some(recs) = cat.get_mut("recordings").and_then(|r| r.as_array_mut()) {
                     for rec in recs {
-                        for kind in ["dark", "flat"] {
+                        for kind in ["dark", "flat", "flat_dark"] {
                             let Some(entry) = rec.get_mut(kind) else { continue };
                             let Some(file) = entry.get("file").and_then(|f| f.as_str()).map(String::from) else { continue };
                             if file.starts_with("calibration/") && !file.starts_with("../") {
@@ -3204,9 +3224,43 @@ impl Engine {
                 let (w, h) = (cam.width, cam.height);
                 let exposure_us = self.exposure();
                 self.stop_guiding_quietly();
-                self.job = Job::Darks(Box::new(Darks { stem: self.new_stem("dark", name.as_deref()), frames, acc: FlatAccumulator::new(w, h, fmt), exposure_us, gain, skip: 2, raw: None }));
+                self.job = Job::Darks(Box::new(Darks { stem: self.new_stem("dark", name.as_deref()), frames, acc: FlatAccumulator::new(w, h, fmt), exposure_us, gain, skip: 2, raw: None, flat_for: None, restore_exposure: None }));
                 self.set_capture("flats", "dark frames: keep the cap on", Some(frames));
                 Ok(json!({}))
+            }
+            Command::CaptureFlatDarks { flat, frames } => {
+                self.require_capture_ready()?;
+                if !(1..=500).contains(&frames) {
+                    return Err("flat dark frame count must be 1 to 500".into());
+                }
+                let cam = self.status.camera.as_ref().ok_or("no camera open")?;
+                if cam.width == 0 {
+                    return Err("no frame received yet".into());
+                }
+                let fmt = if cam.bits > 8 { rustflare_core::PixelFormat::Mono16 } else { rustflare_core::PixelFormat::Mono8 };
+                let (w, h) = (cam.width, cam.height);
+                let now = self.cal_key().ok_or("no camera open")?;
+                let want = flat.or_else(|| self.flat.lock().unwrap().name.clone()).ok_or("no flat to take flat darks for: take flats first, or name one")?;
+                // a flat is named by its raw recording (.ser) or by its master picture
+                let ser = match want.strip_suffix("_master.png") { Some(stem) => format!("{stem}.ser"), None => want.clone() };
+                let lib = self.scan_library();
+                let f = lib.iter().find(|f| f.kind == crate::calkey::Kind::Flat && f.rel == ser && f.key.camera == now.camera).ok_or_else(|| format!("{want} is not a flat of this camera's library"))?;
+                let used = f.flat_exposure_us.ok_or("that flat's note does not say the exposure it was taken at (flats from before the notes carried it): take the flat again")?;
+                let mut taken = f.key.clone();
+                taken.exposure_us = Some(used);
+                // the flat dark must share everything the flat's own dark current depends on except the exposure, which is set here
+                let differs: Vec<&str> = crate::calkey::differences(&taken, &now, crate::calkey::Kind::Dark).into_iter().filter(|d| !matches!(*d, "exposure" | "temperature")).collect();
+                if !differs.is_empty() {
+                    return Err(format!("the camera's {} differ from the flat's: set them back to what the flat was taken with (gain {:?}, offset {:?})", differs.join(", "), taken.gain.map(|g| g.round()), taken.offset.map(|o| o.round())));
+                }
+                let (gain, original) = (now.gain.unwrap_or(0.0), self.exposure());
+                let flat_rel = f.rel.clone();
+                self.stop_guiding_quietly();
+                self.set_exposure(used);
+                let exposure_us = self.exposure();
+                self.job = Job::Darks(Box::new(Darks { stem: self.new_stem("dark", Some("flatdark")), frames, acc: FlatAccumulator::new(w, h, fmt), exposure_us, gain, skip: 2, raw: None, flat_for: Some(flat_rel), restore_exposure: Some(original) }));
+                self.set_capture("flats", "flat dark frames: keep the cap on", Some(frames));
+                Ok(json!({ "exposure_us": exposure_us }))
             }
             Command::SetDarkApplied { enabled } => {
                 {
@@ -5775,7 +5829,11 @@ impl Engine {
                     }
                     let Some(note) = std::fs::read(p.with_extension("json")).ok().and_then(|b| serde_json::from_slice::<Value>(&b).ok()) else { continue };
                     let Some(key) = crate::calkey::read_from_note(&note) else { continue };
-                    out.push(crate::catalog::LibFile { rel: rel(&root, &p), kind, key, size: e.metadata().map_or(0, |m| m.len()), written: note.get("written_utc").and_then(|v| v.as_str()).unwrap_or("").to_string() });
+                    // a flat's key holds the exposure RESTORED after it; the one it was taken at is in the details. A flat dark names its flat there.
+                    let detail = |k: &str| note.get("details").and_then(|d| d.get(k)).cloned();
+                    let flat_exposure_us = if kind == crate::calkey::Kind::Flat { detail("exposure_us").and_then(|v| v.as_f64()).or_else(|| note.get("exposure_us").and_then(|v| v.as_f64())) } else { None };
+                    let flat_for = if kind == crate::calkey::Kind::Dark { detail("flat_for").and_then(|v| v.as_str().map(String::from)) } else { None };
+                    out.push(crate::catalog::LibFile { rel: rel(&root, &p), kind, key, size: e.metadata().map_or(0, |m| m.len()), written: note.get("written_utc").and_then(|v| v.as_str()).unwrap_or("").to_string(), flat_exposure_us, flat_for });
                 }
             }
         }
@@ -5921,7 +5979,11 @@ impl Engine {
         match job {
             Job::Idle | Job::Single { .. } => {}
             Job::Prominence(p) => self.set_exposure(p.original_exposure), // never leave the long exposure on the camera
-            Job::Darks(_) => {}
+            Job::Darks(d) => {
+                if let Some(e) = d.restore_exposure {
+                    self.set_exposure(e);
+                }
+            }
             Job::Capture(job) => {
                 self.restore_lanes(&job);
                 let CaptureJob { sink, sink_no, phase, kind, name, burst_no, .. } = *job;
@@ -6386,7 +6448,18 @@ impl Engine {
         }
     }
 
-    fn step_darks(&mut self, mut d: Box<Darks>, frame: Frame) -> Job {
+    fn step_darks(&mut self, d: Box<Darks>, frame: Frame) -> Job {
+        let restore = d.restore_exposure;
+        let job = self.step_darks_inner(d, frame);
+        if matches!(job, Job::Idle) {
+            if let Some(e) = restore {
+                self.set_exposure(e); // a flat dark was taken at the flat's exposure
+            }
+        }
+        job
+    }
+
+    fn step_darks_inner(&mut self, mut d: Box<Darks>, frame: Frame) -> Job {
         if d.skip > 0 {
             d.skip -= 1;
             return Job::Darks(d);
@@ -6425,17 +6498,21 @@ impl Engine {
                 let rel_png = rel(&self.data_dir(), &master);
                 match rustflare_capture::DarkFrame::from_master(&m) {
                     Ok(df) => {
-                        {
-                            let mut st = self.flat.lock().unwrap();
-                            st.dark = Some(std::sync::Arc::new(df));
-                            st.dark_enabled = true;
-                            st.dark_name = Some(rel_png.clone());
-                            st.dark_exposure_us = Some(d.exposure_us);
-                            st.dark_gain = Some(d.gain);
+                        // a flat dark is at the flat's exposure: it would be wrong for the imaging frames, so it does not become the live dark
+                        if d.flat_for.is_none() {
+                            {
+                                let mut st = self.flat.lock().unwrap();
+                                st.dark = Some(std::sync::Arc::new(df));
+                                st.dark_enabled = true;
+                                st.dark_name = Some(rel_png.clone());
+                                st.dark_exposure_us = Some(d.exposure_us);
+                                st.dark_gain = Some(d.gain);
+                            }
+                            self.save_flat_choice();
                         }
-                        self.save_flat_choice();
-                        let sc = self.sidecar("darks", json!({ "frames": d.frames, "exposure_us": d.exposure_us, "gain": d.gain, "master": rel_png, "calibration_key": self.cal_key() }));
+                        let sc = self.sidecar("darks", json!({ "frames": d.frames, "exposure_us": d.exposure_us, "gain": d.gain, "master": rel_png, "calibration_key": self.cal_key(), "flat_for": d.flat_for }));
                         self.write_sidecar(&d.stem, &sc);
+                        self.refresh_flat_dark(); // the live flat uses it from now on
                         self.finish_capture(Some(rel_png), "saved");
                     }
                     Err(e) => {
@@ -6543,7 +6620,8 @@ impl Engine {
         }
         let mut not_restored = vec![];
         if let Some(rel) = &setup.flat {
-            let blocked = if matches!(self.job, Job::Flats(_)) { Err("flats are being captured".to_string()) } else { load_flat(&self.storage, &self.flat, rel, true) };
+            let fd = self.flat_dark_png_for(rel);
+            let blocked = if matches!(self.job, Job::Flats(_)) { Err("flats are being captured".to_string()) } else { load_flat(&self.storage, &self.flat, rel, true, fd.as_deref()) };
             if let Err(e) = blocked {
                 not_restored.push(json!({ "what": "flat", "name": rel, "reason": e }));
             }
@@ -6605,8 +6683,14 @@ impl Engine {
                 let master = f.rel.strip_suffix(".ser").map(|s| format!("{s}_master.png"));
                 let in_live_view = master.as_ref().is_some_and(|m| live.0.as_ref() == Some(m) || live.1.as_ref() == Some(m));
                 let frames = rustflare_stack::ser::Ser::open(&root.join(&f.rel)).map(|s| s.frames()).ok();
+                // a flat: the dark that goes with it (taken at its own exposure); a dark: the flat it was taken for
+                let flat_dark = (f.kind == crate::calkey::Kind::Flat).then(|| {
+                    let c = crate::catalog::choose_flat_dark(&lib, f);
+                    json!({ "file": c.file, "match": c.quality, "differs": c.differs })
+                });
                 json!({
                     "file": f.rel, "kind": if f.kind == crate::calkey::Kind::Dark { "dark" } else { "flat" }, "written_utc": f.written, "frames": frames,
+                    "flat_exposure_us": f.flat_exposure_us, "flat_for": f.flat_for, "flat_dark": flat_dark,
                     "settings": f.key, "differs": differs, "matches": differs.is_empty(), "in_live_view": in_live_view,
                     "chosen": dark["file"] == json!(f.rel) || flat["file"] == json!(f.rel),
                 })
@@ -6661,6 +6745,7 @@ impl Engine {
             let mut s = self.flat.lock().unwrap();
             s.field = None;
             s.name = None;
+            s.flat_dark_name = None;
             s.dark = None;
             s.dark_name = None;
             s.dark_exposure_us = None;
@@ -6700,7 +6785,8 @@ impl Engine {
     /// earlier failure is cleared and the owner told it loaded.
     fn try_load_master(&mut self, mut p: PendingCal, key: &str) {
         let res = if p.kind == "flat" {
-            load_flat(&self.storage, &self.flat, &p.rel, p.enabled)
+            let fd = self.flat_dark_png_for(&p.rel);
+            load_flat(&self.storage, &self.flat, &p.rel, p.enabled, fd.as_deref())
         } else {
             load_dark(&self.storage, &self.flat, &p.rel, p.enabled, p.exposure_us, p.gain)
         };
@@ -6759,10 +6845,37 @@ impl Engine {
                     s.field = Some(std::sync::Arc::new(ff));
                     s.enabled = true;
                     s.name = Some(rel_png);
+                    s.flat_dark_name = None;
                 }
                 self.save_flat_choice();
+                self.refresh_flat_dark(); // a flat dark of the same settings may already be in the library
             }
             Err(e) => self.status.error = Some(format!("master flat unusable: {e}")),
+        }
+    }
+
+    /// The master picture of the dark the library holds for the flat `flat_png` (a `..._master.png`): taken at the flat's own exposure, exact
+    /// match only (the same rule the catalog gives the stacker). `None` when there is none or its master picture is not there.
+    fn flat_dark_png_for(&self, flat_png: &str) -> Option<String> {
+        let stem = flat_png.strip_suffix("_master.png")?;
+        let ser = format!("{stem}.ser");
+        let lib = self.scan_library();
+        let flat = lib.iter().find(|f| f.kind == crate::calkey::Kind::Flat && f.rel == ser)?;
+        let c = crate::catalog::choose_flat_dark(&lib, flat);
+        let png = format!("{}_master.png", c.file.filter(|_| c.quality == "exact")?.strip_suffix(".ser")?);
+        self.data_dir().join(&png).exists().then_some(png)
+    }
+
+    /// Rebuilds the live view's flat with the flat dark the library has for it now (after a flat dark was taken or a flat installed).
+    fn refresh_flat_dark(&mut self) {
+        let (name, enabled) = { let s = self.flat.lock().unwrap(); (s.name.clone(), s.enabled) };
+        let Some(name) = name else { return };
+        let fd = self.flat_dark_png_for(&name);
+        if fd == self.flat.lock().unwrap().flat_dark_name {
+            return;
+        }
+        if let Err(e) = load_flat(&self.storage, &self.flat, &name, enabled, fd.as_deref()) {
+            log::warn!("flat: cannot rebuild {name} with its flat dark: {e}");
         }
     }
 
@@ -7079,7 +7192,10 @@ impl Engine {
                 }
                 match &c.file { Some(f) => json!({ "file": f, "match": c.quality, "differs": c.differs, "size": c.size }), None => json!({ "file": null, "match": "none" }) }
             };
-            let v = json!({ "dark": one(crate::calkey::Kind::Dark, "dark"), "flat": one(crate::calkey::Kind::Flat, "flat") });
+            let mut v = json!({ "dark": one(crate::calkey::Kind::Dark, "dark"), "flat": one(crate::calkey::Kind::Flat, "flat") });
+            // the dark taken at the flat's own exposure, for the flat chosen above (exact flats only); it is subtracted from the flat
+            let fd = crate::catalog::flat_dark_of(&lib, &crate::catalog::choose(&lib, &k, crate::calkey::Kind::Flat));
+            v["flat_dark"] = match &fd.file { Some(f) => json!({ "file": f, "match": fd.quality, "differs": fd.differs, "size": fd.size }), None => json!({ "file": null, "match": "none" }) };
             // only when the library holds masters for this camera at all: with none, nothing was expected
             if !why.is_empty() {
                 uncalibrated = Some(why.join("; "));
@@ -8234,6 +8350,54 @@ mod calibration_load_and_stop_tests {
         until(&h, 20.0, "saved", |s| s.capture.state == "idle" && s.capture.stopping.is_none()).await;
         let sers: Vec<_> = walk(&dir.join("data")).into_iter().filter(|p| p.extension().is_some_and(|e| e == "ser")).collect();
         assert!(!sers.is_empty() && sers.iter().all(|p| std::fs::metadata(p).map_or(0, |m| m.len()) > 178), "the recording is on disk");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Issue #289: a dark at the flat's own exposure, linked to the flat, found for it, not made the live dark, and the imaging exposure restored.
+    #[tokio::test]
+    async fn flat_darks_are_taken_at_the_flats_exposure_linked_to_it_and_found_for_the_live_flat() {
+        let (h, dir) = engine("flatdark");
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
+        until(&h, 15.0, "a frame", |s| s.camera.as_ref().is_some_and(|c| c.width > 0)).await;
+        h.call(Command::StopTracking).await.unwrap();
+        h.call(Command::SetControl { id: "sim_scene".into(), value: 1.0 }).await.unwrap(); // the simulator's flat field
+        h.call(Command::SetControl { id: CTRL_EXPOSURE_US.into(), value: 300.0 }).await.unwrap();
+        let t0 = Instant::now();
+        loop {
+            match h.call(Command::CaptureFlats { name: None, frames: 3, level: Some(0.5) }).await {
+                Ok(_) => break,
+                Err(e) if e.contains("no frame received yet") && t0.elapsed().as_secs() < 15 => tokio::time::sleep(Duration::from_millis(200)).await,
+                Err(e) => panic!("{e}"),
+            }
+        }
+        until(&h, 60.0, "the flats", |s| s.capture.state == "idle" && s.flats.available).await;
+        let imaging = h.status.borrow().camera.as_ref().unwrap().controls.iter().find(|c| c.id == CTRL_EXPOSURE_US).unwrap().value;
+        let s = h.status.borrow().clone();
+        assert!(s.flats.flat_dark.is_none(), "a flat without a flat dark says so");
+        let flat_png = s.flats.name.clone().unwrap();
+        // the note: the key carries the restored imaging exposure, the details the one the flat used
+        let flat_note: Value = serde_json::from_slice(&std::fs::read(dir.join("data").join(flat_png.replace("_master.png", ".json"))).unwrap()).unwrap();
+        let used = flat_note["details"]["exposure_us"].as_f64().unwrap();
+        assert_eq!(flat_note["calibration_key"]["exposure_us"].as_f64().unwrap(), imaging);
+
+        assert!(h.call(Command::CaptureFlatDarks { flat: Some("calibration/none/flats/x.ser".into()), frames: 2 }).await.unwrap_err().contains("not a flat"));
+        h.call(Command::CaptureFlatDarks { flat: None, frames: 2 }).await.unwrap();
+        until(&h, 60.0, "the flat darks", |s| s.capture.state == "idle" && s.flats.flat_dark.is_some()).await;
+        let s = h.status.borrow().clone();
+        assert!(!s.darks.available, "a flat dark does not become the live dark");
+        let now = s.camera.as_ref().unwrap().controls.iter().find(|c| c.id == CTRL_EXPOSURE_US).unwrap().value;
+        assert_eq!(now, imaging, "the imaging exposure is put back");
+        let dark_png = s.flats.flat_dark.clone().unwrap();
+        let dark_note: Value = serde_json::from_slice(&std::fs::read(dir.join("data").join(dark_png.replace("_master.png", ".json"))).unwrap()).unwrap();
+        assert_eq!(dark_note["details"]["flat_for"], json!(flat_png.replace("_master.png", ".ser")));
+        assert_eq!(dark_note["calibration_key"]["exposure_us"].as_f64().unwrap(), used, "its key is the flat's own exposure, so it is an ordinary dark of those settings");
+        assert!(dark_png.contains("/darks/"), "{dark_png}");
+        // the library lists the match beside the flat
+        let lib = h.call(Command::CalibrationLibrary).await.unwrap();
+        let flat = lib["files"].as_array().unwrap().iter().find(|f| f["kind"] == "flat").unwrap().clone();
+        assert_eq!(flat["flat_dark"]["match"], "exact");
+        assert_eq!(flat["flat_exposure_us"].as_f64().unwrap(), used);
         let _ = std::fs::remove_dir_all(dir);
     }
 

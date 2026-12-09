@@ -81,7 +81,17 @@ The Camera tab has one row, **Flats and darks**, with one line of status (*Flat 
 2. Put the flat cap or a diffuser on and check the level.
 3. Press *Capture*.
 
-The exposure is found automatically (about 50 % of full scale). The master flat is written and applied to the live view, and the Status overlay shows *Flat: applied*. Recordings stay raw. A switch (*Apply flat to the live view*) turns the correction of the live view on or off, and the master flat is remembered across restarts. While flats or darks are taken the sheet closes and the status bar shows the progress. Details: [Capture formats](../reference/capture-formats.md#flats).
+The exposure is found automatically (about 50 % of full scale; with a dim diffuser it may be seconds: take [flat darks](#flat-darks) afterwards). The master flat is written and applied to the live view, and the Status overlay shows *Flat: applied*. Recordings stay raw. A switch (*Apply flat to the live view*) turns the correction of the live view on or off, and the master flat is remembered across restarts. While flats or darks are taken the sheet closes and the status bar shows the progress. Details: [Capture formats](../reference/capture-formats.md#flats).
+
+### Flat darks
+
+A flat is often a long exposure of a dim diffuser (seconds, where the Sun frames are milliseconds), so it carries the dark current, hot pixels and amp glow of *that* exposure, and the Sun frames do not. Dividing by it leaves a fixed pattern in every stack. A **flat dark** is a dark taken at the flat's own exposure, gain and offset: it is taken off the flat before the flat is made into a correction. It is optional; without one the stack works as before.
+
+1. After the flats finish, the *Flats* segment offers **Take flat darks (cap on)...**.
+2. Put the cap on. The exposure is set to the flat's own (with the same gain and offset; if they differ from the flat's it says so and does nothing), and put back when it is done. 20 frames are enough for a dark.
+3. Press *Capture*.
+
+The flat dark is saved in this camera's `darks` folder, with the flat it was taken for named in its note, and with its settings in its name. It is an ordinary dark too wherever its settings match a recording (a flat taken at the imaging exposure, say), but it never becomes the live-view dark. Each flat row in the sheet says **Flat dark: matches** or **Flat dark: none: the flat carries its dark current**. The recorder picks it for the flat with the same rules as every master: exposure within 3 percent, the same gain and offset, the nearest temperature, the newest; a near match is not applied. The live view's flat uses it as soon as it exists, and the *Flats* segment says so. A stack's FITS header says `FLATDARK = T` when the flat was dark-corrected, and its manifest note says so too (or that the flat carries its own dark current).
 
 ## Darks
 

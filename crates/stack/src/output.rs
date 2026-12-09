@@ -31,6 +31,7 @@ pub fn write_fits(target: &Path, s: &Stacked, source: &Path, opts: &Options, flo
         ("SIGCLIP".into(), format!("{:.1}", opts.clip), "sigma clip (0 = off)".into()),
         ("FLATCORR".into(), flag(r.flat_applied), "master flat applied".into()),
         ("DARKCORR".into(), flag(r.dark_applied), "master dark applied".into()),
+        ("FLATDARK".into(), flag(r.flat_dark_applied), "flat was dark-corrected (dark at the flat's exposure)".into()),
         ("ORIGFILE".into(), fits::quoted(&source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), "source recording".into()),
     ];
     if let Some(d) = &s.disc {

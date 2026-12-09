@@ -23,6 +23,9 @@ pub struct Entry {
     pub gain: Option<f64>,
     pub dark_applied: bool,
     pub flat_applied: bool,
+    /// The flat was corrected with a dark taken at the flat's own exposure (FLATDARK in the FITS header).
+    #[serde(default)]
+    pub flat_dark_applied: bool,
     pub notes: Vec<String>,
     pub seconds: f64,
     #[serde(default)]
@@ -94,6 +97,9 @@ pub fn stack_source(root: &Path, out: &Path, name: &Path, src: &dyn crate::sourc
     let target = output_path(root, out, name);
     let rel = name.strip_prefix(root).unwrap_or(name).to_string_lossy().to_string();
     let (cal, mut notes) = cals.for_settings(settings);
+    if cal.flat.is_some() {
+        notes.push(if cal.flat_dark_applied { "flat: dark-corrected with a dark taken at the flat's own exposure (FLATDARK = T)".to_string() } else { "flat: not dark-corrected, it carries the dark current of its own exposure (FLATDARK = F; take flat darks in the Camera tab)".to_string() });
+    }
     let t0 = std::time::Instant::now();
     let mut stacked = crate::stack::stack_frames(src, opts, &cal)?;
     // prominence lanes: find the disc in the stack and, if asked, black it out (the frames themselves are raw)
@@ -131,6 +137,7 @@ pub fn stack_source(root: &Path, out: &Path, name: &Path, src: &dyn crate::sourc
         gain: settings.gain,
         dark_applied: r.dark_applied,
         flat_applied: r.flat_applied,
+        flat_dark_applied: r.flat_dark_applied,
         notes,
         seconds: t0.elapsed().as_secs_f64(),
         phases: r.phases.clone(),
@@ -245,7 +252,7 @@ mod manifest_tests {
     use super::*;
 
     fn entry(source: &str) -> Entry {
-        Entry { source: source.into(), output: format!("{source}.fits"), frames: 100, kept: 25, signal: 1.0, shift_rms_px: 0.5, refine_change_px: 0.1, clipped_fraction: 0.0, exposure_us: None, gain: None, dark_applied: false, flat_applied: false, notes: vec![], seconds: 2.0, phases: vec![], disc: None }
+        Entry { source: source.into(), output: format!("{source}.fits"), frames: 100, kept: 25, signal: 1.0, shift_rms_px: 0.5, refine_change_px: 0.1, clipped_fraction: 0.0, exposure_us: None, gain: None, dark_applied: false, flat_applied: false, flat_dark_applied: false, notes: vec![], seconds: 2.0, phases: vec![], disc: None }
     }
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rustflare-manifest-{name}-{}", std::process::id()));

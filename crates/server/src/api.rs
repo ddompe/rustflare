@@ -135,6 +135,7 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/debug/events", get(debug_events))
         .route("/api/debug/mount", get(debug_mount))
         .route("/api/capture/darks", post(capture_darks))
+        .route("/api/capture/flat-darks", post(capture_flat_darks))
         .route("/api/darks/applied", put(darks_applied))
         .route("/api/datasheet/:kind", get(datasheet))
         .route("/api/files/stats", get(file_stats))
@@ -663,6 +664,11 @@ async fn guide_params(s: State<AppState>, Json(b): Json<GuideParamsBody>) -> Res
 struct DarksBody { name: Option<String>, frames: Option<u32> }
 async fn capture_darks(s: State<AppState>, Json(b): Json<DarksBody>) -> Res {
     run(s, Command::CaptureDarks { name: b.name, frames: b.frames.unwrap_or(30) }).await
+}
+#[derive(Deserialize)]
+struct FlatDarksBody { flat: Option<String>, frames: Option<u32> }
+async fn capture_flat_darks(s: State<AppState>, Json(b): Json<FlatDarksBody>) -> Res {
+    run(s, Command::CaptureFlatDarks { flat: b.flat, frames: b.frames.unwrap_or(20) }).await
 }
 async fn darks_applied(s: State<AppState>, Json(b): Json<FlatApplied>) -> Res {
     run(s, Command::SetDarkApplied { enabled: b.enabled }).await

@@ -14,6 +14,8 @@ pub struct Calibration {
     pub flat: Option<Arc<Vec<f32>>>,
     /// 1 / flat, so calibrating a frame is a multiplication.
     pub inv_flat: Option<Arc<Vec<f32>>>,
+    /// The flat had a dark taken off before it was normalised (a flat dark: taken at the flat's own exposure).
+    pub flat_dark_applied: bool,
 }
 
 /// The mean of all the frames of a raw SER recording, in float (no rounding, no intermediate file format).
@@ -50,7 +52,7 @@ impl Calibration {
             *v = ((*v as f64 / mean) as f32).max(0.1);
         }
         let inv_flat = Some(Arc::new(f.iter().map(|v| 1.0 / v).collect()));
-        Ok(Calibration { width: w, height: h, dark: None, flat: Some(Arc::new(f)), inv_flat })
+        Ok(Calibration { width: w, height: h, dark: None, flat: Some(Arc::new(f)), inv_flat, flat_dark_applied: true })
     }
 
     /// `dark` and `flat` are raw recordings (SER) of dark frames (cap on) and of a flat field. The flat has the dark taken off
@@ -70,6 +72,7 @@ impl Calibration {
                 for (v, d) in f.iter_mut().zip(d.iter()) {
                     *v = (*v - d).max(0.0);
                 }
+                c.flat_dark_applied = true;
             }
             (c.width, c.height) = (w, h);
             let mean = f.iter().map(|&v| v as f64).sum::<f64>() / f.len() as f64;
@@ -184,7 +187,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 type DarkCache = Mutex<HashMap<PathBuf, Arc<Vec<f32>>>>;
-type FlatCache = Mutex<HashMap<PathBuf, Calibration>>;
+type FlatCache = Mutex<HashMap<(PathBuf, Option<PathBuf>), Calibration>>;
 
 fn dark_cache() -> &'static DarkCache {
     static C: OnceLock<DarkCache> = OnceLock::new();
@@ -201,6 +204,8 @@ fn flat_cache() -> &'static FlatCache {
 pub struct CatalogChoice {
     pub dark: Option<PathBuf>,
     pub flat: Option<PathBuf>,
+    /// The dark taken at the flat's own exposure (a flat dark), taken off the flat before it is normalised.
+    pub flat_dark: Option<PathBuf>,
     pub notes: Vec<String>,
 }
 
@@ -213,9 +218,12 @@ pub fn choice_from_catalog(catalog: &serde_json::Value, dir: &Path, recording_na
 /// The dark and flat named by one record (`{"dark": {"file","match","differs"}, "flat": {...}}`: a catalog entry, or what the recorder sends
 /// with a burst handed over in memory); `dir` is what its paths are relative to, `from` names the source in the notes.
 pub fn choice_from_record(rec: &serde_json::Value, dir: &Path, from: &str) -> CatalogChoice {
-    let mut out = CatalogChoice { dark: None, flat: None, notes: Vec::new() };
-    for kind in ["dark", "flat"] {
+    let mut out = CatalogChoice { dark: None, flat: None, flat_dark: None, notes: Vec::new() };
+    for kind in ["dark", "flat", "flat_dark"] {
         let e = &rec[kind];
+        if kind == "flat_dark" && e.is_null() {
+            continue; // a catalog from before flat darks
+        }
         let file = e.get("file").and_then(|f| f.as_str());
         let how = e.get("match").and_then(|m| m.as_str()).unwrap_or("none");
         let label = file.map(|f| f.rsplit('/').next().unwrap_or(f).to_string()).unwrap_or_default();
@@ -235,12 +243,16 @@ pub fn choice_from_record(rec: &serde_json::Value, dir: &Path, from: &str) -> Ca
                 out.notes.push(format!("{kind}: {label} is only a nearest match (differs: {differs}): not applied"));
                 None
             }
+            _ if kind == "flat_dark" => {
+                out.notes.push("flat_dark: none (the flat carries its own dark current)".to_string());
+                None
+            }
             _ => {
                 out.notes.push(format!("{kind}: none in the library fits these settings: not applied"));
                 None
             }
         };
-        if kind == "dark" { out.dark = path } else { out.flat = path }
+        match kind { "dark" => out.dark = path, "flat" => out.flat = path, _ => out.flat_dark = path }
     }
     out
 }
@@ -264,12 +276,20 @@ impl CalSet {
             set.darks.push((settings, arc));
         }
         if let Some(f) = &choice.flat {
-            let cached = flat_cache().lock().unwrap().get(f).cloned();
+            // the flat dark of this flat, when the catalog names one; the cache is keyed by both files
+            let key = (f.clone(), choice.flat_dark.clone());
+            let cached = flat_cache().lock().unwrap().get(&key).cloned();
             set.flat = Some(match cached {
                 Some(c) => c,
                 None => {
-                    let c = Calibration::load(None, Some(f))?;
-                    flat_cache().lock().unwrap().insert(f.clone(), c.clone());
+                    let c = match &choice.flat_dark {
+                        Some(fd) => {
+                            let dark = Calibration::load(Some(fd), None)?.dark.ok_or("the flat dark has no frames")?;
+                            Calibration::load_with_dark(f, dark)?
+                        }
+                        None => Calibration::load(None, Some(f))?,
+                    };
+                    flat_cache().lock().unwrap().insert(key, c.clone());
                     c
                 }
             });
@@ -310,6 +330,23 @@ mod record_tests {
         assert_eq!((gone.dark, gone.flat), (None, None));
         assert!(gone.notes.iter().any(|n| n.contains("is named in the recorder but is not there")), "{:?}", gone.notes);
         assert!(gone.notes.iter().any(|n| n.contains("none in the library fits")), "{:?}", gone.notes);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_flat_dark_of_a_record_is_applied_only_when_exact_and_an_older_catalog_without_one_is_fine() {
+        let dir = std::env::temp_dir().join(format!("rf-calrec-fd-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("calibration/cam/darks")).unwrap();
+        std::fs::write(dir.join("calibration/cam/darks/fd.ser"), b"x").unwrap();
+        let none = json!({ "file": null, "match": "none" });
+        let exact = choice_from_record(&json!({ "dark": none, "flat": none, "flat_dark": { "file": "calibration/cam/darks/fd.ser", "match": "exact", "differs": [] } }), &dir, "the recorder");
+        assert_eq!(exact.flat_dark, Some(dir.join("calibration/cam/darks/fd.ser")));
+        let near = choice_from_record(&json!({ "dark": none, "flat": none, "flat_dark": { "file": "calibration/cam/darks/fd.ser", "match": "nearest", "differs": ["exposure"] } }), &dir, "the recorder");
+        assert_eq!(near.flat_dark, None);
+        assert!(near.notes.iter().any(|n| n.contains("flat_dark") && n.contains("nearest")), "{:?}", near.notes);
+        let old = choice_from_record(&json!({ "dark": none, "flat": none }), &dir, "catalog.json");
+        assert_eq!(old.flat_dark, None);
+        assert!(!old.notes.iter().any(|n| n.contains("flat_dark")), "{:?}", old.notes);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
