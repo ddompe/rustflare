@@ -929,6 +929,10 @@ pub struct Engine {
     notice_id: u64,
     buffer_mb: u64,
     buffer_cap: usize,
+    /// Memory as last sampled (every 5 s while the engine publishes), when, and when a low-memory notice was last raised / a memory event last logged.
+    mem_at: Option<Instant>,
+    low_mem_noticed: Option<Instant>,
+    mem_event_at: Option<Instant>,
     /// Real write speed of the most recent finished capture (MB/s), kept after the writer is gone.
     last_disk_mb_s: f64,
     last_analysis: Instant,
@@ -1197,6 +1201,9 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         notice_id: 0,
         buffer_mb: crate::config::read(storage.config_file()).get("capture").and_then(|c| c["buffer_mb"].as_u64()).unwrap_or(1024).clamp(64, 8192),
         buffer_cap: 0,
+        mem_at: None,
+        low_mem_noticed: None,
+        mem_event_at: None,
         last_disk_mb_s: 0.0,
         last_analysis: Instant::now() - Duration::from_secs(1),
         last_mean: 0.0,
@@ -2455,6 +2462,7 @@ impl Engine {
             (_, Some(d)) => Some(d.dropped()),
             _ => None,
         };
+        self.watch_memory();
         let c = &mut self.status.capture;
         if let Some(d) = dropped_now {
             c.dropped = d;
@@ -3701,8 +3709,8 @@ impl Engine {
                     return Err("no frame received yet".into());
                 }
                 let frame_bytes = cam.width as u64 * cam.height as u64 * (cam.bits as u64 / 8).max(1);
-                let cap = self.buffer_capacity(frame_bytes);
-                self.buffer_cap = cap;
+                let burst_hint = frames.map(|f| f as f64).or(seconds.map(|sec| sec * cam.fps.max(1.0)));
+                let cap = self.size_buffer(frame_bytes, burst_hint);
                 let kind = if interval.is_some() { "burst" } else { "seq" };
                 self.status.capture.stopped_early = None;
                 self.status.capture.frames_lost = None;
@@ -3783,9 +3791,10 @@ impl Engine {
                     return Err("no frame received yet".into());
                 }
                 let frame_bytes = cam.width as u64 * cam.height as u64 * (cam.bits as u64 / 8).max(1);
-                let cap = self.buffer_capacity(frame_bytes);
-                self.buffer_cap = cap;
+                let fps = cam.fps.max(1.0);
                 let gain = cam.controls.iter().find(|c| c.id == "gain").map(|c| c.value);
+                let burst_hint = lanes.iter().map(|l| l.frames.map(|f| f as f64).or(l.seconds.map(|sec| sec * fps)).unwrap_or(0.0)).fold(0.0, f64::max);
+                let cap = self.size_buffer(frame_bytes, Some(burst_hint).filter(|h| *h > 0.0));
                 let original = (self.exposure(), gain);
                 // a resumed run writes into the folder it was writing into (when that is still there), and keeps its manifest
                 let dir = start.as_ref().and_then(|r| r.lanes_dir.clone()).filter(|d| d.is_dir()).unwrap_or_else(|| self.new_stem(kind_label, name.as_deref()));
@@ -4234,13 +4243,61 @@ impl Engine {
         }
     }
 
-    /// RAM buffer size in frames: the configured budget, capped to 70 % of the memory that is actually free.
-    fn buffer_capacity(&self, frame_bytes: u64) -> usize {
-        let mut budget = self.buffer_mb * 1024 * 1024;
-        if let Some(avail) = mem_available_mb() {
-            budget = budget.min(avail * 1024 * 1024 * 7 / 10);
+    /// The RAM buffer for the sequence that starts now, in frames: measured ONCE here and kept until the sequence ends (nothing shrinks it
+    /// while it runs). `burst_hint` is the frames of the longest burst when known. If it cannot hold two bursts, says so now, with the numbers
+    /// and what to change (ADR 0034).
+    fn size_buffer(&mut self, frame_bytes: u64, burst_hint: Option<f64>) -> usize {
+        self.refresh_memory();
+        let m = self.status.memory.clone();
+        let hint = if self.after.mode == AfterMode::Video { None } else { burst_hint };
+        let plan = crate::memory::plan_buffer(frame_bytes, self.buffer_mb, m.available_mb, crate::memory::stacker_headroom_mb(&m), hint);
+        self.buffer_cap = plan.frames;
+        self.event("buffer_sized", json!({ "frames": plan.frames, "frame_mb": frame_bytes as f64 / 1048576.0, "configured_mb": self.buffer_mb, "available_mb": m.available_mb,
+            "stacker_headroom_mb": crate::memory::stacker_headroom_mb(&m), "burst_frames": hint, "two_bursts_frames": plan.two_bursts, "holds_two_bursts": plan.holds_two, "limit": plan.limit }));
+        if !plan.holds_two {
+            let text = crate::memory::too_small_text(&plan, frame_bytes, hint.unwrap_or(0.0), m.available_mb);
+            self.notice("warning", text);
         }
-        (budget / frame_bytes.max(1)).clamp(4, 200_000) as usize
+        plan.frames
+    }
+
+    /// Reads the machine's, the recorder's and the stacker's memory into the status (the ring of the recording that runs, too).
+    fn refresh_memory(&mut self) {
+        let mut m = crate::memory::sample(self.bridge.pid());
+        let ring = match &self.job {
+            Job::Capture(j) => j.sink.ring(),
+            _ => self.draining.as_ref().and_then(|d| d.ring()),
+        };
+        if let Some(r) = ring {
+            m.ring_frames = Some(r.n_slots());
+            m.ring_mb = Some((r.n_slots() as u64 * r.slot_stride() as u64) / 1048576);
+        }
+        self.status.memory = m;
+        self.mem_at = Some(Instant::now());
+    }
+
+    /// Every 5 s: the memory sample for the status and the session log, a line in the events once a minute while something records, and a
+    /// notice (at most every 30 minutes) when the machine is running out: the recorder, the stacker and the free memory in one sentence.
+    fn watch_memory(&mut self) {
+        if self.mem_at.is_some_and(|t| t.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        self.refresh_memory();
+        let busy = !matches!(self.job, Job::Idle) || self.draining.is_some();
+        let m = self.status.memory.clone();
+        if busy && self.mem_event_at.map_or(true, |t| t.elapsed() >= Duration::from_secs(60)) {
+            self.mem_event_at = Some(Instant::now());
+            self.event("memory", json!(m));
+        }
+        let low = match (m.available_mb, m.total_mb) {
+            (Some(a), Some(t)) => a < 300 || a * 20 < t,
+            _ => false,
+        };
+        if busy && low && self.low_mem_noticed.map_or(true, |t| t.elapsed() >= Duration::from_secs(1800)) {
+            self.low_mem_noticed = Some(Instant::now());
+            let f = |v: Option<u64>| v.map_or("unknown".to_string(), |v| format!("{v} MB"));
+            self.notice("warning", format!("Memory is running low: {} free; the recorder holds {}, the stacker {}, the frame buffer {}. The kernel may stop the stacker, or the recorder, to get memory back. Stop the recording and start it again to give memory back, or lower the RAM buffer in More.", f(m.available_mb), f(m.app_rss_mb), f(m.stacker_rss_mb), f(m.ring_mb)));
+        }
     }
     /// Re-reads the region of interest from the camera into the status.
     fn refresh_roi(&mut self) {
@@ -5995,6 +6052,7 @@ impl Engine {
             "guide": { "state": match &self.guide { GuideState::Off => "off", GuideState::Calibrating(_) => "calibrating", GuideState::Guiding(_) => "guiding" }, "error_px": self.status.guiding.error_px, "target": self.status.guiding.target },
             "mount": self.status.mount.as_ref().map(|m| json!({ "tracking": m.tracking, "slewing": m.slewing })),
             "capture": self.status.capture.state,
+            "mem": self.status.memory,
             // for the post-mortem of an eclipse: what we believed, the Moon model, the darkness rule and the mode
             "eclipse": self.status.eclipse, "occluder": self.status.occluder, "dark": self.dark_now, "eclipse_mode": self.eclipse_mode,
         });
@@ -6750,6 +6808,13 @@ impl Engine {
         }
         if done {
             self.draining = None;
+            // the stacker maps the ring too: let go of it now, so that its shared memory is freed when the recording ends
+            let no = self.draining_no;
+            if self.ring_sent == Some(no) {
+                self.bridge.release_ring(no);
+                self.ring_sent = None;
+            }
+            self.refresh_memory();
             if matches!(self.job, Job::Idle) {
                 self.status.capture.state = "idle";
                 self.status.capture.phase = "saved".into();

@@ -1655,6 +1655,97 @@
         ],
         "type": "object"
       },
+      "MemoryStatus": {
+        "description": "Memory as the page shows it and the session log records it (all MB; `None` where the machine does not say).",
+        "properties": {
+          "app_pss_mb": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "app_rss_mb": {
+            "description": "The recorder's resident memory (which includes its part of the ring) and its proportional set size (the ring split between the processes that map it: the number to add up).",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "available_mb": {
+            "description": "`MemAvailable`: what a program can still get without the machine swapping. Shared memory (the frame ring) is NOT in it.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "psi_some_avg10": {
+            "description": "Memory pressure: percent of the last 10 s in which some task waited for memory.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "ring_frames": {
+            "format": "uint",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ring_mb": {
+            "description": "The frame ring of the recording that runs or is being stacked: its size, and how many frames it holds.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "shmem_mb": {
+            "description": "`Shmem`: shared memory in use, which is the frame ring (the ring is mapped by the recorder and the stacker, counted once).",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stacker_peak_mb": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stacker_rss_mb": {
+            "description": "The stacker (None while it is not connected), its resident memory now and its highest since it started.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total_mb": {
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "MountStatus": {
         "properties": {
           "alt_az": {
@@ -3087,6 +3178,14 @@
           "last_flip": {
             "description": "The last recorded flip (pre-flip pointing and Sun position; after a flip also its duration and result)."
           },
+          "memory": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MemoryStatus"
+              }
+            ],
+            "description": "Memory of the machine, the recorder and the stacker, and the frame ring, sampled every 5 s (issue #300)."
+          },
           "mount": {
             "anyOf": [
               {
@@ -3281,6 +3380,7 @@
           "focus",
           "guide_params",
           "guiding",
+          "memory",
           "notices",
           "optics",
           "perf",

@@ -84,6 +84,11 @@ fn connection(state_dir: &Path, sock: UnixStream, tlog: &Log, cals: &mut Option<
                     }
                 }
             }
+            "release" => {
+                // the recording this ring belonged to is over: give its shared memory back now, not when the next recording sends another
+                rings.remove(&v["ring"].as_u64().unwrap_or(0));
+                give_memory_back();
+            }
             "burst" => {
                 let id = v["id"].as_u64().unwrap_or(0);
                 let result = burst(state_dir, &v, &rings, tlog, cals);
@@ -99,6 +104,7 @@ fn connection(state_dir: &Path, sock: UnixStream, tlog: &Log, cals: &mut Option<
                         json!({ "t": "done", "id": id, "ok": false, "error": e })
                     }
                 };
+                give_memory_back();
                 if say(reply).is_err() {
                     return "the recorder went away while a stack was being sent".into();
                 }
@@ -107,6 +113,15 @@ fn connection(state_dir: &Path, sock: UnixStream, tlog: &Log, cals: &mut Option<
         }
     }
 }
+
+/// Returns the memory the allocator is holding after a stack (the working buffers of a stack are tens to hundreds of MB each and the heap
+/// fragments around them) to the system, so that the stacker's resident size drops back between stacks instead of staying at its peak.
+#[cfg(target_os = "linux")]
+fn give_memory_back() {
+    unsafe { libc::malloc_trim(0) };
+}
+#[cfg(not(target_os = "linux"))]
+fn give_memory_back() {}
 
 fn burst(state_dir: &Path, v: &Value, rings: &HashMap<u64, Ring>, tlog: &Log, cals: &mut Option<(String, CalSet)>) -> Result<Value, String> {
     let cfg = Config::load(state_dir);
