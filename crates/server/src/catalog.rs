@@ -42,10 +42,14 @@ pub struct Choice {
 }
 
 /// The library file of `kind` that fits `want` best: no differences is `exact`; otherwise the fewest differences is `nearest`. Of equals,
-/// the closest sensor temperature (darks), then the newest.
+/// the closest sensor temperature (darks), then the newest. A flat ignores the temperature (it does not depend on the sensor's
+/// temperature): of the flats that fit, the newest wins.
 pub fn choose(lib: &[LibFile], want: &CalKey, kind: Kind) -> Choice {
     let mut best: Option<(&LibFile, Vec<&'static str>)> = None;
-    let rank = |f: &LibFile, d: &Vec<&'static str>| (d.len(), ((f.key.temp_c.unwrap_or(0.0) - want.temp_c.unwrap_or(0.0)).abs() * 10.0) as i64, std::cmp::Reverse(f.written.clone()));
+    let rank = |f: &LibFile, d: &Vec<&'static str>| {
+        let dt = if kind == Kind::Flat { 0 } else { ((f.key.temp_c.unwrap_or(0.0) - want.temp_c.unwrap_or(0.0)).abs() * 10.0) as i64 };
+        (d.len(), dt, std::cmp::Reverse(f.written.clone()))
+    };
     for f in lib.iter().filter(|f| f.kind == kind) {
         let d = differences(&f.key, want, kind);
         if best.as_ref().map_or(true, |(b, bd)| rank(f, &d) < rank(b, bd)) {
@@ -188,6 +192,26 @@ mod tests {
             lib("calibration/533/darks/right.ser", Kind::Dark, key(), "2026-11-20T10:00:00Z"),
         ];
         assert_eq!(choose(&l, &key(), Kind::Dark).file.as_deref(), Some("calibration/533/darks/right.ser"));
+    }
+
+    #[test]
+    fn a_newer_flat_wins_even_when_an_older_one_is_nearer_in_temperature_but_darks_keep_the_temperature_rule() {
+        let mut yesterday = key();
+        yesterday.temp_c = Some(35.2);
+        let mut today = key();
+        today.temp_c = Some(31.7);
+        let mut want = key();
+        want.temp_c = Some(35.7);
+        let l = vec![
+            lib("calibration/533/flats/yesterday.ser", Kind::Flat, yesterday.clone(), "2026-12-08T16:00:00Z"),
+            lib("calibration/533/flats/today.ser", Kind::Flat, today.clone(), "2026-12-09T16:00:00Z"),
+        ];
+        assert_eq!(choose(&l, &want, Kind::Flat).file.as_deref(), Some("calibration/533/flats/today.ser"));
+        let l = vec![
+            lib("calibration/533/darks/yesterday.ser", Kind::Dark, yesterday, "2026-12-08T16:00:00Z"),
+            lib("calibration/533/darks/today.ser", Kind::Dark, today, "2026-12-09T16:00:00Z"),
+        ];
+        assert_eq!(choose(&l, &want, Kind::Dark).file.as_deref(), Some("calibration/533/darks/yesterday.ser"));
     }
 
     #[test]

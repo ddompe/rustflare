@@ -150,9 +150,10 @@ test('flats and darks are one row in the Camera tab that opens a sheet with the 
   await expect(row).toContainText('Flats and darks')
   await row.getByRole('button', { name: 'Manage' }).click()
   const dlg = page.getByRole('dialog', { name: 'Flats and darks' })
-  await expect(dlg.getByText('Automatic: best match')).toBeVisible()
+  await expect(dlg.getByText('Automatic: newest flat that fits')).toBeVisible()
   await expect(dlg.getByRole('button', { name: /Start flats/ })).toBeVisible()
   await dlg.getByRole('radio', { name: 'Darks' }).click()
+  await expect(dlg.getByText('Automatic: best match')).toBeVisible()
   await expect(dlg.getByRole('button', { name: /Capture darks/ })).toBeVisible()
   // a dark taken now is listed with a match tag and is the automatic pick
   await post(page, '/capture/darks', { frames: 3 })
