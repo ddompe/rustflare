@@ -29,6 +29,7 @@ mod logs;
 mod memory;
 mod preview;
 mod security;
+mod seqplan;
 mod sessionlog;
 mod setups;
 mod sitetime;

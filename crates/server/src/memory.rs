@@ -1,4 +1,4 @@
-//! Memory: what the recorder and the stacker hold, what is free, and how big the capture buffer can be (issue #300, ADR 0034).
+//! Memory: what the recorder and the stacker hold, what is free, and how big the capture buffer can be (issue #300, ADR 0035).
 //!
 //! Everything here reads `/proc` (Linux) and returns `None` elsewhere; the functions that decide take plain numbers so they are tested
 //! without a machine.

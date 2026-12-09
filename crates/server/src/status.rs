@@ -245,6 +245,62 @@ pub struct CaptureStatus {
     /// Stop was pressed while the buffer was still being written or stacks were still running: nothing is cancelled and no new burst starts;
     /// this says what is being waited for. Null otherwise (cleared when both counts reach 0).
     pub stopping: Option<StoppingStatus>,
+    /// The running plan as it is kept on the app's own disk (null when nothing is running that could be resumed), the resumes done in the last
+    /// hour, the last resume, a resume that is pending, and the setting (issue #299).
+    pub plan: Option<PlanStatus>,
+    pub resumes: u32,
+    pub last_resume: Option<LastResumeStatus>,
+    pub resume_pending: Option<ResumePendingStatus>,
+    pub auto_resume: AutoResumeStatus,
+}
+
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct PlanStatus {
+    /// "bursts" or "lanes".
+    pub kind: &'static str,
+    pub name: Option<String>,
+    /// The number of the last burst started, and the total of the plan (null: until stopped).
+    pub burst: u32,
+    pub bursts_total: Option<u32>,
+}
+
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct LastResumeStatus {
+    /// Unix seconds.
+    pub at: u64,
+    /// "camera_drop" or "restart".
+    pub after: &'static str,
+    /// Seconds between the last sign of life and the resume.
+    pub gap_s: f64,
+    /// The number of the first burst after the resume.
+    pub burst: u32,
+}
+
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct ResumePendingStatus {
+    /// "camera_drop" or "restart".
+    pub after: &'static str,
+    /// Seconds until the sequence starts again; null while something is still awaited.
+    pub in_s: Option<f64>,
+    /// What is awaited (the camera, the drive, tracking), when `in_s` is null.
+    pub waiting_for: Option<String>,
+    /// The burst that will start.
+    pub burst: u32,
+    pub bursts_total: Option<u32>,
+    /// Failed attempts so far.
+    pub attempts: u32,
+}
+
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct AutoResumeStatus {
+    /// "Resume an interrupted sequence by itself" (default on).
+    pub enabled: bool,
+    /// A plan whose last sign of life is older than this many minutes is not resumed (default 15).
+    pub window_min: u32,
+}
+
+impl Default for AutoResumeStatus {
+    fn default() -> Self { AutoResumeStatus { enabled: true, window_min: crate::seqplan::DEFAULT_WINDOW_MIN } }
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -802,7 +858,7 @@ impl Default for Status {
             eclipse: None,
             tracking: None,
             guiding: GuidingStatus { state: "off", calibration: None, calibration_from: None, target: None, error_px: None, held: false, dead_reckoning: false, pulses_capturing: 0, pulses_between: 0, pulses_held: 0, pulses_forced: 0, correction_held: false, last_forced: None },
-            capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, home_when_done: false, direct_io: DirectIoStatus::default(), stopping: None },
+            capture: CaptureStatus { state: "idle", phase: String::new(), done: 0, total: None, file: None, last_file: None, burst: None, bursts_total: None, next_in_s: None, dropped: 0, buffer_queued: 0, buffer_capacity: 0, buffer_mb: 1024, drive_mb_s: None, drive_link_mbps: None, ram_available_mb: None, disk_mb_s: 0.0, paused: false, paused_reason: None, stopped_early: None, frames_lost: None, eta_s: None, home_when_done: false, direct_io: DirectIoStatus::default(), stopping: None, plan: None, resumes: 0, last_resume: None, resume_pending: None, auto_resume: AutoResumeStatus::default() },
             after_burst: AfterBurstStatus::default(),
             memory: Default::default(),
             notices: Vec::new(),

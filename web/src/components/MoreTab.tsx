@@ -4,6 +4,7 @@ import { Disclosure, ErrorLine, Field, Switch, useAction } from './ui'
 import { FolderTags } from './FolderTags'
 import { Stacking, stackSummary, useStackInfo } from './Stacking'
 import { gb, StorageSettings, useStorage } from './Storage'
+import { SequenceSettings } from './SequenceSettings'
 import { ReadyCard } from './ReadyCard'
 import { SessionLog } from './SessionLog'
 import { Diagnostics } from './Diagnostics'
@@ -137,6 +138,7 @@ export function MoreTab({ status, focus, openFiles, openOptics, opticsOpen, open
       {item('platesolve', 'Plate solving', status?.solver ? (status.solver.download.running ? `downloading ${Math.round(100 * status.solver.download.bytes_done / Math.max(1, status.solver.download.bytes_total))}%` : status.solver.ready ? 'ready' : status.solver.program ? 'needs index files' : 'solver not installed') : '', <PlateSolveSettings status={status} />)}
       <h2 className="more-group">This session</h2>
       {item('eclipse', 'Eclipse', `${status?.eclipse_settings?.mode ?? 'auto'}${status?.eclipse ? ' · eclipse now' : ''}${status?.eclipse_settings?.trace_running ? ' · tracing' : ''}`, <EclipseSettings status={status} />)}
+      {item('sequences', 'Sequences', status?.capture.auto_resume ? `resume by itself: ${status.capture.auto_resume.enabled ? 'on' : 'off'}` : '', <SequenceSettings status={status} />)}
       <h2 className="more-group">Computer</h2>
       {(pw?.battery || pw?.pi || pw?.can_sleep || pw?.has_lid) && item('power', 'Power and computer', pw.battery ? `battery ${Math.round(pw.battery.percent)}%${pw.battery.charging || pw.battery.on_ac ? ' · mains' : ''}` : pw.pi?.undervoltage_now ? 'under-voltage' : pw.pi?.input_v != null ? `${pw.pi.input_v.toFixed(2)} V` : pw.awake_held ? 'keeping awake' : '', <PowerSettings status={status} />)}
       {item('advanced', 'Advanced', `RAM buffer ${status?.capture ? `${status.capture.buffer_mb} MB` : 'automatic'} · ${status?.startup.enabled ?? true ? 'reconnects at startup' : 'manual startup'}`, <div><p className="hint-text">Defaults that rarely need a change. A change applies when you press Save or leave the field.</p><h2 className="subhead">RAM buffer</h2><BufferSettings status={status} /><h2 className="subhead">Startup</h2><Startup status={status} /></div>)}

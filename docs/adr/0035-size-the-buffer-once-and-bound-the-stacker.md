@@ -1,4 +1,4 @@
-# 0034. Size the capture buffer once per sequence, hold two bursts, bound the stacker
+# 0035. Size the capture buffer once per sequence, hold two bursts, bound the stacker
 
 - Status: Accepted (simulators and unit tests; not yet seen on the Pi)
 - Date: 2026-12-09

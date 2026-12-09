@@ -40,10 +40,20 @@ With a number of repeats or cycles set (or a single recording), the summary card
 While anything records, the bar under the picture (on every tab, the Record tab included) shows the ring with the stop square, the frames done, the burst, the time to the next burst and when it ends. The ring fills with the share of the whole plan when the number of bursts is known. **Pause** is beside it; Pause and Resume never ask.
 
 - **Stop** (the ring) asks first, on the bar itself: *Stop recording?* with **Keep recording** (the default) and **Stop**. The frames taken so far are saved; the bursts still to come are not taken. If you do nothing it goes back to *Keep recording* after 8 seconds. Stopping flats or a snap does not ask.
-- **Pause** stops writing and remembers what was left: the cycles or bursts not yet done. **Resume** carries on with them in new files in the same style, named `...-resumed`. **Discard** (it asks too) forgets the rest of the paused recording; what was recorded is kept.
+- **Pause** stops writing and remembers what was left: the cycles or bursts not yet done. **Resume** carries on with the next burst: the same name and folder, the burst numbers carry on after the burst that was cut off (no `-resumed` in the names), and each burst's note says it was resumed after a pause. **Discard** (it asks too) forgets the rest of the paused recording; what was recorded is kept.
 - **Stopping** takes a moment when the RAM buffer still holds frames or stacks are queued: the bar says *Stopping: writing 38 frames* or *Stopping: stacking 2 bursts*, counting down, and goes back to Start when it is done. Nothing is lost, and no new burst starts.
 
 The automatic [meridian flip](aim.md#meridian-flip) pauses a running recording the same way and resumes it by itself after a clean flip (files named `…-after-flip`).
+
+## A sequence that carries on by itself
+
+A sequence (bursts, lanes, a long recording) that a **camera drop** or a **restart of the app** (an update, a crash, a service restart) cut off starts again by itself. Its plan is kept on the Pi's own disk (not on the capture drive, which may be what dropped) and removed when you press **Stop**, when the sequence ends, when you Pause or when you Cancel.
+
+- When the camera is back (and, if the Sun was being tracked, tracking is back), the bar says *Resuming in 10 s* with **Cancel**, and a chip on the picture says the same. Then the next burst starts: the same name and folder, the numbers carry on (`b045` after `b044`), the total does not shrink. The burst that was cut off stays as the partial it is. Each resumed burst's note says `resumed_after` (`camera_drop` or `restart`) and `gap_s`.
+- After a restart it resumes only if the sequence was running (not stopped by you), was last seen running within 15 minutes (More, *Sequences*, can change that), and the camera and the drive are back and above the reserve. Otherwise nothing starts and a notice says why.
+- **A Stop by you is never resumed.** At most 6 resumes in an hour: after that it stops and says so (a camera that keeps dropping should be looked at: cable, port, supply, see [Troubleshooting](troubleshooting.md)). A failed start is tried again after a short wait, up to 4 times.
+- More, *Sequences*, has the switch *Resume an interrupted sequence by itself* (on by default).
+- Nothing here moves the mount. Tracking and guiding come back only as they did before ([after a camera drop](troubleshooting.md), [after a restart](updating.md#tracking-and-guiding-after-an-update-or-a-restart)); if the tracker does not come back, the recording is not started either.
 
 ## Format
 

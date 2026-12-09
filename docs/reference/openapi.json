@@ -94,6 +94,25 @@
         ],
         "type": "object"
       },
+      "AutoResumeStatus": {
+        "properties": {
+          "enabled": {
+            "description": "\"Resume an interrupted sequence by itself\" (default on).",
+            "type": "boolean"
+          },
+          "window_min": {
+            "description": "A plan whose last sign of life is older than this many minutes is not resumed (default 15).",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "window_min"
+        ],
+        "type": "object"
+      },
       "AutofocusStatus": {
         "properties": {
           "best": {
@@ -399,6 +418,9 @@
       },
       "CaptureStatus": {
         "properties": {
+          "auto_resume": {
+            "$ref": "#/components/schemas/AutoResumeStatus"
+          },
           "buffer_capacity": {
             "format": "uint",
             "minimum": 0.0,
@@ -501,6 +523,16 @@
               "null"
             ]
           },
+          "last_resume": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LastResumeStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "next_in_s": {
             "format": "double",
             "type": [
@@ -522,6 +554,17 @@
             "description": "Human-readable phase, e.g. \"finding exposure (3)\".",
             "type": "string"
           },
+          "plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PlanStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The running plan as it is kept on the app's own disk (null when nothing is running that could be resumed), the resumes done in the last hour, the last resume, a resume that is pending, and the setting (issue #299)."
+          },
           "ram_available_mb": {
             "format": "uint64",
             "minimum": 0.0,
@@ -529,6 +572,21 @@
               "integer",
               "null"
             ]
+          },
+          "resume_pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResumePendingStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "resumes": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
           },
           "state": {
             "description": "\"idle\" | \"single\" | \"sequence\" | \"flats\"",
@@ -562,6 +620,7 @@
           }
         },
         "required": [
+          "auto_resume",
           "buffer_capacity",
           "buffer_mb",
           "buffer_queued",
@@ -572,6 +631,7 @@
           "home_when_done",
           "paused",
           "phase",
+          "resumes",
           "state"
         ],
         "type": "object"
@@ -1540,6 +1600,38 @@
         ],
         "type": "object"
       },
+      "LastResumeStatus": {
+        "properties": {
+          "after": {
+            "description": "\"camera_drop\" or \"restart\".",
+            "type": "string"
+          },
+          "at": {
+            "description": "Unix seconds.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "burst": {
+            "description": "The number of the first burst after the resume.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "gap_s": {
+            "description": "Seconds between the last sign of life and the resume.",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "after",
+          "at",
+          "burst",
+          "gap_s"
+        ],
+        "type": "object"
+      },
       "Mat2": {
         "description": "Row-major 2x2 matrix.",
         "properties": {
@@ -2108,6 +2200,39 @@
         ],
         "type": "object"
       },
+      "PlanStatus": {
+        "properties": {
+          "burst": {
+            "description": "The number of the last burst started, and the total of the plan (null: until stopped).",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "bursts_total": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "\"bursts\" or \"lanes\".",
+            "type": "string"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "burst",
+          "kind"
+        ],
+        "type": "object"
+      },
       "PointingStatus": {
         "description": "What the mount points at: its own coordinates, and with a saved site the altitude, azimuth and how long until it crosses the meridian (the flip).",
         "properties": {
@@ -2349,6 +2474,55 @@
           "speed",
           "wall_elapsed_s",
           "wall_total_s"
+        ],
+        "type": "object"
+      },
+      "ResumePendingStatus": {
+        "properties": {
+          "after": {
+            "description": "\"camera_drop\" or \"restart\".",
+            "type": "string"
+          },
+          "attempts": {
+            "description": "Failed attempts so far.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "burst": {
+            "description": "The burst that will start.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "bursts_total": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "in_s": {
+            "description": "Seconds until the sequence starts again; null while something is still awaited.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "waiting_for": {
+            "description": "What is awaited (the camera, the drive, tracking), when `in_s` is null.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "after",
+          "attempts",
+          "burst"
         ],
         "type": "object"
       },
@@ -3982,6 +4156,48 @@
         "x-safety": "settings"
       }
     },
+    "/api/capture/auto-resume": {
+      "put": {
+        "description": "Persistent sequences (issue #299). Body: `{\"enabled\"?, \"window_min\"?}`: whether a sequence cut off by a camera drop or an app restart starts again by itself, and how many minutes after its last sign of life it still may (1 to 240, default 15). The plan is kept on the app's own disk (`sequence.plan` next to the settings file), cleared by Stop, the end of the sequence and a cancel. State in `status.capture`: `plan`, `resumes` (in the last hour, at most 6), `last_resume`, `resume_pending`, `auto_resume`",
+        "operationId": "put_api_capture_auto_resume",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Sets whether an interrupted sequence resumes by itself (default on) and how old its plan may be",
+        "tags": [
+          "settings"
+        ],
+        "x-safety": "settings"
+      }
+    },
     "/api/capture/buffer": {
       "put": {
         "description": "Capture: buffer. Body: `{\"mb\"}`: RAM buffer size (64–8192)",
@@ -4404,7 +4620,7 @@
     },
     "/api/capture/resume": {
       "post": {
-        "description": "starts the paused recording again (files named `…-resumed`)",
+        "description": "starts the paused recording again: the same name (no suffix), the burst counter carried on after the burst that was cut off, and each burst's `.json` note says `resumed_after: \"pause\"` and `gap_s`",
         "operationId": "post_api_capture_resume",
         "requestBody": {
           "content": {
@@ -4437,7 +4653,49 @@
             "description": "Refused: the reason is in `error`."
           }
         },
-        "summary": "Starts the paused recording again (files named …-resumed)",
+        "summary": "Starts the paused recording again, same name, numbering carried on",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/capture/resume-pending/cancel": {
+      "post": {
+        "description": "cancels a sequence that is waiting to start again by itself after a camera drop or an app restart (`status.capture.resume_pending`) and forgets its plan; an error when none is pending",
+        "operationId": "post_api_capture_resume_pending_cancel",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Cancels a resume that is pending (Resuming in N s) and forgets the plan",
         "tags": [
           "session"
         ],
