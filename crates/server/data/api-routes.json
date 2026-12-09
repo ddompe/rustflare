@@ -901,5 +901,26 @@
   "tag": "settings",
   "summary": "Sets the preview settings.",
   "description": "Sets the preview settings."
+ },
+ {
+  "method": "GET",
+  "path": "/api/diag",
+  "tag": "read",
+  "summary": "Can the diagnostic file be made, its progress, the newest file, the crash recorder",
+  "description": "Whether the diagnostic file can be made, how far a collection is, the newest file and what the crash recorder caught."
+ },
+ {
+  "method": "POST",
+  "path": "/api/diag/collect",
+  "tag": "moves",
+  "summary": "Starts making the diagnostic file; with camera_test the app stops for about a minute",
+  "description": "Starts making the diagnostic file (`rustflare-diag`, run by systemd as root). With `camera_test: true` the app is stopped for about a minute and started again while every camera is tested; refused while a recording runs."
+ },
+ {
+  "method": "GET",
+  "path": "/api/diag/download",
+  "tag": "read",
+  "summary": "The newest diagnostic file (.tgz), personal data removed",
+  "description": "The newest diagnostic file (.tgz): lsusb, dmesg, logs, the camera test and the crashes the recorder caught. Coordinates, tokens and serial numbers are removed."
  }
 ]

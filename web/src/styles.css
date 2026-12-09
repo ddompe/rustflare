@@ -98,6 +98,9 @@ button { min-height: var(--tap); padding: 0 1rem; background: var(--raised); bor
 button:hover:not(:disabled) { border-color: var(--fg); }
 button:active:not(:disabled) { transform: translateY(1px); }
 button:disabled { opacity: .45; cursor: default; }
+a.btn-link { display: flex; align-items: center; justify-content: center; min-height: var(--tap); padding: 0 1rem; background: var(--accent); color: var(--accent-ink); border: 1.5px solid var(--accent); border-radius: var(--radius); font-weight: 750; text-decoration: none; text-align: center; }
+a.btn-link:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.diag > * + * { margin-top: .75rem; }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 750; }
 button.primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
 button.danger { background: var(--danger); border-color: #ff8a80; color: #fff; font-weight: 750; }

@@ -51,6 +51,20 @@ polkit.addRule(function (action, subject) {
 });
 RULE
         chmod 644 /etc/polkit-1/rules.d/50-rustflare-poweroff.rules
+        # lets the recorder start the two diagnostic collections behind the app's Send diagnostics button (they run as root and read the kernel
+        # log, the USB devices and the journal), and nothing else
+        cat > /etc/polkit-1/rules.d/50-rustflare-diag.rules <<RULE
+// Lets the recorder (account "$RUN_USER") start the diagnostic collection units, and nothing else.
+polkit.addRule(function (action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        (action.lookup("unit") == "rustflare-diag-collect.service" || action.lookup("unit") == "rustflare-diag-collect-quick.service") &&
+        action.lookup("verb") == "start" &&
+        subject.user == "$RUN_USER") {
+        return polkit.Result.YES;
+    }
+});
+RULE
+        chmod 644 /etc/polkit-1/rules.d/50-rustflare-diag.rules
     fi
     # Which cores the stacker may use is a per-machine choice, written once and never overwritten (an administrator's edit stays; an upgrade keeps it).
     # A Raspberry Pi with four or more cores confines the stacker to cores 2 and 3 (the USB and SD-card interrupts are served by core 0 and the recorder
@@ -68,11 +82,14 @@ RULE
     fi
     systemctl daemon-reload || true
     systemctl enable rustflare.service >/dev/null 2>&1 || true
+    # the crash recorder: it keeps evidence when the app ends, for the Send diagnostics file; almost no load
+    systemctl enable rustflare-diag-watch.service >/dev/null 2>&1 || true
     # the stacker is always ready: it waits at the lowest priority and only touches recordings the recorder has marked finished
     systemctl enable rustflare-stack.service >/dev/null 2>&1 || true
     # restart (not start) so an upgrade runs the new binary
     systemctl restart rustflare.service || true
     systemctl restart rustflare-stack.service || true
+    systemctl restart rustflare-diag-watch.service >/dev/null 2>&1 || true
     ;;
 esac
 exit 0

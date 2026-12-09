@@ -1,0 +1,59 @@
+# Sending us what we need when something does not work
+
+A camera that is not found, a mount that is not listed, an app that crashes: we cannot see your computer, so the app makes **one file** with everything we need and you email it to us. It takes about two minutes, changes nothing on your computer, and removes your site coordinates, passwords, Bluetooth tokens and serial numbers before it writes anything.
+
+The version must be 0.20.0 or newer (the corner of the status bar shows it); on an older one, update first ([Updating](updating.md)).
+
+## 1. Something does not work: make the file in the app
+
+No terminal needed. With everything plugged in the way it fails (the camera or mount connected, and **switched on**):
+
+1. Open **More** and then **Send diagnostics**.
+2. Leave **Also test the cameras** on if nothing is recording. The app stops for about a minute and starts again by itself (the page reconnects); it is stopped only so the test can have the cameras to itself. The test lists every camera, opens each one, reads its settings and takes ten short frames, in a separate program, so a camera that crashes the test cannot hurt anything and tells us exactly where it stopped. While a recording runs the switch is off and the file is made without it.
+3. Press **Make the diagnostic file**. A line says what it is doing.
+4. When it is done, press **Download** and **email that file to us**, with what you expected ("the ASI2600MC and the ASI120 are plugged in") and what you saw ("only the ASI120 is listed").
+
+## 1b. The same from a terminal
+
+With a terminal on the computer (over SSH, or on its own screen):
+
+```sh
+sudo rustflare-diag
+```
+
+It lists what it is doing, and asks one question: *"The app will be stopped for about a minute... may I stop the app?"* Answer `y` if nothing is recording. The app is stopped only so the **camera test** can have the cameras to itself; it is started again by the tool. The test lists every camera, opens each one, reads its settings and takes ten short frames, in a separate program, so a camera that crashes the test cannot hurt anything and tells us exactly where it stopped.
+
+At the end it prints the path of one file, `rustflare-diag-<date>.tgz` in your home folder. **Email that file to us.** Copy it to your laptop first if you ran it over SSH:
+
+```sh
+scp <your-user>@<the-computer>:rustflare-diag-*.tgz .
+```
+
+If the app is recording and you cannot stop it, run `sudo rustflare-diag --no-camera-test` instead (we then miss the camera test, so tell us which cameras you expect).
+
+## 2. The app crashes: nothing to turn on
+
+A small recorder runs in the background from the moment the package is installed (it uses almost nothing). Use RustFlare as you normally do. Each time the app ends in a way you did not ask for, the recorder saves how it ended (for example *signal 11, a crash inside a camera library*), the app's last 400 log lines, the kernel messages around it (a USB camera dropping off the bus, running out of memory), the USB devices, and the power and temperature readings. It also notes every time a USB device appears or disappears.
+
+After a crash, make the file as in step 1 and send it: it contains everything the recorder caught. More, Send diagnostics says how many crashes it has caught. In a terminal: `rustflare-diag status`; to stop the recorder: `sudo rustflare-diag watch-off`.
+
+## Tell us too
+
+- What you expected ("the ASI2600MC and the ASI120 are plugged in") and what you saw ("only the ASI120 is listed").
+- Which cameras and mounts work and which do not, by model name, and whether it happens with one of them alone.
+- What you were doing when the app crashed (changing a setting, starting a recording, unplugging).
+- The USB cable and port: the blue ports of a Raspberry Pi 5 are USB 3.
+
+## What is in the file
+
+| File | What it is for |
+|---|---|
+| `usb.txt` | `lsusb`, the USB tree with speeds, the permissions of every USB device (a camera the app is not allowed to open looks like a camera that is not found), the serial devices |
+| `dmesg.txt` | the kernel's messages: a camera that resets, a USB controller that complains, a serial port that appears |
+| `system.txt` | the computer, the versions of the app and of the camera libraries, which camera library the app can load, the udev rules, what else uses the serial ports |
+| `camera-test.txt` | the camera self-test, step by step |
+| `app-journal.txt`, `app-logs/` | the app's own log and its event and mount-command logs of the last days |
+| `crashes/`, `watch.jsonl` | what the crash recorder caught |
+| `settings.json`, `app-api.json`, `health-check.txt` | the app's settings (the place removed), what it reports, the output of `rustflare-check` |
+
+Open the `.tgz` yourself if you want to see it all before sending (`tar tzf rustflare-diag-*.tgz`, then `tar xzf`): it is plain text.

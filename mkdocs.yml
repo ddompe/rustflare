@@ -25,6 +25,7 @@ nav:
       - After each burst (video, stacks): guide/recording-modes.md
       - Updating: guide/updating.md
       - Troubleshooting and FAQ: guide/troubleshooting.md
+      - Sending us diagnostics: guide/sending-diagnostics.md
   - Reference:
       - Monitoring and debugging with an agent (OpenAPI, MCP): reference/agents.md
       - Hardware: reference/hardware.md
