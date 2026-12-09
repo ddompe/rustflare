@@ -158,6 +158,7 @@ def system_text():
         ("computer model", "tr -d '\\0' < /proc/device-tree/model 2>/dev/null; echo; uname -a; cat /etc/os-release | head -5"),
         ("memory", "free -m; cat /proc/sys/vm/swappiness"),
         ("power and heat (Raspberry Pi)", "vcgencmd get_throttled 2>&1; vcgencmd measure_temp 2>&1"),
+        ("Raspberry Pi 5 USB power: current limit, supply rating and input voltage (usb_max_current_enable=0 is the default 600 mA total; 1 only with a verified 5 V / 5 A supply)", "vcgencmd get_config usb_max_current_enable 2>&1; echo 'supply max_current (mA, hex; empty = the supply did not say):'; od -An -tx1 /proc/device-tree/chosen/power/max_current 2>&1; vcgencmd pmic_read_adc 2>&1 | grep -E 'EXT5V_V'; echo 'config.txt:'; grep -h -i -E 'usb_max_current|max_usb' /boot/firmware/config.txt /boot/config.txt 2>&1; echo 'over-current events in the kernel log:'; dmesg -T 2>&1 | grep -i 'over-current' | tail -30"),
         ("disk space", "df -h 2>&1 | head -20"),
         ("who runs the app and in which groups", f"systemctl show {UNIT} -p User -p SupplementaryGroups -p ExecMainStatus -p ExecMainCode -p NRestarts -p Result -p ActiveState -p SubState 2>&1; id rustflare 2>&1; ls -ld /var/lib/rustflare 2>&1"),
         ("package versions", "dpkg -l rustflare libasi libusb-1.0-0 2>&1 | tail -5; dpkg -l | grep -i -E 'libasi|asicamera|playerone|zwo|indi|modemmanager' 2>&1"),
@@ -349,7 +350,7 @@ def record_crash(prev_invocation, props, reason):
         write(os.path.join(d, "app-log-before-the-end.txt"), redact_text(run(["journalctl", f"_SYSTEMD_INVOCATION_ID={prev_invocation}", "--no-pager", "-o", "short-iso", "-n", "400"], 30)))
     write(os.path.join(d, "kernel.txt"), redact_text(sh("dmesg -T 2>&1 | tail -250 || journalctl -k -n 250 --no-pager")))
     write(os.path.join(d, "usb.txt"), redact_text(run(["lsusb", "-t"]) + "\n" + run(["lsusb"])))
-    write(os.path.join(d, "machine.txt"), redact_text(sh("uptime; free -m; vcgencmd get_throttled 2>&1; vcgencmd measure_temp 2>&1; df -h / 2>&1 | tail -2")))
+    write(os.path.join(d, "machine.txt"), redact_text(sh("uptime; free -m; vcgencmd get_throttled 2>&1; vcgencmd measure_temp 2>&1; vcgencmd get_config usb_max_current_enable 2>&1; df -h / 2>&1 | tail -2")))
     write(os.path.join(d, "coredump.txt"), redact_text(sh("coredumpctl list --no-pager 2>&1 | tail -5; coredumpctl info rustflare-server --no-pager 2>&1 | head -60")))
     return d
 
