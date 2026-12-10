@@ -42,4 +42,5 @@ an accepted record: supersede it with a new one and link both ways.
 | [0034](0034-persistent-sequences.md) | A sequence is a plan on the app's own disk and carries on after a drop or a restart | Accepted (simulators only) |
 | [0035](0035-size-the-buffer-once-and-bound-the-stacker.md) | Size the RAM buffer once per sequence for at least two bursts, say so up front when it cannot, release rings, bound the stacker's memory | Accepted (simulators only) |
 | [0037](0037-guiding-calibration-keeps-its-pier-side.md) | The saved guiding calibration keeps the side of the pier it was made on; a restart on the other side turns it over when a flip explains it and refuses it otherwise | Accepted (simulators and unit tests only) |
+| [0040](0040-switch-the-cooler-off-at-once.md) | Switching a camera's cooler off is immediate: the gradual warm-up is removed, not made a setting | Accepted (simulators only) |
 | [0036](0036-grade-stacks-against-their-folder.md) | Measure every stack once (header and manifest), grade it against the other stacks of its folder when listed, backfill by the stacker at low priority | Accepted (simulators and synthetic stacks only) |

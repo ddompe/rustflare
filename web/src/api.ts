@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 export interface Control { id: string; label: string; min: number; max: number; step: number; value: number; unit: string | null; log: boolean }
-export interface Cooler { available: boolean; on: boolean; target_c: number | null; target_min_c: number | null; target_max_c: number | null; power_pct: number | null; temp_c: number | null; fan: boolean | null; heater: boolean | null; warming_up: boolean }
+export interface Cooler { available: boolean; on: boolean; target_c: number | null; target_min_c: number | null; target_max_c: number | null; power_pct: number | null; temp_c: number | null; fan: boolean | null; heater: boolean | null }
 export interface CameraStatus { driver: string; id: string; name: string; controls: Control[]; temperature_c: number | null; cooler?: Cooler; width: number; height: number; bits: number; binning?: number; binning_modes?: number[]; frames?: number; manual_exposure?: boolean; exposing?: boolean; picture_ready?: boolean; bayer?: string | null; fps: number; mean: number; saturated: number; peak?: number; histogram: number[]; histogram_rgb?: number[][]; saturated_rgb?: number[]; usb?: { speed_mbps: number; slow: boolean } }
 export interface Tracking { mode: string; x: number; y: number; radius: number | null; lost: boolean }
 export interface Calibration { primary_dir: { x: number; y: number }; secondary_dir: { x: number; y: number } }
@@ -38,7 +38,7 @@ export interface Status {
   /** A rehearsal of an eclipse on the simulated camera, while one runs. */
   rehearsal?: { mode: 'total' | 'annular' | 'partial'; phase: string; progress: number; wall_elapsed_s: number; wall_total_s: number; speed: number; totality_s: number | null; depth_pct: number | null } | null
   /** Powering the Pi off when a recording finishes by itself: armed, waiting for the mount or the stacking, or counting down. */
-  power_off?: { phase: 'armed' | 'waiting_cooler' | 'waiting_mount' | 'waiting_stacker' | 'countdown'; seconds_left: number | null; message: string } | null
+  power_off?: { phase: 'armed' | 'waiting_mount' | 'waiting_stacker' | 'countdown'; seconds_left: number | null; message: string } | null
   power_off_available?: boolean
   /** What the computer runs on: the battery, a Raspberry Pi's supply, whether it can sleep, and what RustFlare does about it. */
   power?: {
@@ -54,7 +54,7 @@ export interface Status {
     lowest_input_v: number | null
     low_battery_action: 'stopped' | 'poweroff' | null
   }
-  /** Switch the camera's cooler off (the gentle warm-up first) when a recording finishes by itself. */
+  /** Switch the camera's cooler off when a recording finishes by itself. */
   cooler_off_when_done?: boolean
   eclipse_settings?: { mode: 'auto' | 'off' | 'force'; trace: boolean; trace_running: boolean; keyframes: number }
   occluder?: { x: number; y: number; r: number; predicted: boolean } | null

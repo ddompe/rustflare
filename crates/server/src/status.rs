@@ -83,8 +83,6 @@ pub struct CoolerView {
     pub temp_c: Option<f64>,
     pub fan: Option<bool>,
     pub heater: Option<bool>,
-    /// The target is being raised step by step before the cooler is switched off (see `cooler.rs`).
-    pub warming_up: bool,
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -768,7 +766,7 @@ pub struct Status {
     pub power: PowerStatus,
     /// The permission to power the Pi off is installed (the package's polkit rule): without it the switch is greyed with the reason.
     pub power_off_available: bool,
-    /// Switch the camera's cooler off (the gentle warm-up first) when a recording finishes by itself, without powering the Pi off.
+    /// Switch the camera's cooler off when a recording finishes by itself, without powering the Pi off.
     pub cooler_off_when_done: bool,
     /// A rehearsal of an eclipse on the simulated camera, while one runs.
     pub rehearsal: Option<RehearsalStatus>,

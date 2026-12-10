@@ -15,7 +15,6 @@ mod calstore;
 mod catalog;
 mod asynclog;
 mod config;
-mod cooler;
 mod engine;
 mod occluder;
 #[cfg(test)]

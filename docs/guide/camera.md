@@ -41,7 +41,7 @@ A camera with a thermoelectric cooler (for example the ZWO ASI533MC Pro) gets a 
 
 Cooling helps long exposures; for the few milliseconds of a Sun or planet frame it changes little, so leaving it off is fine. Set the target first, then switch on: the camera needs a few minutes to get there and the power readout settles when it has.
 
-**Switching off is gentle.** While the sensor is cold (below 15 degrees) a request to switch the cooler off raises the target 1 degree every 15 seconds (about 4 degrees a minute) and switches off when the sensor is near room temperature, or when the cooler is idle. The switch reads *Warming the sensor before switching off*, and **Switch off now** cuts the cooler at once if you must. A sensor warmed too fast is stressed and its window mists; do not cover or open a cold camera. The cooler is not switched on by itself, and closing the camera in RustFlare leaves it as it was.
+**Switching off is immediate.** The switch turns the camera's cooler off at once; RustFlare does not warm the sensor first (modern sealed sensors do not need it, [ADR 0040](../adr/0040-switch-the-cooler-off-at-once.md)). If your camera's maker recommends warming it gradually, raise the target in steps by hand first, then switch off. A sensor that is still cold mists its window if you cover or open the camera: let it reach room temperature first. The cooler is not switched on by itself and its target is not changed by itself, and closing the camera in RustFlare leaves it as it was.
 
 The simulator has a cooled colour camera ("Simulated cooled colour camera (RGGB)") for trying it out; its sensor moves about a degree a second.
 

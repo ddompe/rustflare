@@ -1112,13 +1112,13 @@ test('the software version is in the corner of the status bar', async ({ page })
 })
 
 test.describe('cooled camera', () => {
-  const status = async (page: Page) => (await (await page.request.get('/api/status')).json()) as { camera?: { temperature_c: number | null; cooler: { available: boolean; on: boolean; target_c: number | null; power_pct: number | null; warming_up: boolean; fan: boolean | null; heater: boolean | null } } }
+  const status = async (page: Page) => (await (await page.request.get('/api/status')).json()) as { camera?: { temperature_c: number | null; cooler: { available: boolean; on: boolean; target_c: number | null; power_pct: number | null; fan: boolean | null; heater: boolean | null } } }
   const openCooled = async (page: Page) => {
     await post(page, '/camera/close')
     await post(page, '/camera/open', { driver: 'simulator', id: 'sim_cooled' })
     await expect.poll(async () => (await status(page)).camera?.cooler.available).toBe(true)
   }
-  test.afterEach(async ({ page }) => { await put(page, '/camera/cooler', { on: false, immediate: true }) })
+  test.afterEach(async ({ page }) => { await put(page, '/camera/cooler', { on: false }) })
 
   test('an uncooled camera has no cooler section and the API refuses', async ({ page }) => {
     await page.goto('/')
@@ -1152,21 +1152,21 @@ test.describe('cooled camera', () => {
     await expect.poll(async () => (await status(page)).camera?.cooler.heater).toBe(true)
   })
 
-  test('switching off a cold sensor warms it gradually, and can be forced', async ({ page }) => {
+  test('switching off a cold sensor is immediate, and a retired immediate field is ignored', async ({ page }) => {
     await openCooled(page)
     await put(page, '/camera/cooler', { target_c: -20, on: true })
     await expect.poll(async () => (await status(page)).camera?.temperature_c ?? 99, { timeout: 15_000 }).toBeLessThan(10)
-    const r = await put(page, '/camera/cooler', { on: false })
-    expect(((await r.json()) as { warming_up: boolean }).warming_up).toBe(true)
-    const c = (await status(page)).camera!.cooler
-    expect(c.on).toBe(true) // still on: the target is raised step by step
-    expect(c.warming_up).toBe(true)
+    const r = await put(page, '/camera/cooler', { on: false, immediate: true })
+    expect(r.ok()).toBe(true)
+    await expect.poll(async () => (await status(page)).camera?.cooler.on).toBe(false)
+    await put(page, '/camera/cooler', { on: true })
+    await expect.poll(async () => (await status(page)).camera?.cooler.on).toBe(true)
+    await put(page, '/camera/cooler', { on: false })
+    await expect.poll(async () => (await status(page)).camera?.cooler.on).toBe(false)
     await page.goto('/')
     await page.getByRole('tab', { name: /^Camera/ }).click()
-    await expect(page.getByText('Warming the sensor before switching off')).toBeVisible()
-    await page.getByRole('button', { name: 'Switch off now' }).click()
-    await expect.poll(async () => (await status(page)).camera?.cooler.on).toBe(false)
-    expect((await status(page)).camera?.cooler.warming_up).toBe(false)
+    await page.locator('details.disc', { has: page.locator('.disc-title', { hasText: /^Cooler$/ }) }).locator('summary').click()
+    await expect(page.getByText('Switching the cooler off is immediate')).toBeVisible()
   })
 })
 
