@@ -79,7 +79,7 @@ Update the system yourself, with the Pi idle: `sudo apt update && sudo apt full-
 
 ## 5. Network, power and heat
 
-- **Power:** use the official 27 W supply. A weak supply shows as under-voltage in `vcgencmd get_throttled` (and in `rustflare-check`) and as camera or drive disconnects.
+- **Power:** use the official 27 W supply (or one that really delivers 5 V at 5 A; with a supply the Pi does not recognise as 5 A it keeps all USB ports to 600 mA together, which a camera plus a drive can exceed: [Troubleshooting](troubleshooting.md#raspberry-pi-5-the-usb-current-limit) says how to check and the one safe way to lift that). A weak supply shows as under-voltage in `vcgencmd get_throttled` (and in `rustflare-check`) and as camera or drive disconnects.
 - **Heat:** with the stacker working the Pi 5 reached 70 C in the open with no throttling; use the active cooler or a case with a fan for a day in the sun.
 - **Wi-Fi power saving** can add latency to the phone's live view. To switch it off for your connection: `sudo nmcli connection modify "<connection name>" 802-11-wireless.powersave 2` (not measured here).
 - **The hotspot** for use away from home is described in [Field networking](hotspot.md).

@@ -576,7 +576,7 @@ struct ResumeStart {
     /// The number of the last burst that was started: the next one is numbered after it.
     burst_no: u32,
     lanes_dir: Option<PathBuf>,
-    /// `camera_drop`, `restart` or `pause`, written into each burst's note with the gap.
+    /// `camera_drop`, `restart`, `pause` or `flip`, written into each burst's note with the gap.
     after: &'static str,
     gap_s: f64,
     resumes: Vec<u64>,
@@ -801,6 +801,8 @@ pub struct Engine {
     cal_generation: u32,
     /// the camera, optics and mount a restore of the saved guiding calibration was last tried for (once each)
     cal_restore_tried: Option<crate::calstore::Context>,
+    /// since when the restore waits for the mount's first position (its side of the pier is read from the hour angle)
+    cal_restore_since: Option<Instant>,
     /// Debug aid: keep the frame (and what the software knew) whenever tracking is lost. Setting `debug.lost_frames`, on by default.
     save_lost: bool,
     /// Keep the raw frames of a dark or flat after its master was saved. Setting `calibration_frames.keep`, off by default (ADR 0033).
@@ -853,7 +855,8 @@ pub struct Engine {
     auto_pre: Option<Value>,
     /// The last capture that was started, and (while an automatic flip has paused one) the one to start again afterwards.
     last_capture: Option<ResumeSpec>,
-    resume_after_flip: Option<ResumeSpec>,
+    /// A recording paused for the automatic flip: what it was, and where its numbering carries on (the name does not change).
+    resume_after_flip: Option<(ResumeSpec, ResumeStart)>,
     resume_at: Option<Instant>,
     /// When the guiding calibration in use was saved, if it is one restored from an earlier session (not made now): shown on the Track tab (issue #135).
     cal_restored_from: Option<String>,
@@ -1126,6 +1129,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         auto_flip: crate::config::read(storage.config_file()).get("auto_flip").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default(),
         cal_generation: 0,
         cal_restore_tried: None,
+        cal_restore_since: None,
         sun_model: { let mut m = crate::sunmodel::SunModel::default(); m.set_gate_floor(model_gate_floor(first_status.profile)); m },
         drift_model: DriftModel::default(),
         dead: None,
@@ -1716,23 +1720,6 @@ impl Engine {
         Ok(pre)
     }
 
-    /// What is left of the running capture, as a spec that can be started again (cycles or bursts already done are taken off).
-    fn remaining_spec(&self) -> Option<ResumeSpec> {
-        let Job::Capture(j) = &self.job else { return None };
-        let done = j.burst_no.saturating_sub(1);
-        match self.last_capture.clone()? {
-            ResumeSpec::Bursts { name, frames, seconds, interval_s, bursts, format, on_full, home_when_done } => {
-                let bursts = bursts.map(|b| b.saturating_sub(done).max(1));
-                Some(ResumeSpec::Bursts { name, frames, seconds, interval_s, bursts, format, on_full, home_when_done })
-            }
-            ResumeSpec::Lanes { name, kind, cycle_interval_s, lanes, cycles, format, on_full, home_when_done } => {
-                let n = lanes.len().max(1) as u32;
-                let cycles = cycles.map(|c| c.saturating_sub(done / n).max(1));
-                Some(ResumeSpec::Lanes { name, kind, cycle_interval_s, lanes, cycles, format, on_full, home_when_done })
-            }
-        }
-    }
-
     fn spec_command(spec: ResumeSpec, suffix: &str) -> Command {
         let more = |n: Option<String>| {
             if suffix.is_empty() { return n; } // carrying on keeps the name as it was (issue #299)
@@ -2051,11 +2038,15 @@ impl Engine {
             return;
         }
         self.resume_at = None;
-        let Some(spec) = self.resume_after_flip.take() else { return };
-        let cmd = Self::spec_command(spec, "-after-flip");
+        let Some((spec, start)) = self.resume_after_flip.take() else { return };
+        self.resume_start = Some(ResumeStart { burst_no: start.burst_no, lanes_dir: start.lanes_dir.clone(), after: "flip", gap_s: (unix_now() as f64 - start.gap_s).max(0.0), resumes: vec![], started_unix: None });
+        let cmd = Self::spec_command(spec, "");
         match self.handle(cmd) {
             Ok(_) => self.event("capture_resumed", json!({ "after": "meridian flip" })),
-            Err(e) => self.status.error = Some(format!("could not resume the recording after the flip: {e}")),
+            Err(e) => {
+                self.resume_start = None;
+                self.status.error = Some(format!("could not resume the recording after the flip: {e}"));
+            }
         }
         self.publish();
     }
@@ -2125,7 +2116,11 @@ impl Engine {
         if !matches!(self.job, Job::Idle) {
             // pause the recording: it starts again by itself once the flip is done
             if matches!(self.job, Job::Capture(_)) && self.resume_after_flip.is_none() {
-                self.resume_after_flip = self.remaining_spec();
+                // the burst that is cut off stays as it is, the numbering carries on after it and the name does not change (no "-after-flip")
+                if let Some((spec, mut start)) = self.continuation() {
+                    start.after = "flip";
+                    self.resume_after_flip = Some((spec, start));
+                }
             }
             self.abort_job("paused for the automatic meridian flip");
         }
@@ -2195,6 +2190,13 @@ impl Engine {
                     self.calibration = Some(c);
                     self.cal_restored_from = None;
                     cal_txt = "the guiding calibration was turned over (both directions reversed)".into();
+                    // saved over the file with the side the mount is on now: the flip is only ever started past the meridian to turn over, so after
+                    // it the mount is on the west side (before it, east); a restart then finds this one and not the pre-flip one (issue #304)
+                    if let Some(ctx) = self.cal_context() {
+                        let side = if f.mount_ha_h.unwrap_or(0.0) > 0.0 { crate::calstore::Side::West } else { crate::calstore::Side::East };
+                        if let Err(e) = crate::calstore::save(self.storage.config_file(), &ctx, &c, chrono::Utc::now().timestamp(), Some(side)) { log::warn!("the turned-over guiding calibration was not saved: {e}"); }
+                        self.cal_restore_tried = Some(ctx);
+                    }
                 } else {
                     cal_txt = "there is no guiding calibration: calibrate before guiding".into();
                 }
@@ -2208,7 +2210,8 @@ impl Engine {
             let summary = format!("{turned_txt}; {cal_txt}");
             let flags_after = self.mount.as_ref().and_then(|m| m.raw_flags());
             let attempt = if f.auto { self.auto_attempts.max(1) } else { 1 };
-            let rec = json!({ "pre": f.pre, "slew_s": f.slew_s, "total_s": total, "image_turned_over": f.centre.map(|c| c.1), "turned_over": turned.map(|t| t.0), "turned_over_from": turned.map(|t| t.1),
+            let finished_unix = chrono::Utc::now().timestamp();
+            let rec = json!({ "finished_unix": finished_unix, "pre": f.pre, "slew_s": f.slew_s, "total_s": total, "image_turned_over": f.centre.map(|c| c.1), "turned_over": turned.map(|t| t.0), "turned_over_from": turned.map(|t| t.1),
                 "calibration": cal_txt, "summary": summary, "target_px": f.centre.map(|c| c.0), "post_error_px": post_error_px, "result": result,
                 "mount_flags_before": f.flags_before, "mount_flags_after": flags_after, "mount_hour_angle_h": f.mount_ha_h, "attempt": attempt });
             let _ = crate::config::set(self.storage.config_file(), "last_flip", rec.clone());
@@ -4143,14 +4146,33 @@ impl Engine {
         if self.calibration.is_some() || !matches!(self.guide, GuideState::Off) { return; }
         let Some(ctx) = self.cal_context() else { return };
         if self.cal_restore_tried.as_ref() == Some(&ctx) { return; }
+        // the mount's side comes from its hour angle (issue #304): wait a little for its first position (the site is needed too)
+        let waited = *self.cal_restore_since.get_or_insert_with(Instant::now);
+        let ha = self.mount_meridian().map(|v| v.0);
+        if ha.is_none() && self.site.is_some() && waited.elapsed() < Duration::from_secs(20) { return; }
         self.cal_restore_tried = Some(ctx.clone());
+        self.cal_restore_since = None;
         let now = chrono::Utc::now().timestamp();
-        let Some((cal, at)) = crate::calstore::load(self.storage.config_file(), &ctx, now) else { return };
-        self.calibration = Some(cal);
-        let when = chrono::DateTime::from_timestamp(at, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
-        self.event("calibration_restored", json!({ "at": at }));
-        self.cal_restored_from = Some(when.clone());
-        self.notice("info", format!("The guiding calibration from {when} is in use again (same camera, telescope and mount). Calibrate again if the camera was turned since."));
+        let flip_turned = crate::config::read(self.storage.config_file()).get("last_flip")
+            .filter(|f| f.get("turned_over").and_then(Value::as_bool) == Some(true)).and_then(|f| f.get("finished_unix")?.as_i64());
+        let side_now = ha.and_then(crate::calstore::Side::from_hour_angle_checked);
+        let Some(r) = crate::calstore::restore(self.storage.config_file(), &ctx, now, side_now, flip_turned) else { return };
+        let when = chrono::DateTime::from_timestamp(r.at, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+        match (r.cal, r.plan) {
+            (Some(cal), plan) => {
+                self.calibration = Some(cal);
+                let turned = plan == crate::calstore::Restore::TurnedOver;
+                self.event("calibration_restored", json!({ "at": r.at, "turned_over": turned }));
+                self.cal_restored_from = Some(when.clone());
+                let extra = if turned { " It was turned over because the mount is on the other side of the pier than when it was made (a meridian flip since)." } else { "" };
+                self.notice("info", format!("The guiding calibration from {when} is in use again (same camera, telescope and mount).{extra} Calibrate again if the camera was turned since."));
+            }
+            (None, plan) => {
+                let why = match plan { crate::calstore::Restore::Refuse(w) => w, _ => "it could not be used".into() };
+                self.event("calibration_not_restored", json!({ "at": r.at, "why": why }));
+                self.notice("warning", format!("The guiding calibration from {when} was not used: {why}. Calibrate again before guiding."));
+            }
+        }
     }
 
     fn poll_mount(&mut self) {
@@ -6268,7 +6290,8 @@ impl Engine {
                         self.cal_generation += 1;
                         if let Some(ctx) = self.cal_context() {
                             let now = chrono::Utc::now().timestamp();
-                            if let Err(e) = crate::calstore::save(self.storage.config_file(), &ctx, &cal, now) { log::warn!("the guiding calibration was not saved: {e}"); }
+                            let side = self.mount_meridian().map(|v| crate::calstore::Side::from_hour_angle(v.0));
+                            if let Err(e) = crate::calstore::save(self.storage.config_file(), &ctx, &cal, now, side) { log::warn!("the guiding calibration was not saved: {e}"); }
                             self.cal_restore_tried = Some(ctx);
                         }
                         self.guide = GuideState::Off;
@@ -6290,7 +6313,7 @@ impl Engine {
             self.status.guiding.target = None;
             self.status.guiding.error_px = None;
             cmd = Some(GuideCommand::STOP);
-            failure = Some("guiding stopped: the error grew after three corrections in a row, so the mount is not moving the way the calibration says (a pier flip, or a calibration made on a bad measurement). Calibrate again.".into());
+            failure = Some("guiding stopped: the error kept growing after the corrections, so the mount is not moving the way the calibration says (a pier flip, or a calibration made on a bad measurement). Calibrate again, then Hold position.".into());
         }
         if let Some(c) = cmd {
             self.pulsing = c != GuideCommand::STOP;

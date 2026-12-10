@@ -2290,6 +2290,13 @@
           "undervoltage_since_boot": {
             "description": "Under-voltage has happened since the Pi booted.",
             "type": "boolean"
+          },
+          "usb_max_current": {
+            "description": "A Pi 5's `usb_max_current_enable` (firmware setting): `Some(true)` lifts the USB ports' total limit from 600 mA to 1.6 A, which is only safe on a supply that really delivers 5 V at 5 A; `Some(false)` is the default limit. `None` where the Pi does not say (not a Pi 5).",
+            "type": [
+              "boolean",
+              "null"
+            ]
           }
         },
         "required": [
@@ -3802,7 +3809,7 @@
   "info": {
     "description": "The recorder, mount, tracker and guider of a RustFlare Pi. JSON over HTTP; errors are 400 {\"error\": \"...\"}. The web page uses only this API. This is an access-controlled LAN service, not an internet service: set a password (and HTTPS) before giving anything outside your network access to it. Every operation carries a safety tag (`x-safety`, the first of its `tags`): an agent can be allowed `read` and `debug` freely and asked to confirm the rest. The state an agent reads most is `GET /api/status` (schema `Status`).",
     "title": "RustFlare API",
-    "version": "0.20.0"
+    "version": "0.21.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -8889,6 +8896,77 @@
           }
         },
         "summary": "Any of enabled, policy (when_idle, between_bursts, always), min_gap_s, keep_percent (1 to 100), multipoint, threads (1 to 4), float, flat, darks (p...",
+        "tags": [
+          "settings"
+        ],
+        "x-safety": "settings"
+      }
+    },
+    "/api/stack/measure": {
+      "get": {
+        "description": "Stack: how the measuring goes. Body: `{measure: {queued, done, failed, current, last_error}, updated}` from the stacker's status file",
+        "operationId": "get_api_stack_measure",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Stack: how the measuring goes",
+        "tags": [
+          "read"
+        ],
+        "x-safety": "read"
+      },
+      "post": {
+        "description": "Stack: measure old stacks. Body: `{\"path\":\"stacks/...\",\"again\"?}`: asks the stacker service to measure the stack (or every stack in the folder) that has no measurements yet (`again` measures all): level, sharpness, noise, one-sided shading, written into the FITS header (STKLEVEL, STKSHARP, STKNOISE, STKGRAD; the pixels are not changed) and into `stacks/manifest.json`. The stacker does it at low priority, one stack at a time, only while no recording is under way. 409 while capturing or when no stacker is running. Returns `{queued, already_measured}`",
+        "operationId": "post_api_stack_measure",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Stack: measure old stacks",
         "tags": [
           "settings"
         ],

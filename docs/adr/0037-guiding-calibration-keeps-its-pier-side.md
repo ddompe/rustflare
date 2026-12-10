@@ -1,0 +1,24 @@
+# 0037. The saved guiding calibration keeps its pier side
+
+- Status: Accepted (simulators and unit tests only)
+- Date: 2026-12-09
+
+## Context
+
+The guiding calibration (which way each mount axis moves the picture) was saved by camera, optics and mount (ADR of issue #99) and restored after a restart. A meridian flip turns the picture by 180 degrees and the app turns the calibration in memory, but the file kept the pre-flip one. On 2026-12-09 the Pi restarted 7 minutes after an automatic flip, the pre-flip calibration was restored and guiding restarted with it: every correction pushed the wrong way and the error grew from 74 to 107 px in 50 s until the owner stopped it (issue #304).
+
+## Decision
+
+1. The file (`guiding_calibration` in the config) also holds `side`, `east` or `west`: the sign of the mount's hour angle when it was saved. A flip that turned the mount over saves the turned-over calibration over the file with the new side. The flip record (`last_flip`) gets `finished_unix`.
+2. On restore the mount's side is read the same way, with no answer within 3 minutes of the meridian or when the position is unknown. Equal sides: restored as saved. Different sides and a flip that turned the mount over finished after the file was saved: restored turned over (and saved so), and the notice says it. Anything else (a file without a side, an unknown side, different sides with no flip on record): not restored, a warning says why and to calibrate again. Guiding never starts from a calibration of the other side.
+3. The divergence watchdog of the guider gets a second rule, a steady growth of the offset over a few corrections within a minute and a half, because judging once per burst made three growing judgements in a row too slow.
+
+## Alternatives considered
+
+- The pier side from the mount's flags: the AM3 `:GU#` flags changed at the flip (`NGM010000211` to `NGM010000291`) but which character means the pier side is not documented, so nothing decides on it. When it is confirmed, `Side` can come from it with the same file format.
+- Keeping both sides in the file: a second copy adds nothing, the turned-over one is derived exactly (both directions reversed).
+- Turning over whenever the sides differ: a mount left unflipped past the meridian has a positive hour angle on its first side; the flip record is the evidence that it really turned.
+
+## Consequences
+
+An older file (no side) is refused once and the user calibrates again. A manual flip done while the app was off is not known: the side by hour angle then disagrees with the file and, without a flip record, the calibration is refused rather than guessed. The watchdog stops a wrong orientation within about 90 s of corrections.

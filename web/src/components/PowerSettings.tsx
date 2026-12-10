@@ -25,6 +25,14 @@ export function PowerSettings({ status }: { status: Status | null }) {
             {p.undervoltage_events > 0 ? <> {p.undervoltage_events} under-voltage episode{p.undervoltage_events === 1 ? '' : 's'} since RustFlare started.</> : null}
             {pi.undervoltage_since_boot && p.undervoltage_events === 0 ? <> Under-voltage has happened since the Pi booted.</> : null}
           </p>
+          {pi.usb_max_current != null && (
+            <p className="hint-text" data-testid="usb-current">
+              USB current limit: <b>{pi.usb_max_current ? 'lifted (usb_max_current_enable=1)' : 'default'}</b>.{' '}
+              {pi.usb_max_current
+                ? 'The USB ports may draw up to 1.6 A in total. That is only safe on a supply that really delivers 5 V at 5 A.'
+                : 'A Raspberry Pi 5 keeps the USB ports to 600 mA in total unless it knows the supply can deliver 5 A. If the camera or the drive drops off under load, see Troubleshooting before changing it: it is only safe with a verified 5 V / 5 A supply.'}
+            </p>
+          )}
           <Segmented<string> label="If the supply stays too weak during a recording" value={String(uvStop)} onChange={(v) => void set({ undervoltage_stop_s: parseFloat(v) })}
             options={[{ id: '0', label: 'Only warn' }, { id: '10', label: 'Stop after 10 s' }, { id: '60', label: 'Stop after 60 s' }]} />
           <p className="hint-text">Stopping saves what was recorded, but does not make a weak supply safer, so the default is to warn.</p>

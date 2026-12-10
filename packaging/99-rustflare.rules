@@ -9,7 +9,7 @@ SUBSYSTEM=="hidraw", ATTRS{idVendor}=="03c3", ATTRS{idProduct}=="1f10", MODE="06
 # Non-root access to ZWO ASI cameras (USB vendor id 03c3, every model), for members of "plugdev". The libasi package may bring its own rule that
 # lists only the models it knew when it was built; a newer model then shows up in lsusb but cannot be opened by the app.
 SUBSYSTEM=="usb", ATTRS{idVendor}=="03c3", MODE="0664", GROUP="plugdev"
-# ToupTek cameras and EFW filter wheels (libtoupcam, ADR 0036): the vendor id of INDI's 99-toupcam.rules. The wheel is a HID device.
+# ToupTek cameras and EFW filter wheels (libtoupcam, ADR 0038): the vendor id of INDI's 99-toupcam.rules. The wheel is a HID device.
 # Some older ToupTek models use the Cypress id 04b4, which INDI also opens; it is left out here as it covers many unrelated devices.
 SUBSYSTEM=="usb", ATTRS{idVendor}=="0547", MODE="0664", GROUP="plugdev"
 SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0547", MODE="0664", GROUP="plugdev"

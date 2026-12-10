@@ -84,5 +84,27 @@ class Bundle(unittest.TestCase):
                 self.assertTrue(any(n.endswith("/" + want) for n in names), want)
 
 
+class X86(unittest.TestCase):
+    def test_the_system_file_has_what_a_small_x86_computer_needs_and_never_reads_serials(self):
+        text = d.system_text()
+        for want in ("maker, model, BIOS", "processor", "USB controllers", "USB power management: autosuspend", "temperatures and mains or battery"):
+            self.assertIn(want, text)
+        # the machine's serial numbers and ids are not read, only the maker, model and BIOS strings
+        for forbidden in ("product_serial", "board_serial", "chassis_serial", "product_uuid", "machine-id"):
+            self.assertNotIn(forbidden, text)
+        # what it does not copy: the rest of the kernel command line (root device ids), only the USB, PCIe and power options
+        self.assertIn("kernel options about USB or the PCIe bus", text)
+
+    def test_the_new_items_say_so_when_a_tool_is_missing_and_never_raise(self):
+        old = os.environ.get("PATH", "")
+        os.environ["PATH"] = "/nonexistent"
+        try:
+            text = d.system_text()
+        finally:
+            os.environ["PATH"] = old
+        self.assertIn("USB controllers", text)
+        self.assertNotIn("Traceback", text)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -113,8 +113,43 @@ pub struct Status {
     pub done: usize,
     pub last_error: Option<String>,
     pub last: Option<Entry>,
+    /// Measuring old stacks (`POST /api/stack/measure`): how many wait, how many are done since the stacker started, the one in hand.
+    pub measure: MeasureStatus,
     pub root: String,
     pub updated: f64,
+}
+
+#[derive(Serialize, Clone, Debug, Default)]
+pub struct MeasureStatus {
+    pub queued: usize,
+    pub done: usize,
+    pub failed: usize,
+    pub current: Option<String>,
+    pub last_error: Option<String>,
+}
+
+/// Where the recorder's server leaves requests to measure stacks: one small file each (`{"paths": ["stacks/<day>/stack_x.fits", ...]}`,
+/// relative to the storage folder), so that the two programs never write the same file. The stacker reads and deletes them.
+pub const MEASURE_REQUESTS: &str = "measure-requests";
+
+/// Moves the requested stacks into the queue (those below `stacks/`, `.fits`, no `..`, not already queued).
+fn take_measure_requests(state_dir: &Path, root: &Path, queue: &mut std::collections::VecDeque<PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(state_dir.join(MEASURE_REQUESTS)) else { return };
+    let mut files: Vec<PathBuf> = rd.flatten().map(|e| e.path()).filter(|p| p.extension().map_or(false, |e| e == "json")).collect();
+    files.sort();
+    for f in files {
+        let v: Option<serde_json::Value> = std::fs::read_to_string(&f).ok().and_then(|t| serde_json::from_str(&t).ok());
+        for p in v.as_ref().and_then(|v| v["paths"].as_array()).into_iter().flatten().filter_map(|p| p.as_str()) {
+            let rel = Path::new(p);
+            if rel.starts_with("stacks") && rel.extension().map_or(false, |e| e == "fits") && rel.components().all(|c| matches!(c, std::path::Component::Normal(_))) {
+                let full = root.join(rel);
+                if !queue.contains(&full) {
+                    queue.push_back(full);
+                }
+            }
+        }
+        let _ = std::fs::remove_file(&f);
+    }
 }
 
 fn now_unix() -> f64 { SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0) }
@@ -167,6 +202,7 @@ pub fn watch(state_dir: &Path, fallback_root: Option<&Path>, once: bool, log: &d
     let mut tlog = Log::new(state_dir, Config::load(state_dir).telemetry);
     tlog.event("start", json!({ "version": env!("CARGO_PKG_VERSION"), "environment": telemetry::environment(), "unit": telemetry::unit_properties("rustflare-stack"), "config": Config::load(state_dir), "sample": telemetry::sample(state_dir) }));
     let (mut last_key, mut last_idle_beat) = (String::new(), Instant::now());
+    let mut measure_queue: std::collections::VecDeque<PathBuf> = std::collections::VecDeque::new();
     if !once {
         let dir = state_dir.to_path_buf();
         std::thread::spawn(move || crate::serve::run(&dir, &|m| println!("{m}")));
@@ -193,10 +229,37 @@ pub fn watch(state_dir: &Path, fallback_root: Option<&Path>, once: bool, log: &d
                 let todo = pending(root, &out, &failed, cfg.include_unmarked);
                 status.pending = todo.len();
                 let (ok, why) = may_work(&cfg, rec.as_ref(), now_unix());
+                take_measure_requests(state_dir, root, &mut measure_queue);
+                status.measure.queued = measure_queue.len();
                 if todo.is_empty() {
                     status.state = "idle".into();
                     status.reason = "nothing to stack".into();
                     status.current = None;
+                    // measuring old stacks is the lowest priority: only when there is nothing to stack and no recording of any kind under way
+                    // (it reads and rewrites an 11 MB file), one stack per turn
+                    let recorder_idle = rec.as_ref().filter(|r| now_unix() - r.updated <= STALE_S).map_or(true, |r| r.state == "idle" && !r.busy);
+                    if !once && recorder_idle && !measure_queue.is_empty() {
+                        let file = measure_queue.pop_front().unwrap();
+                        let rel = file.strip_prefix(root).unwrap_or(&file).to_string_lossy().to_string();
+                        status.measure.current = Some(rel.clone());
+                        status.measure.queued = measure_queue.len();
+                        status.state = "working".into();
+                        status.reason = "measuring stacks".into();
+                        status.current = Some(rel.clone());
+                        write_status(state_dir, &status);
+                        let _one_at_a_time = crate::serve::WORK.lock().unwrap();
+                        match crate::measure::measure_one(&file) {
+                            Ok(_) => { status.measure.done += 1; status.measure.last_error = None; }
+                            Err(e) => { status.measure.failed += 1; status.measure.last_error = Some(format!("{rel}: {e}")); log(&format!("measure {rel}: {e}")); }
+                        }
+                        drop(_one_at_a_time);
+                        status.measure.current = None;
+                        status.measure.queued = measure_queue.len();
+                        status.current = None;
+                        status.state = "idle".into();
+                        status.reason = "nothing to stack".into();
+                        sleep = Duration::from_millis(300);
+                    }
                     if once {
                         write_status(state_dir, &status);
                         tlog.event("state", json!({ "state": status.state, "reason": status.reason, "pending": status.pending, "policy": cfg.policy, "recorder": telemetry::recorder(state_dir) }));
@@ -322,6 +385,21 @@ mod tests {
         assert!(may_work(&c, Some(&rec("idle", false, None, 1.0)), now).0);
         c.policy = Policy::Always;
         assert!(may_work(&c, Some(&rec("sequence", true, None, 1.0)), now).0);
+    }
+
+    #[test]
+    fn requests_to_measure_are_read_once_and_only_stacks_are_taken() {
+        let d = std::env::temp_dir().join(format!("rf-measure-req-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(MEASURE_REQUESTS)).unwrap();
+        std::fs::write(d.join(MEASURE_REQUESTS).join("1.json"), r#"{"paths":["stacks/2026-12-08/a.fits","../etc/x.fits","stacks/../x.fits","2026-12-08/seq.ser","stacks/2026-12-08/a.fits"]}"#).unwrap();
+        std::fs::write(d.join(MEASURE_REQUESTS).join("2.json"), "not json").unwrap();
+        let mut q = std::collections::VecDeque::new();
+        take_measure_requests(&d, Path::new("/drive"), &mut q);
+        assert_eq!(q.len(), 1, "{q:?}");
+        assert_eq!(q[0], Path::new("/drive/stacks/2026-12-08/a.fits"));
+        assert_eq!(std::fs::read_dir(d.join(MEASURE_REQUESTS)).unwrap().count(), 0, "the request files are consumed");
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

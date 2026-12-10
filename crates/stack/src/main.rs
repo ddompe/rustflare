@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 const USAGE: &str = "usage: rustflare-stack stack <file.ser>... [options]
        rustflare-stack watch [--state-dir DIR] [--root DIR] [--once]   stack recordings as they finish (settings: DIR/stack.json)
+       rustflare-stack measure <stacks folder | stack.fits>...   measure old stacks (how bright, sharp, noisy): into the FITS header and stacks/manifest.json
        rustflare-stack session <folder> [options]       every recording under the folder, into <folder>/stacks/
 options:
   --keep PERCENT     frames to keep, the best first (default 25)
@@ -34,6 +35,16 @@ fn main() {
             i += 1;
         }
         watch::watch(&state_dir, root.as_deref(), once, &|m| println!("{m}"));
+        return;
+    }
+    if mode == "measure" {
+        let paths: Vec<PathBuf> = args[1..].iter().map(PathBuf::from).collect();
+        if paths.is_empty() {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+        let n = rustflare_stack::measure::measure_paths(&paths, &|m| println!("{m}"));
+        println!("{n} stacks measured");
         return;
     }
     if (mode != "stack" && mode != "session") || args.len() < 2 {
@@ -110,7 +121,8 @@ fn main() {
                 eprintln!("{}: {e}", f.display());
                 failed = true;
             }
-            Ok(s) => {
+            Ok(mut s) => {
+                s.ensure_measure();
                 let stem = f.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "stack".into());
                 let target = dir.join(format!("stack_{stem}.fits"));
                 if let Err(e) = write_fits(&target, &s, f, &opts, float, settings) {

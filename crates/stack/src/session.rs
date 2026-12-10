@@ -33,6 +33,9 @@ pub struct Entry {
     /// Where the Sun's disc was found in the stack (prominence lanes), and whether a black disc was drawn there.
     #[serde(default)]
     pub disc: Option<crate::disc::DiscInfo>,
+    /// How useful the stack is, measured once (see `measure`); stacks made before it was added get it from `rustflare-stack measure`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measure: Option<crate::measure::Measure>,
 }
 
 /// Recordings under `root`, oldest name first. Calibration recordings, `_partN` continuations and the output folder are left out.
@@ -122,6 +125,7 @@ pub fn stack_source(root: &Path, out: &Path, name: &Path, src: &dyn crate::sourc
             }
         }
     }
+    stacked.ensure_measure();
     write_fits(&target, &stacked, name, opts, float, settings).map_err(|e| format!("{}: {e}", target.display()))?;
     let r = &stacked.report;
     let entry = Entry {
@@ -142,6 +146,7 @@ pub fn stack_source(root: &Path, out: &Path, name: &Path, src: &dyn crate::sourc
         seconds: t0.elapsed().as_secs_f64(),
         phases: r.phases.clone(),
         disc: stacked.disc.clone(),
+        measure: stacked.measure,
     };
     Ok((entry, stacked.report.score.clone()))
 }
@@ -252,7 +257,7 @@ mod manifest_tests {
     use super::*;
 
     fn entry(source: &str) -> Entry {
-        Entry { source: source.into(), output: format!("{source}.fits"), frames: 100, kept: 25, signal: 1.0, shift_rms_px: 0.5, refine_change_px: 0.1, clipped_fraction: 0.0, exposure_us: None, gain: None, dark_applied: false, flat_applied: false, flat_dark_applied: false, notes: vec![], seconds: 2.0, phases: vec![], disc: None }
+        Entry { source: source.into(), output: format!("{source}.fits"), frames: 100, kept: 25, signal: 1.0, shift_rms_px: 0.5, refine_change_px: 0.1, clipped_fraction: 0.0, exposure_us: None, gain: None, dark_applied: false, flat_applied: false, flat_dark_applied: false, notes: vec![], seconds: 2.0, phases: vec![], disc: None, measure: None }
     }
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rustflare-manifest-{name}-{}", std::process::id()));

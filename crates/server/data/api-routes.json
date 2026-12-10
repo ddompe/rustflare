@@ -602,6 +602,20 @@
   "description": "Stack: restack. Body: `{\"path\":\"stacks/...\",\"confirm\":true}`: deletes the stack (or every stack in the folder) and removes it from the manifest so the stacker makes it again from its recording with the current settings. 409 while capturing or while the stacker is working; 400 if a recording is gone. Returns `{queued, deleted}`"
  },
  {
+  "method": "POST",
+  "path": "/api/stack/measure",
+  "tag": "settings",
+  "summary": "Stack: measure old stacks",
+  "description": "Stack: measure old stacks. Body: `{\"path\":\"stacks/...\",\"again\"?}`: asks the stacker service to measure the stack (or every stack in the folder) that has no measurements yet (`again` measures all): level, sharpness, noise, one-sided shading, written into the FITS header (STKLEVEL, STKSHARP, STKNOISE, STKGRAD; the pixels are not changed) and into `stacks/manifest.json`. The stacker does it at low priority, one stack at a time, only while no recording is under way. 409 while capturing or when no stacker is running. Returns `{queued, already_measured}`"
+ },
+ {
+  "method": "GET",
+  "path": "/api/stack/measure",
+  "tag": "read",
+  "summary": "Stack: how the measuring goes",
+  "description": "Stack: how the measuring goes. Body: `{measure: {queued, done, failed, current, last_error}, updated}` from the stacker's status file"
+ },
+ {
   "method": "GET",
   "path": "/api/stack/thumb/*path",
   "tag": "read",

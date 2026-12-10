@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::path::Path;
 
-fn card(key: &str, value: &str, comment: &str) -> String {
+pub(crate) fn card(key: &str, value: &str, comment: &str) -> String {
     let mut s = format!("{key:<8}= {value:>20}");
     if !comment.is_empty() {
         s.push_str(&format!(" / {comment}"));

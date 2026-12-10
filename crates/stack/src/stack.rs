@@ -103,6 +103,8 @@ pub struct Report {
     pub dark_applied: bool,
     /// The flat had its own dark (taken at the flat's exposure) taken off before it was normalised.
     pub flat_dark_applied: bool,
+    /// The kept frames' median brightness over the 90th percentile of all the frames' brightness (1 = the kept frames had the burst's best light).
+    pub kept_brightness_rel: f64,
 }
 
 pub struct Stacked {
@@ -112,6 +114,18 @@ pub struct Stacked {
     pub report: Report,
     /// Where the Sun's disc is in this stack, when the recording carried its positions (see `disc`).
     pub disc: Option<crate::disc::DiscInfo>,
+    /// What the stack measured (see `measure`), made by `ensure_measure` after the disc is drawn.
+    pub measure: Option<crate::measure::Measure>,
+}
+
+impl Stacked {
+    /// Measures the stack once (after a black disc is drawn over the Sun, if it is): the numbers go into the FITS header and the manifest.
+    pub fn ensure_measure(&mut self) {
+        if self.measure.is_none() {
+            let masked = self.disc.as_ref().map_or(false, |d| d.masked);
+            self.measure = crate::measure::measure(self.width, self.height, &self.data, Some(self.report.kept_brightness_rel).filter(|k| *k > 0.0), masked);
+        }
+    }
 }
 
 fn run_parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T + Sync) -> Vec<T> {
@@ -575,6 +589,13 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
     if let Some(e) = load_err.lock().unwrap().take() {
         return Err(format!("{}: {e}", src.describe()));
     }
+    let kept_brightness_rel = {
+        let med = |mut v: Vec<f64>| { v.sort_by(|a, c| a.partial_cmp(c).unwrap_or(std::cmp::Ordering::Equal)); v[v.len() / 2] };
+        let mut all = bright.clone();
+        all.sort_by(|a, c| a.partial_cmp(c).unwrap_or(std::cmp::Ordering::Equal));
+        let p90 = all[((all.len() - 1) as f64 * 0.9) as usize];
+        if p90 > 0.0 { med(kept.iter().map(|&i| bright[i]).collect()) / p90 } else { 0.0 }
+    };
     let shifts: Vec<(usize, f64, f64)> = kept.iter().map(|&i| (i, shifts_b[i].0 * b as f64, shifts_b[i].1 * b as f64)).collect();
     let rms = (shifts.iter().map(|s| s.1 * s.1 + s.2 * s.2).sum::<f64>() / shifts.len().max(1) as f64).sqrt();
     let report = Report {
@@ -598,6 +619,7 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
         flat_applied: cal.flat.is_some(),
         dark_applied: cal.dark.is_some(),
         flat_dark_applied: cal.flat.is_some() && cal.flat_dark_applied,
+        kept_brightness_rel,
     };
-    Ok(Stacked { width: w, height: h, data, report, disc: None })
+    Ok(Stacked { width: w, height: h, data, report, disc: None, measure: None })
 }

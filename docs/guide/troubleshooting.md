@@ -58,9 +58,9 @@ A ZWO EAF is found by itself when it is plugged in; the Focus tab says *No focus
 
 Brief losses (under 2 seconds) are ignored. Longer ones show in the status bar; guiding goes on from the measured drift if it can, and resumes by itself. If the Sun really moved a long way and came back, read the mount log: see [Debugging and logs](../reference/debugging.md#reading-them).
 
-### Guiding stopped: "the error grew after three corrections in a row"
+### Guiding stopped: "the error kept growing after the corrections"
 
-The guider noticed that each correction made the offset larger, three times running, so the mount is not moving the way the calibration says. The usual causes are a meridian flip (the picture turns over by about 180 degrees: calibrate again), a calibration restored from the other side of the pier, or a calibration made on a bad measurement (cloud, a shadow). Press **Calibrate**, then **Hold position** again. Seeing and ordinary drift never trigger this.
+The guider noticed that the corrections made the offset larger: three judgements in a row each larger than the one before, or (the faster rule, for recordings that are judged once per burst) a steady growth of more than 25 px over two or more corrections within 90 seconds, with the target not moved in between. So the mount is not moving the way the calibration says. The usual causes are a meridian flip (the picture turns over by about 180 degrees: calibrate again), a calibration restored from the other side of the pier (the app turns a saved calibration over, or refuses it, but cannot know about a flip done by hand while it was off), or a calibration made on a bad measurement (cloud, a shadow). Press **Calibrate**, then **Hold position** again. Seeing and ordinary drift never trigger this.
 
 ### The mount stopped tracking past the meridian
 
@@ -101,6 +101,34 @@ Browsers share location only over HTTPS, and the Pi is normally served over plai
 Signs: "camera error" now and then, a recording that stops, guiding that stops by itself, `usb 2-1: USB disconnect` in `journalctl -k`, a drive that comes back read-only. RustFlare says nothing in advance about how the ports are used; it reports trouble it has **seen**: *USB trouble: the camera dropped 2 times in the last hour* (or the capture drive was lost), with what was seen, the link speeds it knows and one suggestion (tap the bar). What is known on the Raspberry Pi 5: a USB 3 camera and a USB 3 drive sharing **one** controller dropped off the bus under load (issue #105); the two blue ports are on **different** controllers (`lsusb -t` shows buses 2 and 4), and with the camera on one and the drive on the other a 5 hour run of bursts at 75 MB/s had no trouble; a drive on the black USB 2.0 ports writes only about 28 MB/s, too slow for big bursts. Other drives may behave differently. Next, power: `vcgencmd get_throttled` should say `0x0` and `journalctl -k | grep -i undervolt` should be empty; a weak supply or a long thin cable causes the same symptoms.
 
 What the app does when the camera drops: it stops the recording, says so in a notice that stays (with what it stopped), reconnects the camera by itself, and when the picture is back it starts **tracking and guiding** again (held where they were; within ten minutes of the drop). A sequence that was recording is started again by itself (the next burst, the numbers carry on, a countdown with Cancel; [Record](record.md#a-sequence-that-carries-on-by-itself)). Pressing Stop tracking or Stop guiding meanwhile cancels the automatic restart.
+
+### Raspberry Pi 5: the USB current limit
+
+Signs: the camera (or the capture drive) disconnects and comes back under load, sometimes every few minutes, while the Pi's input voltage looks normal; `usb usbN-portM: over-current change` lines in `journalctl -k` or `dmesg` (all ports at once means the Pi cut their power); `clear halt failed` from libusb; the camera dropping with a short cable and a good port.
+
+Why: a Raspberry Pi 5 gives its USB ports **600 mA in total** unless it knows that the power supply can deliver 5 A. With a supply it does not recognise as 5 V / 5 A (many good adapters that deliver 5 A are not recognised), the limit stays at 600 mA, and a camera plus a bus-powered drive can ask for more. **More > Power and computer** says *USB current limit: default* or *lifted*, and the diagnostics file (**More > Send diagnostics**) records it with the supply's input voltage and any over-current lines.
+
+What to do, in this order:
+
+1. **Check the supply.** The official Raspberry Pi 27 W supply, or an adapter that really delivers **5 V at 5 A** (read the label and the maker's data sheet, not only the connector). A phone charger, a 3 A supply or a long thin cable is not enough.
+2. **A powered USB 3 hub** for the camera or the drive is the safe fix whatever the supply: they draw their power from the hub and not from the Pi.
+3. **Only if the supply is verified,** the Pi can be told to allow its ports the full 1.6 A: add `usb_max_current_enable=1` under `[all]` in `/boot/firmware/config.txt` (keep a copy of the file first) and reboot. `vcgencmd get_config usb_max_current_enable` then says `1`.
+
+**Do not lift the limit without verifying the supply.** With a supply that cannot deliver 5 A at 5 V the ports can then draw more than the supply gives: the Pi browns out under load (under-voltage, resets, a camera that disappears, a drive that comes back read-only or corrupted, a damaged SD card), and a cheap adapter can overheat. If you are not sure, leave it at the default and use a powered hub. After changing it, watch the input voltage in More > Power and computer during a long recording: it should stay above about 4.9 V, with no *under-voltage* and `vcgencmd get_throttled` at `0x0`.
+
+On the maintainer's Pi 5, a 5.1 V / 5 A adapter with `usb_max_current_enable=1` ended camera drops that had happened every 2 to 23 minutes (an hour and more without one afterwards); it is one rig, so treat it as an example and not as a guarantee.
+
+### A small x86 computer, a laptop or a virtual machine: the camera is not found, or drops off
+
+Check these first (More > Send diagnostics collects them for you; `usb.txt` and `system.txt`):
+
+1. **Is the camera on the bus at all?** `lsusb` (package `usbutils`, installed with RustFlare) lists it: a ZWO camera as `03c3:`, a Player One as `a0a0:`. Not listed: another cable, another port (a USB 3 port directly on the computer, not a hub or a front-panel extension), and for a virtual machine pass the USB device through to it.
+2. **At USB 3 speed?** `lsusb -t` should say `5000M` for a USB 3 camera. `480M` means it fell back to USB 2 (cable, port or hub).
+3. **USB autosuspend.** Many Linux computers let the kernel switch idle USB devices off to save power, and a camera that is powered down drops off the bus. `system.txt` lists `usbcore.autosuspend` (`-1` is off; the default is 2 seconds) and, for each device, `control=on` (never suspended) or `control=auto`. For one camera: `echo on | sudo tee /sys/bus/usb/devices/<id>/power/control`, where `<id>` is the device's name in that list (for example `1-2`). For all devices, after a backup of `/etc/default/grub`, add `usbcore.autosuspend=-1` to `GRUB_CMDLINE_LINUX_DEFAULT`, run `sudo update-grub` and reboot: it affects every USB device of the computer, and is the usual fix for a camera that disappears after a few minutes of idle.
+4. **The controller.** `system.txt` names the USB controller chip. Some controllers or hubs misbehave under a camera's full speed: another port (they are often on different controllers), or a powered USB 3 hub, are the things to try. A BIOS option called *USB power saving* or *ErP* can switch ports off too.
+5. **A laptop on battery** may limit USB power: try it on mains.
+
+The kernel's `dmesg.txt` shows a camera that resets (`USB disconnect`, then `new SuperSpeed USB device` a second later) and any `xhci` messages.
 
 ## The drive was pulled without ejecting
 
