@@ -1548,7 +1548,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-camera"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "libloading",
  "log",
@@ -1558,7 +1558,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-capture"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "libc",
  "log",
@@ -1569,7 +1569,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-core"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "schemars",
  "serde",
@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-cover"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "rustflare-core",
  "rustflare-focuser",
@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-filterwheel"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "rustflare-camera",
  "rustflare-core",
@@ -1595,7 +1595,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-focuser"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "libloading",
  "log",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-mount"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "chrono",
  "rustflare-core",
@@ -1616,14 +1616,14 @@ dependencies = [
 
 [[package]]
 name = "rustflare-ring"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "libc",
 ]
 
 [[package]]
 name = "rustflare-server"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "axum",
  "axum-server",
@@ -1658,7 +1658,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-stack"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "chrono",
  "libc",
@@ -1673,7 +1673,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-tracking"
-version = "0.21.0"
+version = "0.21.1-beta.1"
 dependencies = [
  "rustflare-core",
  "schemars",
