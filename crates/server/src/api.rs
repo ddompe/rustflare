@@ -36,6 +36,11 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/ws", get(ws))
         .route("/api/cameras", get(|s: State<AppState>| run(s, Command::ListCameras)))
         .route("/api/camera/open", post(camera_open))
+        .route("/api/filter-wheels", get(|s: State<AppState>| run(s, Command::ListFilterWheels)))
+        .route("/api/filter-wheel/open", post(filter_wheel_open))
+        .route("/api/filter-wheel/close", post(|s| run(s, Command::CloseFilterWheel)))
+        .route("/api/filter-wheel/select", post(filter_wheel_select))
+        .route("/api/filter-wheel/settings", put(filter_wheel_settings))
         .route("/api/focusers", get(|s: State<AppState>| run(s, Command::ListFocusers)))
         .route("/api/focuser/open", post(focuser_open))
         .route("/api/focuser/close", post(|s| run(s, Command::CloseFocuser)))
@@ -200,6 +205,25 @@ async fn ws_loop(mut sock: WebSocket, mut rx: tokio::sync::watch::Receiver<crate
 struct OpenCamera { driver: String, id: String }
 async fn camera_open(s: State<AppState>, Json(b): Json<OpenCamera>) -> Res {
     run(s, Command::OpenCamera { driver: b.driver, id: b.id }).await
+}
+
+#[derive(Deserialize)]
+struct OpenWheelBody { driver: String, id: String }
+async fn filter_wheel_open(s: State<AppState>, Json(b): Json<OpenWheelBody>) -> Res {
+    run(s, Command::OpenFilterWheel { driver: b.driver, id: b.id }).await
+}
+
+#[derive(Deserialize)]
+struct WheelSelectBody { slot: Option<u32>, name: Option<String> }
+/// Turns the filter wheel to a slot (from 0) or to a filter by name; it returns at once and the status follows the turn.
+async fn filter_wheel_select(s: State<AppState>, Json(b): Json<WheelSelectBody>) -> Res {
+    run(s, Command::FilterWheelSelect { slot: b.slot, name: b.name }).await
+}
+
+#[derive(Deserialize)]
+struct WheelSettingsBody { names: Option<Vec<String>>, slots: Option<u32> }
+async fn filter_wheel_settings(s: State<AppState>, Json(b): Json<WheelSettingsBody>) -> Res {
+    run(s, Command::FilterWheelSettings { names: b.names, slots: b.slots }).await
 }
 
 #[derive(Deserialize)]

@@ -33,6 +33,14 @@ const MIN_ALTITUDE_DEG: f64 = 5.0;
 const SIDEREAL_DAY_S: f64 = 86_164.090_65;
 /// Manual slew speeds offered, as multiples of sidereal. The mount's top speed is not assumed.
 const SPEEDS: [f64; 8] = [1.0, 2.0, 8.0, 16.0, 64.0, 128.0, 400.0, 800.0];
+/// Go to moves shorter than this many counts run in the low speed Go to mode (INDI's EQMod `lowspeedmargin`).
+const LOW_SPEED_MARGIN: u64 = 20_000;
+/// The timer presets of a Go to: the fastest the boards take in high speed mode (INDI's `minperiods`, 6 for the Sky-Watcher boards) and INDI's
+/// low speed one (`lowperiod`, 18).
+const GOTO_PRESET_HIGH: u32 = 6;
+const GOTO_PRESET_LOW: u32 = 18;
+/// The 24-bit position counter holds half a turn either side of home only when an axis has at most this many counts per revolution.
+const MAX_CPR: f64 = 16_777_216.0;
 /// Above this multiple of sidereal an axis runs in the controller's high speed mode (several steps per timer tick).
 const HIGH_SPEED_FROM: f64 = 128.0;
 
@@ -230,6 +238,11 @@ impl<P: Port> SkyWatcher<P> {
         if cpr.iter().any(|c| *c < 1000.0) || timer_hz < 1000.0 {
             return Err(Error::Mount(format!("the board gave counts per revolution {cpr:?} and a timer clock of {timer_hz}: not plausible")));
         }
+        // INDI's EQMod moves its Dec reference for axes of more than about 11 million counts per turn, which overflow its own layout; this driver
+        // counts from home (+-half a turn), so it works up to 2^24 counts per turn. Beyond that the counter cannot say where the axis is.
+        if cpr.iter().any(|c| *c > MAX_CPR) {
+            return Err(Error::Mount(format!("the board gave {cpr:?} counts per revolution: more than the 24-bit position counter can hold for half a turn either side of home; this driver cannot point such a mount yet (please report it)")));
+        }
         let mut m = SkyWatcher { port, device: device.into(), model, cpr, timer_hz, ratio, ha0_hours: HOME_HA_HOURS, dec0_deg: 90.0, site: None, clock: None, tracking: false, rate: TrackingRate::Sidereal, guide_ra: 0.0 };
         for ch in [1u8, 2] {
             if !m.status(ch)?.initialised { talk(&mut m.port, 'F', ch, "")?; }
@@ -285,6 +298,25 @@ impl<P: Port> SkyWatcher<P> {
         let dir = if deg_per_s >= 0.0 { forward_char } else if forward_char == '0' { '1' } else { '0' };
         talk(&mut self.port, 'G', ch, &format!("{}{dir}", if fast { '3' } else { '1' }))?;
         talk(&mut self.port, 'I', ch, &enc24(preset))?;
+        talk(&mut self.port, 'J', ch, "")?;
+        Ok(())
+    }
+
+    /// Moves an axis by `steps` counts in Go to mode, the way INDI's EQMod does it (`Skywatcher::SlewTo`): a move of more than
+    /// `LOW_SPEED_MARGIN` counts runs in high speed Go to (`:G0`) at the fastest timer preset, a shorter one in low speed Go to (`:G2`) at a slow
+    /// preset; the speed preset is always sent (`:I`), as the board otherwise keeps the last one, which after tracking is the sidereal rate; the
+    /// brake point is a tenth of the move, at most 3200 counts at high speed and 200 at low speed.
+    fn goto_axis(&mut self, ch: u8, steps: i64) -> Result<()> {
+        self.stop_axis(ch)?;
+        if steps == 0 { return Ok(()); }
+        let n = steps.unsigned_abs().min(0xFF_FFFF);
+        let high = n > LOW_SPEED_MARGIN;
+        let dir = if steps > 0 { '0' } else { '1' };
+        let (mode, preset, brake) = if high { ('0', GOTO_PRESET_HIGH, (n / 10).min(3_200)) } else { ('2', GOTO_PRESET_LOW, (n / 10).min(200)) };
+        talk(&mut self.port, 'G', ch, &format!("{mode}{dir}"))?;
+        talk(&mut self.port, 'I', ch, &enc24(preset))?;
+        talk(&mut self.port, 'H', ch, &enc24(n as u32))?;
+        talk(&mut self.port, 'M', ch, &enc24(brake as u32))?;
         talk(&mut self.port, 'J', ch, "")?;
         Ok(())
     }
@@ -372,14 +404,7 @@ impl<P: Port> Mount for SkyWatcher<P> {
         let now = (self.counts(1)?, self.counts(2)?);
         let (t1, t2) = self.counts_for(ra_hours, dec_deg, now).ok_or_else(|| Error::Mount("no site or time to point from".into()))?;
         for (ch, from, to) in [(1u8, now.0, t1), (2u8, now.1, t2)] {
-            self.stop_axis(ch)?;
-            let steps = to - from;
-            if steps == 0 { continue; }
-            let dir = if steps > 0 { '0' } else { '1' };
-            talk(&mut self.port, 'G', ch, &format!("0{dir}"))?;
-            talk(&mut self.port, 'H', ch, &enc24(steps.unsigned_abs().min(0xFF_FFFF) as u32))?;
-            talk(&mut self.port, 'M', ch, &enc24((steps.unsigned_abs() / 2).min(3_500) as u32))?;
-            talk(&mut self.port, 'J', ch, "")?;
+            self.goto_axis(ch, to - from)?;
         }
         self.tracking = false;
         Ok(())
@@ -404,12 +429,7 @@ impl<P: Port> Mount for SkyWatcher<P> {
     fn go_home(&mut self) -> Result<()> {
         let now = (self.counts(1)?, self.counts(2)?);
         for (ch, from) in [(1u8, now.0), (2u8, now.1)] {
-            self.stop_axis(ch)?;
-            if from == 0 { continue; }
-            talk(&mut self.port, 'G', ch, &format!("0{}", if from > 0 { '1' } else { '0' }))?;
-            talk(&mut self.port, 'H', ch, &enc24(from.unsigned_abs().min(0xFF_FFFF) as u32))?;
-            talk(&mut self.port, 'M', ch, &enc24((from.unsigned_abs() / 2).min(3_500) as u32))?;
-            talk(&mut self.port, 'J', ch, "")?;
+            self.goto_axis(ch, -from)?;
         }
         self.tracking = false;
         Ok(())
@@ -634,20 +654,29 @@ mod tests {
 
     #[test]
     fn a_goto_sets_mode_distance_and_brake_on_each_axis_and_starts_them() {
-        // positions 0,0 (read), then each axis: status (stopped), and a bare = for each of the four commands
-        let mut m = mount(&format!("={}\r={}\r=101\r=\r=\r=\r=\r=101\r=\r=\r=\r=\r", enc_pos(0), enc_pos(0)));
+        // positions 0,0 (read), then each axis: status (stopped), and a bare = for each of the five commands
+        let mut m = mount(&format!("={}\r={}\r=101\r=\r=\r=\r=\r=\r=101\r=\r=\r=\r=\r=\r", enc_pos(0), enc_pos(0)));
         site(&mut m);
         let lst = m.lst_hours().unwrap();
         // on the meridian at declination 60: the hour angle is 0, so 6 hours from home
         m.port.written.clear();
         m.goto_equatorial(lst, 60.0).unwrap();
         let w = m.port.written.clone();
-        assert!(w.contains(":G10") && w.contains(":H1") && w.contains(":M1") && w.contains(":J1\r"), "{w}");
-        assert!(w.contains(":G20") && w.contains(":H2") && w.contains(":J2\r"), "{w}");
+        // long moves: high speed Go to, forward, at the fastest preset (6), the brake a tenth of the move capped at 3200 (as INDI's EQMod)
+        assert!(w.contains(":G100\r:I1060000\r:H1") && w.contains(&format!(":M1{}\r:J1\r", enc24(3_200))), "{w}");
+        assert!(w.contains(":G200\r:I2060000\r:H2") && w.contains(":J2\r"), "{w}");
         // the RA axis turns 90 degrees (a quarter of the counts per revolution), the Dec axis 30 degrees
         assert!(w.contains(&format!(":H1{}\r", enc24(2_256_000))), "{w}");
         assert!(w.contains(&format!(":H2{}\r", enc24(752_000))), "{w}");
         assert!(!m.tracking);
+    }
+
+    #[test]
+    fn a_short_move_runs_in_low_speed_goto_with_a_small_brake() {
+        let mut m = mount("=101\r=\r=\r=\r=\r=\r");
+        m.port.written.clear();
+        m.goto_axis(2, -5_000).unwrap();
+        assert_eq!(m.port.written, format!(":f2\r:G221\r:I2120000\r:H2{}\r:M2{}\r:J2\r", enc24(5_000), enc24(200)));
     }
 
     #[test]

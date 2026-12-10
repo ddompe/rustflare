@@ -43,6 +43,41 @@
  },
  {
   "method": "GET",
+  "path": "/api/filter-wheels",
+  "tag": "read",
+  "summary": "Lists the filter wheels found (a ToupTek EFW, the simulator).",
+  "description": "Lists the filter wheels found (a ToupTek EFW, the simulator)."
+ },
+ {
+  "method": "POST",
+  "path": "/api/filter-wheel/open",
+  "tag": "session",
+  "summary": "Connects a filter wheel: {driver, id}.",
+  "description": "Connects a filter wheel: {driver, id}. A ToupTek EFW is reset when it connects (it turns to find its reference)."
+ },
+ {
+  "method": "POST",
+  "path": "/api/filter-wheel/close",
+  "tag": "session",
+  "summary": "Disconnects the filter wheel.",
+  "description": "Disconnects the filter wheel."
+ },
+ {
+  "method": "POST",
+  "path": "/api/filter-wheel/select",
+  "tag": "moves",
+  "summary": "Turns the filter wheel to a slot {slot} (from 0) or to a filter by name {name}; refused while a recording runs.",
+  "description": "Turns the filter wheel to a slot `{\"slot\"}` (from 0) or to the filter of that name `{\"name\"}` (case ignored); it returns at once and `status.filter_wheel` follows the turn. Refused while a recording runs."
+ },
+ {
+  "method": "PUT",
+  "path": "/api/filter-wheel/settings",
+  "tag": "settings",
+  "summary": "Filter names by slot {names} and the slot count {slots} of a wheel that takes it.",
+  "description": "Filter names by slot `{\"names\": [\"L\", \"R\", ...]}` (from slot 0; up to 16 names of 24 characters) and, for a wheel that cannot tell, its slot count `{\"slots\"}` (a ToupTek EFW: 5, 7 or 8). Saved in the settings file."
+ },
+ {
+  "method": "GET",
   "path": "/api/focusers",
   "tag": "read",
   "summary": "Lists the focusers found (a ZWO EAF, the Gemini focuser, the simulator).",

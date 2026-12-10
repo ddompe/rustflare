@@ -40,6 +40,22 @@ The driver offers a cooler only when the camera says `IsCoolerCam` **and** the S
 The catalog (`crates/server/data/catalog.json`) carries `hcg_gain` for the ZWO cameras whose switch point ZWO's own pages state: ASI294 (120), ASI662 (200), ASI2600 (100), ASI664 (180) and the ASI533 (100, see above). Not stated on ZWO's ASI585, ASI678, ASI715, ASI676 or ASI183 pages as fetched, so they have none yet (retailers quote 252 for the ASI585 and 182 for the ASI678; add them when ZWO's manual is checked).
 
 
+## ToupTek cameras (beta)
+
+Driver name `toupcam`. ToupTek cameras (and the OEM brands on the same SDK) are driven through ToupTek's library `libtoupcam`, which RustFlare **loads at run time**; it is never linked or bundled. On Ubuntu or Debian install the `libtoupcam` package of the INDI drivers (the INDI PPA on Ubuntu; StellarMate ships it), or unpack ToupTek's own SDK and point `RUSTFLARE_TOUPCAM_LIB` at its `linux/x64/libtoupcam.so` (or `linux/arm64/`): nothing else of INDI is needed. RustFlare's udev rule covers ToupTek's USB vendor id (`0547`). Build with `--features toupcam`; see [ADR 0033](../adr/0033-toupcam-cameras-and-filter-wheels.md).
+
+Frames are RAW (the sensor's own data). In 16-bit mode the SDK gives the sensor's depth (12 bits on the IMX290) and the driver shifts it to the full 16-bit range. Controls: exposure (µs), gain (ToupTek's percent: 100 is the lowest), offset (the black level, 0 to 31 at 8 bits, scaled with the depth), 16-bit output; a region of interest (even corner and size). No binning and no cooler yet.
+
+!!! note "Status: tested against a fake library only"
+    Written from `toupcam.h` (SDK 60) and INDI's `indi_toupbase`. The checks are in the [hardware checklist](../project/hardware-checklist.md).
+
+## Filter wheels
+
+The **Camera** tab's *Filter wheel* section connects a wheel, turns it to a filter (one button per slot) and names the filters; the names and the slot count are kept in the settings file. The wheel never turns while a recording runs, and a FITS recording carries the filter in `FILTER`. API: [api.md](api.md).
+
+- **ToupTek EFW** (driver `toupcam`, beta): through the same `libtoupcam` as the cameras. It is reset when it connects (it turns to find its reference, as INDI does), turns clockwise, and is told its slot count (5, 7 or 8) unless it keeps it in its memory. **Never tried on a real wheel.**
+- `simulator`: five slots, 0.4 s per slot.
+
 ## ZWO AM3 / AM5 mounts
 
 Connected over USB as a serial device (it appears as `/dev/ttyACM0`, and as a stable name under `/dev/serial/by-id/`; **Find my mount** on the Aim tab asks each port `:GVP#` at 9600 baud and names the model that answers); RustFlare speaks the ZWO serial protocol directly (no ASCOM/INDI).
@@ -82,7 +98,7 @@ Through the protocol: Go to (`:Sr`, `:Sd`, `:MS#`, with the controller's own ref
 
 ## Sky-Watcher mounts (beta)
 
-Driver name `skywatcher`: mounts that speak Sky-Watcher's motor controller protocol (the one EQMOD uses): EQ6, HEQ5, AZ-EQ6, EQ8 and the Wave, over a USB serial port, **German equatorial use only**. The motor boards only count steps, so the driver keeps a two-offset pointing model (start the mount at its home, counterweight down and the telescope at the pole, or press **Sync** once) and needs the site and time, which the app sends. Go to is refused below 5 degrees of altitude. Wi-Fi (UDP 11880) and alt-azimuth are not supported.
+Driver name `skywatcher`: mounts that speak Sky-Watcher's motor controller protocol (the one EQMOD uses): EQ6, HEQ5, AZ-EQ6, EQ8 and the Wave, over a USB serial port, **German equatorial use only**. The motor boards only count steps, so the driver keeps a two-offset pointing model (start the mount at its home, counterweight down and the telescope at the pole, or press **Sync** once) and needs the site and time, which the app sends. Go to is refused below 5 degrees of altitude. A Go to runs as INDI's EQMod does it: high speed Go to at the fastest timer preset for moves of more than 20000 counts, low speed Go to below, with the speed preset always sent and a brake point of a tenth of the move. Power the mount on at its home position: the counts start from where it is switched on. Wi-Fi (UDP 11880) and alt-azimuth are not supported.
 
 !!! note "Status: never tried on a real mount"
     Written from Sky-Watcher's *Motor Controller Command Set* and tested against a mock port. The direction of the RA counts, the baud rate and the brake point of a Go to are the first things to check ([hardware checklist](../project/hardware-checklist.md); research in [research-skywatcher.md](../project/research-skywatcher.md)).
