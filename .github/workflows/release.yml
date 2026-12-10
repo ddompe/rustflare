@@ -24,7 +24,8 @@ jobs:
           echo "version=$TAG" >> "$GITHUB_OUTPUT"
           # a tag with a pre-release part (v0.21.1-beta.1) is a beta: the Debian version sorts BEFORE the release it leads to (0.21.1~beta.1-1 < 0.21.1-1),
           # and the GitHub release is marked as a pre-release, so it is never "latest"
-          echo "deb=${TAG/-/~}-1" >> "$GITHUB_OUTPUT"
+          # (sed, not ${TAG/-/~}: in the runner's bash an unquoted ~ in the replacement becomes the home directory)
+          echo "deb=$(printf '%s' "$TAG" | sed 's/-/~/')-1" >> "$GITHUB_OUTPUT"
           case "$TAG" in *-*) echo "pre=true" >> "$GITHUB_OUTPUT" ;; *) echo "pre=false" >> "$GITHUB_OUTPUT" ;; esac
       - uses: dtolnay/rust-toolchain@stable
         with:
