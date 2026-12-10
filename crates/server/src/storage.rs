@@ -66,12 +66,24 @@ fn read_mounts() -> Vec<Mount> {
         .unwrap_or_default()
 }
 
-/// The most specific mount containing `path`, ignoring the root filesystem.
+/// A filesystem that is memory or the kernel's own, never a drive a person plugged in: on Ubuntu 26.04 `/tmp` is a tmpfs, and a folder below it
+/// was taken for a removable drive (the internal disk was not recognised, 14 tests failed, a drive "not mounted" could be reported for it).
+fn is_not_a_drive(fstype: &str) -> bool {
+    matches!(fstype, "tmpfs" | "ramfs" | "devtmpfs" | "devpts" | "proc" | "sysfs" | "cgroup" | "cgroup2" | "overlay")
+}
+
+/// The most specific mount containing `path`, ignoring the root filesystem and memory or kernel filesystems.
 pub fn containing_mount<'a>(path: &Path, mounts: &'a [Mount]) -> Option<&'a Mount> {
     mounts
         .iter()
-        .filter(|m| m.point != Path::new("/") && path.starts_with(&m.point))
+        .filter(|m| m.point != Path::new("/") && !is_not_a_drive(&m.fstype) && path.starts_with(&m.point))
         .max_by_key(|m| m.point.as_os_str().len())
+}
+
+/// What to call the computer's own disk: a Raspberry Pi boots from an SD card (`/dev/mmcblk...`), a mini PC or a laptop from an SSD or a disk.
+fn internal_label(mounts: &[Mount]) -> &'static str {
+    let root = mounts.iter().find(|m| m.point == Path::new("/")).map(|m| m.device.as_str()).unwrap_or("");
+    if root.starts_with("/dev/mmcblk") { "Internal storage (SD card)" } else { "Internal storage" }
 }
 
 pub fn max_file_bytes(fstype: &str) -> Option<u64> {
@@ -265,17 +277,18 @@ impl Storage {
     pub fn info(&self) -> Info {
         self.follow_drive();
         let s = self.state.lock().unwrap();
-        let mut i = describe(&s.dir, s.required_mount.as_deref(), &read_mounts());
-        self.mark_internal(&mut i, &s.dir);
+        let mounts = read_mounts();
+        let mut i = describe(&s.dir, s.required_mount.as_deref(), &mounts);
+        self.mark_internal(&mut i, &s.dir, &mounts);
         i
     }
 
     /// Marks `i` as the Pi's own disk and gives it its reserve (the label says what it is, whatever the folder is called).
-    fn mark_internal(&self, i: &mut Info, dir: &Path) {
+    fn mark_internal(&self, i: &mut Info, dir: &Path, mounts: &[Mount]) {
         if dir == self.internal_dir && i.mount_point.is_none() {
             i.internal = true;
             i.reserve_bytes = self.reserve_bytes();
-            i.label = "Internal storage (SD card)".into();
+            i.label = internal_label(mounts).into();
         }
     }
 
@@ -328,7 +341,7 @@ impl Storage {
     pub fn candidates(&self) -> Vec<Info> {
         let mounts = read_mounts();
         let mut internal = describe(&self.internal_dir, None, &mounts);
-        self.mark_internal(&mut internal, &self.internal_dir);
+        self.mark_internal(&mut internal, &self.internal_dir, &mounts);
         let mut out = vec![internal];
         out.extend(mounts.iter().filter(|m| ["/media", "/mnt", "/run/media", "/Volumes"].iter().any(|p| m.point.starts_with(p))).map(|m| {
             // judged on the drive itself: the `rustflare` folder is created when selected
@@ -410,7 +423,7 @@ impl Storage {
         s.rel = rel;
         s.checked = Some(std::time::Instant::now());
         let mut i = describe(&s.dir, s.required_mount.as_deref(), &mounts);
-        self.mark_internal(&mut i, &s.dir);
+        self.mark_internal(&mut i, &s.dir, &mounts);
         Ok(i)
     }
 }
@@ -632,6 +645,22 @@ mod tests {
         assert!(again.ensure_ready().is_ok());
         assert!(st.select(Path::new("relative/path")).is_err());
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn a_memory_filesystem_is_not_a_drive_and_the_internal_disk_is_named_by_what_it_is() {
+        let tmp = Mount { device: "tmpfs".into(), point: "/tmp".into(), fstype: "tmpfs".into(), read_only: false };
+        let sd = Mount { device: "/dev/mmcblk0p2".into(), point: "/".into(), fstype: "ext4".into(), read_only: false };
+        let nvme = Mount { device: "/dev/nvme0n1p2".into(), point: "/".into(), fstype: "ext4".into(), read_only: false };
+        let usb = Mount { device: "/dev/sda1".into(), point: "/media/me/DRIVE".into(), fstype: "exfat".into(), read_only: false };
+        // a folder under a tmpfs /tmp is on the root disk, not on a drive; a real drive still is one
+        let m = [sd.clone(), tmp.clone(), usb.clone()];
+        assert!(containing_mount(Path::new("/tmp/rustflare-test/data"), &m).is_none());
+        assert_eq!(containing_mount(Path::new("/media/me/DRIVE/rustflare"), &m).unwrap().fstype, "exfat");
+        // the Pi's SD card keeps its name, a mini PC's disk does not claim to be one
+        assert_eq!(internal_label(&[sd, tmp.clone()]), "Internal storage (SD card)");
+        assert_eq!(internal_label(&[nvme, tmp]), "Internal storage");
+        assert_eq!(internal_label(&[]), "Internal storage");
     }
 
     fn mount(dev: &str, point: &str) -> Mount { Mount { device: dev.into(), point: point.into(), fstype: "vfat".into(), read_only: false } }
