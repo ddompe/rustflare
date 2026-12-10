@@ -109,6 +109,12 @@ Flats and darks taken before this change still have their frames and work as bef
 
 Colour cameras show a colour live view (half resolution) with white balance (Camera tab > Colour: **Auto** makes the bright disc neutral, **Manual** sets red and blue gains, **Off** shows the sensor's own colours). A single-frame PNG from a colour camera is saved twice: `..._raw.png` (the mosaic) and a debayered, white-balanced 16-bit colour `.png`. Recordings stay raw (undemosaiced, with the Bayer pattern in the file), which is what stacking software such as AutoStakkert, PIPP and Siril expects. Do not use hardware binning with a colour camera. See [Capture formats](../reference/capture-formats.md#colour-cameras).
 
+## Filter wheel and flat cover
+
+The **Filter wheel** section connects a wheel (a ToupTek EFW, beta), turns it with one button per slot and names the filters; a FITS file carries the filter in `FILTER`. An EFW turns one way only, so going back one slot takes it round through the others.
+
+The **Flat cover** section connects a motorised cap such as a **Gemini flip-flat** (beta, tried on one Pro). Choose its serial port, *Gemini flip-flat (beta, USB port ...)*, and press *Connect flat cover*: it beeps as it restarts and the section shows the cap (*Closed*, *Open*, *Opening...*) and the light. *Open cap* and *Close cap* take about 20 s; the cap stops where the device's own settings say, so if it presses at the end of its travel, set its limits with the maker's software. *Light on*, *Light off* and the brightness (0 to 255) switch the flat light. Neither the wheel, nor the cap, nor the light changes while a recording runs.
+
 ## Reconnecting
 
 *Reconnect camera and mount at startup* (More > Advanced > Startup) makes RustFlare reopen the last devices after a restart. See [Getting started](getting-started.md#what-the-service-does-by-itself).
@@ -135,7 +141,7 @@ Status: tested on the simulator; the score has not yet been tuned on real solar 
 
 ## Focuser (ZWO EAF, Gemini EAF)
 
-**Two focusers are supported.** The **ZWO EAF** (a USB HID device; needs ZWO's library from the libasi package) and the **Gemini Astro focuser** (Gemini EAF, about $75; a USB serial device, a CH340 adapter, found among the serial ports; **beta, never tried on a real unit, and the Focus tab says so while it is connected**: it speaks the MyFocuserPro2 protocol that INDI's driver for it uses; if it does not answer, `scripts/probe-gemini-eaf.py` and issue #185 say what to send back). Everything below is the same for both.
+**Two focusers are supported.** The **ZWO EAF** (a USB HID device; needs ZWO's library from the libasi package) and the **Gemini Astro focuser** (Gemini EAF, about $75; a USB serial device, a CH340 adapter, found among the serial ports, by its place on the USB bus when two such adapters are plugged in, for example *Gemini EAF (beta, USB port 4.1)*; **beta, tried on one unit, and the Focus tab says so while it is connected**: it beeps as the port opens and answers a few seconds later; it speaks the MyFocuserPro2 protocol that INDI's driver for it uses; if it does not answer, `scripts/probe-gemini-eaf.py` and issue #185 say what to send back). Everything below is the same for both.
 
 The **Focus** tab also holds the electronic focuser when one is connected (it is found by itself when plugged in; otherwise choose it in the *Focuser* list and press *Connect focuser*, the same as a camera, and *Rescan* looks again).
 

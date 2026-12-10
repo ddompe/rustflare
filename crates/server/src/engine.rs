@@ -24,6 +24,7 @@ pub type Reply = Result<Value, String>;
 
 mod solve;
 mod wheel;
+mod cover;
 
 /// What to reconnect at startup. Saved in the settings file under `startup`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -34,10 +35,11 @@ pub struct Startup {
     pub mount: Option<(String, Option<String>)>,  // (driver, serial device)
     pub focuser: Option<(String, String)>,        // (driver, id)
     pub filter_wheel: Option<(String, String)>,   // (driver, id)
+    pub flat_cover: Option<(String, String)>,     // (driver, id)
 }
 
 impl Default for Startup {
-    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None, filter_wheel: None } }
+    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None, filter_wheel: None, flat_cover: None } }
 }
 
 /// Observer site, saved in the settings file under `site`. Longitude is east-positive.
@@ -171,6 +173,13 @@ pub enum Command {
     FilterWheelSelect { slot: Option<u32>, name: Option<String> },
     /// Filter names by slot and, for a wheel that takes it, its slot count.
     FilterWheelSettings { names: Option<Vec<String>>, slots: Option<u32> },
+    ListFlatCovers,
+    OpenFlatCover { driver: String, id: String },
+    CloseFlatCover,
+    /// Open (`true`) or close the flat cover's cap.
+    FlatCoverCap { open: bool },
+    /// The flat light on or off, and/or its brightness.
+    FlatCoverLight { on: Option<bool>, brightness: Option<u32> },
     ListFocusers,
     OpenFocuser { driver: String, id: String },
     CloseFocuser,
@@ -711,6 +720,10 @@ pub struct Engine {
     wheel_settings: wheel::WheelSettings,
     last_wheel_poll: Instant,
     last_wheel_try: Instant,
+    cover_drivers: Vec<Box<dyn rustflare_core::FlatCoverDriver>>,
+    cover: Option<cover::OpenCover>,
+    last_cover_poll: Instant,
+    last_cover_try: Instant,
     occluder: crate::occluder::OccluderModel,
     last_focuser_poll: Instant,
     /// The detector's latest location of the target: when, whether it was a partial disc, its radius, and whether the occluder model has counted it yet.
@@ -1058,6 +1071,10 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         wheel_settings: wheel::wheel_settings(&storage),
         last_wheel_poll: Instant::now(),
         last_wheel_try: Instant::now(),
+        cover_drivers: rustflare_cover::drivers(),
+        cover: None,
+        last_cover_poll: Instant::now(),
+        last_cover_try: Instant::now(),
         occluder: Default::default(),
         last_focuser_poll: Instant::now(),
         last_detect: None,
@@ -1378,6 +1395,7 @@ impl Engine {
             self.poll_mount();
             self.poll_focuser();
             self.poll_wheel();
+            self.poll_cover();
             self.step_autofocus();
             self.step_rehearsal();
             self.step_power_off();
@@ -2563,6 +2581,11 @@ impl Engine {
             Command::CloseFilterWheel => self.cmd_close_filter_wheel(),
             Command::FilterWheelSelect { slot, name } => self.cmd_filter_wheel_select(slot, name),
             Command::FilterWheelSettings { names, slots } => self.cmd_filter_wheel_settings(names, slots),
+            Command::ListFlatCovers => self.cmd_list_flat_covers(),
+            Command::OpenFlatCover { driver, id } => self.cmd_open_flat_cover(driver, id),
+            Command::CloseFlatCover => self.cmd_close_flat_cover(),
+            Command::FlatCoverCap { open } => self.cmd_flat_cover_cap(open),
+            Command::FlatCoverLight { on, brightness } => self.cmd_flat_cover_light(on, brightness),
             Command::ListFocusers => {
                 let mut list = vec![];
                 for d in &self.focuser_drivers {
@@ -8168,7 +8191,8 @@ mod focuser_tests {
     async fn the_simulated_focuser_opens_moves_stops_and_keeps_its_settings() {
         let (h, dir) = engine("sim");
         let list = h.call(Command::ListFocusers).await.unwrap();
-        assert_eq!(list[0]["id"], "sim_eaf");
+        // a real CH340 port on the machine running the tests is listed too (as the Gemini driver's candidate): look for the simulator
+        assert!(list.as_array().unwrap().iter().any(|f| f["id"] == "sim_eaf"), "{list}");
         assert!(h.call(Command::FocuserMove { to: Some(100), by: None }).await.unwrap_err().contains("no focuser open"));
         h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
         let f = status(&h).await;

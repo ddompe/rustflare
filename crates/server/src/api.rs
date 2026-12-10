@@ -41,6 +41,11 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/filter-wheel/close", post(|s| run(s, Command::CloseFilterWheel)))
         .route("/api/filter-wheel/select", post(filter_wheel_select))
         .route("/api/filter-wheel/settings", put(filter_wheel_settings))
+        .route("/api/flat-covers", get(|s: State<AppState>| run(s, Command::ListFlatCovers)))
+        .route("/api/flat-cover/connect", post(flat_cover_connect))
+        .route("/api/flat-cover/disconnect", post(|s| run(s, Command::CloseFlatCover)))
+        .route("/api/flat-cover/cap", post(flat_cover_cap))
+        .route("/api/flat-cover/light", post(flat_cover_light))
         .route("/api/focusers", get(|s: State<AppState>| run(s, Command::ListFocusers)))
         .route("/api/focuser/open", post(focuser_open))
         .route("/api/focuser/close", post(|s| run(s, Command::CloseFocuser)))
@@ -219,6 +224,25 @@ struct WheelSelectBody { slot: Option<u32>, name: Option<String> }
 /// Turns the filter wheel to a slot (from 0) or to a filter by name; it returns at once and the status follows the turn.
 async fn filter_wheel_select(s: State<AppState>, Json(b): Json<WheelSelectBody>) -> Res {
     run(s, Command::FilterWheelSelect { slot: b.slot, name: b.name }).await
+}
+
+#[derive(Deserialize)]
+struct OpenCoverBody { driver: String, id: String }
+async fn flat_cover_connect(s: State<AppState>, Json(b): Json<OpenCoverBody>) -> Res {
+    run(s, Command::OpenFlatCover { driver: b.driver, id: b.id }).await
+}
+
+#[derive(Deserialize)]
+struct CoverCapBody { open: bool }
+/// Opens or closes the flat cover's cap; it returns at once and the status follows the move.
+async fn flat_cover_cap(s: State<AppState>, Json(b): Json<CoverCapBody>) -> Res {
+    run(s, Command::FlatCoverCap { open: b.open }).await
+}
+
+#[derive(Deserialize)]
+struct CoverLightBody { on: Option<bool>, brightness: Option<u32> }
+async fn flat_cover_light(s: State<AppState>, Json(b): Json<CoverLightBody>) -> Res {
+    run(s, Command::FlatCoverLight { on: b.on, brightness: b.brightness }).await
 }
 
 #[derive(Deserialize)]
