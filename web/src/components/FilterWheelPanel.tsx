@@ -60,6 +60,14 @@ export function FilterWheelPanel({ status }: { status: Status | null }) {
         ))}
       </div>
       {off && <p className="gate-why hint-text" id="efw-why" role="note">{off}</p>}
+      {w.stuck && (
+        <div role="alert">
+          <p className="hint-text">The wheel has not said it arrived after 15 s. Reconnect it: it turns to find its reference, then the filters can be chosen again.</p>
+          <div className="btnrow tight">
+            <button type="button" className="primary grow" onClick={() => run(async () => { await api('POST', '/filter-wheel/close'); await api('POST', '/filter-wheel/open', { driver: w.driver, id: w.id }) })}>Reconnect filter wheel</button>
+          </div>
+        </div>
+      )}
       {editing ? (
         <div>
           <div className="grid2">

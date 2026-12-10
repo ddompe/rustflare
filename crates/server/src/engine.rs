@@ -2780,7 +2780,8 @@ impl Engine {
                 if self.autofocus.is_some() { self.finish_autofocus("stopped", "Stopped; the focuser stays where it is."); }
                 let f = self.focuser.as_mut().ok_or("no focuser open")?;
                 f.dev.halt().map_err(s)?;
-                f.target = None;
+                let (target, near) = (f.target.take(), f.state.position);
+                self.event("focuser_halt", json!({ "target": target, "position": near }));
                 self.last_focuser_poll = Instant::now() - Duration::from_secs(10);
                 Ok(json!({}))
             }
