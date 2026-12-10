@@ -37,7 +37,8 @@ sudo apt install libasi              # ZWO cameras and the ZWO EAF focuser: see 
 
 ```sh
 # Ubuntu
-sudo add-apt-repository multiverse        # needs the package software-properties-common on a minimal install
+sudo apt install software-properties-common   # gives the command add-apt-repository (a minimal install lacks it: "command not found")
+sudo add-apt-repository multiverse
 sudo apt update && sudo apt install libasi
 
 # Debian 12 (sources.list): append non-free to every deb line that lacks it

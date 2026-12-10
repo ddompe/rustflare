@@ -94,7 +94,7 @@ RULE
 rustflare: ZWO cameras need the package "libasi", which is not installed. It is in a section of the archive that is off by default,
 so apt skipped it. Without it a ZWO camera is not listed (Player One cameras need nothing: ignore this if you have none). To install it:
 
-  Ubuntu:    sudo add-apt-repository multiverse && sudo apt update && sudo apt install libasi
+  Ubuntu:    sudo apt install software-properties-common && sudo add-apt-repository multiverse && sudo apt update && sudo apt install libasi
   Debian 12: sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sources.list && sudo apt update && sudo apt install libasi
   Debian 13: sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources && sudo apt update && sudo apt install libasi
 

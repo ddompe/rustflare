@@ -18,7 +18,7 @@ use std::time::Duration;
 
 const DRIVER: &str = "asi";
 const INSTALL_HINT: &str = "ZWO ASI SDK (libASICamera2) not found. Install the package `libasi` (it is in the section that is off by default: Ubuntu \"multiverse\", Debian \"non-free\"). \
-Ubuntu: sudo add-apt-repository multiverse && sudo apt update && sudo apt install libasi. \
+Ubuntu: sudo apt install software-properties-common && sudo add-apt-repository multiverse && sudo apt update && sudo apt install libasi. \
 Debian 12: sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sources.list && sudo apt update && sudo apt install libasi. \
 Debian 13: sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources && sudo apt update && sudo apt install libasi. \
 Then restart the app: sudo systemctl restart rustflare";
