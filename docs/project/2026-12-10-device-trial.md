@@ -103,6 +103,26 @@ closed; the rest not decoded). A flat cover device and a Gemini driver were then
 RustFlare sends only `>O#` and reads the state; where the cap stops is the device's own setting. Open: whether it presses the same way under
 NINA; checking that the brightness reaches the light.
 
+## Later checks the same afternoon
+
+| Check | Result |
+|---|---|
+| Flip-flat brightness | 10 and 200 clearly different on the webcam; the device reports its light on |
+| A 37 s recording (Uranus, full frame, 16 bits) | the wheel, cap, light and focuser buttons greyed with their reason; nothing sent to them; the SER right (78 frames, RGGB) |
+| Focuser Stop | a move to +1000 stopped at +744; back to the start exactly |
+| Focuser settings | maximum 20 000, backlash 0, not reversed: as in NINA |
+| EFW backward (slot 2 to 1) | 4.93 s, four slots forward, as expected |
+| Flats through the closed cap | the camera sees the panel (at brightness 10 the picture is partly saturated) |
+
+**The EFW once never reported its arrival**: after a move from slot 1 to 2 it read "moving" (position -1) for over a minute, and the
+buttons stayed greyed. Disconnect and Connect cleared it, and every move after that was right. The owner has seen the same under NINA and INDI.
+RustFlare had no limit on a wheel move, so it waited without a word. Now a turn longer than 15 s sets `status.filter_wheel.stuck`, raises a
+notice and the event `filter_wheel_stuck`, and the panel offers *Reconnect filter wheel*. Not yet seen on the real wheel (it did not stick
+again).
+
+The focuser's Stop left no event in `/api/debug/events`: it now logs `focuser_halt`. Also seen: on this mini PC the internal storage is labelled "Internal storage
+(SD card)".
+
 ## Tests
 
 On this machine 14 server tests fail with the default `/tmp` on `main` as on the branch: `/tmp` is a tmpfs, and the storage code takes any mount

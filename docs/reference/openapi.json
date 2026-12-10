@@ -1143,6 +1143,10 @@
             "minimum": 0.0,
             "type": "integer"
           },
+          "stuck": {
+            "description": "Still turning after 15 s: the wheel may never say it arrived; disconnecting and connecting it again clears it.",
+            "type": "boolean"
+          },
           "target": {
             "description": "Where it was last sent, until it is there.",
             "format": "uint32",
@@ -1160,7 +1164,8 @@
           "moving",
           "name",
           "slot_choices",
-          "slots"
+          "slots",
+          "stuck"
         ],
         "type": "object"
       },

@@ -60,7 +60,7 @@ The gain is libtoupcam's own unit, a percentage: 100 is ×1 and 5000 is ×50, un
 
 The **Camera** tab's *Filter wheel* section connects a wheel, turns it to a filter (one button per slot) and names the filters; the names and the slot count are kept in the settings file. The wheel never turns while a recording runs, and a FITS recording carries the filter in `FILTER`. API: [api.md](api.md).
 
-- **ToupTek EFW** (driver `toupcam`, beta): through the same `libtoupcam` as the cameras. It is reset when it connects (it turns to find its reference, as INDI does), turns clockwise, and is told its slot count (5, 7 or 8) unless it keeps it in its memory. **Tried on one 5-slot EFW** (2026-12-10): about 1.15 s a slot, clockwise only (the EFW can take the shorter way, a choice not offered yet); a FITS file carried the right `FILTER`.
+- **ToupTek EFW** (driver `toupcam`, beta): through the same `libtoupcam` as the cameras. It is reset when it connects (it turns to find its reference, as INDI does), turns clockwise, and is told its slot count (5, 7 or 8) unless it keeps it in its memory. **Tried on one 5-slot EFW** (2026-12-10): about 1.15 s a slot, clockwise only (the EFW can take the shorter way, a choice not offered yet); a FITS file carried the right `FILTER`. Once it never said it arrived (as its owner had seen under NINA and INDI): after 15 s the panel now says so and offers *Reconnect filter wheel*, which clears it.
 - `simulator`: five slots, 0.4 s per slot.
 
 ## Flat covers

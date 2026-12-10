@@ -13,6 +13,20 @@ pub(super) struct OpenWheel {
     pub target: Option<u32>,
     /// Where it is (`None` while it turns).
     pub position: Option<u32>,
+    /// When it started turning, until it is somewhere.
+    pub since: Option<Instant>,
+    /// It has been turning for longer than [`WHEEL_MOVE_LIMIT`]: it may never say it arrived.
+    pub stuck: bool,
+}
+
+/// A turn longer than this is taken as a wheel that will not say it arrived. A ToupTek EFW turns a slot in about 1.2 s and never more than
+/// seven slots (8.5 s); once, on 2026-12-10, one read "turning" for over a minute after a one-slot move and needed a reconnection, as its owner
+/// had seen under NINA and INDI.
+pub(super) const WHEEL_MOVE_LIMIT: Duration = Duration::from_secs(15);
+
+/// Whether a wheel still turning should now be reported stuck (once).
+pub(super) fn turn_overdue(since: Option<Instant>, stuck: bool, now: Instant) -> bool {
+    !stuck && since.is_some_and(|t| now.duration_since(t) >= WHEEL_MOVE_LIMIT)
 }
 
 /// What the owner chose for the wheel, saved under `filter_wheel`.
@@ -79,6 +93,8 @@ impl Engine {
         let from = w.position;
         w.target = Some(slot);
         w.position = None;
+        w.since = Some(Instant::now());
+        w.stuck = false;
         self.event("filter_wheel_move", json!({ "from": from, "to": slot, "filter": filter_name(&names, slot) }));
         self.last_wheel_poll = Instant::now() - Duration::from_secs(10);
         self.refresh_wheel_status();
@@ -118,7 +134,8 @@ impl Engine {
         let position = dev.position().map_err(s)?;
         log::info!("filter wheel {driver}/{id} open: {} ({} slots) at {:?}", dev.name(), dev.slots(), position);
         self.event("filter_wheel_open", json!({ "driver": driver, "id": id, "name": dev.name(), "slots": dev.slots(), "position": position }));
-        self.wheel = Some(OpenWheel { driver: driver.into(), id: id.into(), dev, target: None, position });
+        let since = position.is_none().then(Instant::now); // a reset on connecting turns it too
+        self.wheel = Some(OpenWheel { driver: driver.into(), id: id.into(), dev, target: None, position, since, stuck: false });
         self.refresh_wheel_status();
         Ok(())
     }
@@ -141,6 +158,7 @@ impl Engine {
                 position: w.position,
                 target: w.target,
                 moving: w.position.is_none(),
+                stuck: w.stuck,
                 filters: (0..slots).map(|i| filter_name(names, i)).collect(),
                 filter: w.position.map(|p| filter_name(names, p)),
             }
@@ -169,11 +187,27 @@ impl Engine {
         self.last_wheel_poll = Instant::now();
         match w.dev.position() {
             Ok(p) => {
-                let changed = p != w.position;
+                let mut changed = p != w.position;
                 if p.is_some() && (w.target.is_none() || w.target == p) {
                     w.target = None; // it is there
                 }
                 w.position = p;
+                let mut overdue = None;
+                if p.is_some() {
+                    w.since = None;
+                    if w.stuck { w.stuck = false; changed = true; }
+                } else if w.since.is_none() {
+                    w.since = Some(Instant::now()); // turning without being asked (a reset)
+                } else if turn_overdue(w.since, w.stuck, Instant::now()) {
+                    w.stuck = true;
+                    changed = true;
+                    overdue = Some((w.dev.name(), w.target));
+                }
+                if let Some((name, target)) = overdue {
+                    log::warn!("filter wheel {name}: still turning after {} s", WHEEL_MOVE_LIMIT.as_secs());
+                    self.event("filter_wheel_stuck", json!({ "target": target, "after_s": WHEEL_MOVE_LIMIT.as_secs() }));
+                    self.notice("error", format!("The filter wheel ({name}) has not said it arrived after {} s. Disconnect it and connect it again: it finds its reference and the filters can be chosen again.", WHEEL_MOVE_LIMIT.as_secs()));
+                }
                 if changed {
                     if let Some(at) = p { self.event("filter_wheel_at", json!({ "slot": at, "filter": filter_name(&self.wheel_settings.names, at) })); }
                     self.refresh_wheel_status();
@@ -192,7 +226,17 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::filter_name;
+    use super::{filter_name, turn_overdue, WHEEL_MOVE_LIMIT};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_turn_is_called_stuck_once_after_the_limit() {
+        let start = Instant::now();
+        assert!(!turn_overdue(None, false, start + WHEEL_MOVE_LIMIT * 2), "not turning");
+        assert!(!turn_overdue(Some(start), false, start + WHEEL_MOVE_LIMIT - Duration::from_millis(1)), "still in time");
+        assert!(turn_overdue(Some(start), false, start + WHEEL_MOVE_LIMIT), "overdue");
+        assert!(!turn_overdue(Some(start), true, start + WHEEL_MOVE_LIMIT * 4), "already said");
+    }
 
     #[test]
     fn slots_without_a_name_are_numbered_from_one() {

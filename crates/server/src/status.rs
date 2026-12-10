@@ -430,6 +430,8 @@ pub struct FilterWheelStatus {
     /// Where it was last sent, until it is there.
     pub target: Option<u32>,
     pub moving: bool,
+    /// Still turning after 15 s: the wheel may never say it arrived; disconnecting and connecting it again clears it.
+    pub stuck: bool,
     /// The filter names by slot ("Slot N" where none was given).
     pub filters: Vec<String>,
     /// The filter in the light path now.
