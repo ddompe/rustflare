@@ -86,6 +86,23 @@ RULE
     systemctl enable rustflare-diag-watch.service >/dev/null 2>&1 || true
     # the stacker is always ready: it waits at the lowest priority and only touches recordings the recorder has marked finished
     systemctl enable rustflare-stack.service >/dev/null 2>&1 || true
+    # the ZWO camera library is a recommendation, not a dependency (it is in Debian "non-free" and Ubuntu "multiverse", off by default): when apt could
+    # not install it, say how, because without it a ZWO camera is simply not listed
+    if ! dpkg -s libasi >/dev/null 2>&1; then
+        cat <<'MSG'
+
+rustflare: ZWO cameras need the package "libasi", which is not installed. It is in a section of the archive that is off by default,
+so apt skipped it. Without it a ZWO camera is not listed (Player One cameras need nothing: ignore this if you have none). To install it:
+
+  Ubuntu:    sudo add-apt-repository multiverse && sudo apt update && sudo apt install libasi
+  Debian 12: sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sources.list && sudo apt update && sudo apt install libasi
+  Debian 13: sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources && sudo apt update && sudo apt install libasi
+
+then:        sudo systemctl restart rustflare
+(Raspberry Pi OS has the section enabled: sudo apt install libasi is enough.)
+
+MSG
+    fi
     # restart (not start) so an upgrade runs the new binary
     systemctl restart rustflare.service || true
     systemctl restart rustflare-stack.service || true
