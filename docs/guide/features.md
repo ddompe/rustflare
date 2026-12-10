@@ -8,7 +8,7 @@
 **Cameras** (Player One, and ZWO ASI through the vendor library, which is loaded at run time; a simulator)
 - **Frame size (ROI)**: read out the centre 75/50/25 % of the sensor for a much higher frame rate (57 fps full frame, 153 fps at 50 % on the Apollo-M MINI over USB 3).
 - Exposure, gain, offset and 8/16-bit with a logarithmic exposure slider, histogram with clipping warning (separate red, green and blue curves for a colour camera), sensor temperature, device datasheet card with a photo, and HCG and unity gain marks under the gain slider where the catalog knows them.
-- **Cooler, fan and anti-dew heater** for ZWO ASI cooled cameras (for example the ASI533MC Pro), with a gentle warm-up before switching off.
+- **Cooler, fan and anti-dew heater** for ZWO ASI cooled cameras (for example the ASI533MC Pro). Switching off is immediate.
 - Colour cameras: a colour live view with white balance; recordings stay raw (undemosaiced).
 - A camera on a USB 2 link says so (a cooled 3008 x 3008 camera gives 4.5 fps on USB 2 and 19.9 on USB 3).
 - **Darks** (cap on, same exposure and gain) and **flats**: guided workflow (cap on, check level, capture), automatic exposure to about 50 %, master flat applied to the live view (recordings stay raw) and remembered across restarts.
