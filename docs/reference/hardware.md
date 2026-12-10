@@ -47,7 +47,7 @@ The catalog (`crates/server/data/catalog.json`) carries `hcg_gain` for the ZWO c
 
 ## ToupTek cameras (beta)
 
-Driver name `toupcam`. ToupTek cameras (and the OEM brands on the same SDK) are driven through ToupTek's library `libtoupcam`, which RustFlare **loads at run time**; it is never linked or bundled. On Ubuntu or Debian install the `libtoupcam` package of the INDI drivers (the INDI PPA on Ubuntu; StellarMate ships it), or unpack ToupTek's own SDK and point `RUSTFLARE_TOUPCAM_LIB` at its `linux/x64/libtoupcam.so` (or `linux/arm64/`): nothing else of INDI is needed. RustFlare's udev rule covers ToupTek's USB vendor id (`0547`). Build with `--features toupcam`; see [ADR 0036](../adr/0036-toupcam-cameras-and-filter-wheels.md).
+Driver name `toupcam`. ToupTek cameras (and the OEM brands on the same SDK) are driven through ToupTek's library `libtoupcam`, which RustFlare **loads at run time**; it is never linked or bundled. On Ubuntu or Debian install the `libtoupcam` package of the INDI drivers (the INDI PPA on Ubuntu; StellarMate ships it), or unpack ToupTek's own SDK and point `RUSTFLARE_TOUPCAM_LIB` at its `linux/x64/libtoupcam.so` (or `linux/arm64/`): nothing else of INDI is needed. RustFlare's udev rule covers ToupTek's USB vendor id (`0547`). Build with `--features toupcam`; see [ADR 0038](../adr/0038-toupcam-cameras-and-filter-wheels.md).
 
 Frames are RAW (the sensor's own data). In 16-bit mode the SDK gives the sensor's depth (12 bits on the IMX290) and the driver shifts it to the full 16-bit range. Controls: exposure (µs), gain (ToupTek's percent: 100 is the lowest), offset (the black level, 0 to 31 at 8 bits, scaled with the depth), 16-bit output; a region of interest (even corner and size). No binning and no cooler yet.
 
@@ -65,7 +65,7 @@ The **Camera** tab's *Filter wheel* section connects a wheel, turns it to a filt
 
 ## Flat covers
 
-The **Camera** tab's *Flat cover* section connects a motorised cap, opens and closes it, and switches its flat light and its brightness. Neither the cap nor the light changes while a recording runs. API: [api.md](api.md); see [ADR 0037](../adr/0037-flat-cover-device.md).
+The **Camera** tab's *Flat cover* section connects a motorised cap, opens and closes it, and switches its flat light and its brightness. Neither the cap nor the light changes while a recording runs. API: [api.md](api.md); see [ADR 0039](../adr/0039-flat-cover-device.md).
 
 - **Gemini flip-flat** (driver `gemini`, beta): a CH340 USB serial device at 9600 baud, offered on every CH340 port (only connecting tells a flip-flat from a Gemini focuser). Commands from INDI's `gemini_flatpanel` driver: `>H#` names it (Pro, revision 2; a Lite has no cap and is refused), `>S#` reads the cap and the light, `>O#` and `>C#` open and close, `>L#` and `>D#` switch the light, `>B<n>#` sets the brightness (0 to 255). **Tried on one Pro (firmware 107)**, 2026-12-10: connection, open and close (about 20 s each, the arrival read from the device), light on and off. On that unit the cap pressed at the end of its opening: the end stops are the device's own settings.
 - `simulator`: a cap that takes 3 s, a light of 0 to 255.

@@ -1578,7 +1578,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-cover"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "rustflare-core",
  "rustflare-focuser",
@@ -1587,7 +1587,7 @@ dependencies = [
 
 [[package]]
 name = "rustflare-filterwheel"
-version = "0.20.0"
+version = "0.21.0"
 dependencies = [
  "rustflare-camera",
  "rustflare-core",

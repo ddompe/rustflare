@@ -91,7 +91,7 @@ Fixed in the driver: 9600 baud first, `:03#` asked up to five times; CH340 ports
 
 Read-only questions first: `>H#` answered `*HGeminiFlatPanelPro#`, `>V#` `*V107#` and `>S#` `*S0M0L1C0D59C809O#` (motor stopped, light off, cap
 closed; the rest not decoded). A flat cover device and a Gemini driver were then written from INDI's `gemini_flatpanel` commands
-([ADR 0037](../adr/0037-flat-cover-device.md)).
+([ADR 0039](../adr/0039-flat-cover-device.md)).
 
 | Action | Result |
 |---|---|

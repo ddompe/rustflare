@@ -1,4 +1,4 @@
-# 0037. A flat cover device, first driver the Gemini flip-flat
+# 0039. A flat cover device, first driver the Gemini flip-flat
 
 - Status: Proposed (tried on one Gemini flat panel Pro)
 - Date: 2026-12-10
