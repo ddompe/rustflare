@@ -5,6 +5,7 @@
 
 pub mod camera;
 pub mod error;
+pub mod filterwheel;
 pub mod focuser;
 pub mod frame;
 pub mod geom;
@@ -13,6 +14,7 @@ pub mod sim;
 
 pub use camera::{centred_roi, fit_roi, Camera, CameraDriver, CameraInfo, ControlDesc, CoolerRequest, CoolerStatus, Roi, RoiLimits};
 pub use error::{Error, Result};
+pub use filterwheel::{FilterWheel, FilterWheelDriver, FilterWheelInfo};
 pub use focuser::{Focuser, FocuserDriver, FocuserInfo, FocuserSettings, FocuserState};
 pub use frame::{BayerPattern, ChannelStats, Frame, FrameStats, PixelFormat};
 pub use geom::{Mat2, Vec2};

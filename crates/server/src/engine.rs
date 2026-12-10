@@ -23,6 +23,7 @@ use tokio::sync::{oneshot, watch};
 pub type Reply = Result<Value, String>;
 
 mod solve;
+mod wheel;
 
 /// What to reconnect at startup. Saved in the settings file under `startup`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -32,10 +33,11 @@ pub struct Startup {
     pub camera: Option<(String, String)>,         // (driver, id)
     pub mount: Option<(String, Option<String>)>,  // (driver, serial device)
     pub focuser: Option<(String, String)>,        // (driver, id)
+    pub filter_wheel: Option<(String, String)>,   // (driver, id)
 }
 
 impl Default for Startup {
-    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None } }
+    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None, filter_wheel: None } }
 }
 
 /// Observer site, saved in the settings file under `site`. Longitude is east-positive.
@@ -162,6 +164,13 @@ impl Default for OpticsSettings {
 
 pub enum Command {
     ListCameras,
+    ListFilterWheels,
+    OpenFilterWheel { driver: String, id: String },
+    CloseFilterWheel,
+    /// Turn the filter wheel to a slot (from 0) or to the filter of that name.
+    FilterWheelSelect { slot: Option<u32>, name: Option<String> },
+    /// Filter names by slot and, for a wheel that takes it, its slot count.
+    FilterWheelSettings { names: Option<Vec<String>>, slots: Option<u32> },
     ListFocusers,
     OpenFocuser { driver: String, id: String },
     CloseFocuser,
@@ -697,6 +706,11 @@ pub struct Engine {
     drivers: Vec<Box<dyn CameraDriver>>,
     focuser_drivers: Vec<Box<dyn rustflare_core::FocuserDriver>>,
     focuser: Option<OpenFocuser>,
+    wheel_drivers: Vec<Box<dyn rustflare_core::FilterWheelDriver>>,
+    wheel: Option<wheel::OpenWheel>,
+    wheel_settings: wheel::WheelSettings,
+    last_wheel_poll: Instant,
+    last_wheel_try: Instant,
     occluder: crate::occluder::OccluderModel,
     last_focuser_poll: Instant,
     /// The detector's latest location of the target: when, whether it was a partial disc, its radius, and whether the occluder model has counted it yet.
@@ -1039,6 +1053,11 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         drivers: cams::drivers(sky.clone()),
         focuser_drivers: rustflare_focuser::drivers(),
         focuser: None,
+        wheel_drivers: rustflare_filterwheel::drivers(),
+        wheel: None,
+        wheel_settings: wheel::wheel_settings(&storage),
+        last_wheel_poll: Instant::now(),
+        last_wheel_try: Instant::now(),
         occluder: Default::default(),
         last_focuser_poll: Instant::now(),
         last_detect: None,
@@ -1358,6 +1377,7 @@ impl Engine {
             self.auto_connect_tick();
             self.poll_mount();
             self.poll_focuser();
+            self.poll_wheel();
             self.step_autofocus();
             self.step_rehearsal();
             self.step_power_off();
@@ -2538,6 +2558,11 @@ impl Engine {
                 }
                 Ok(json!(list))
             }
+            Command::ListFilterWheels => self.cmd_list_filter_wheels(),
+            Command::OpenFilterWheel { driver, id } => self.cmd_open_filter_wheel(driver, id),
+            Command::CloseFilterWheel => self.cmd_close_filter_wheel(),
+            Command::FilterWheelSelect { slot, name } => self.cmd_filter_wheel_select(slot, name),
+            Command::FilterWheelSettings { names, slots } => self.cmd_filter_wheel_settings(names, slots),
             Command::ListFocusers => {
                 let mut list = vec![];
                 for d in &self.focuser_drivers {
@@ -6489,7 +6514,7 @@ impl Engine {
             Job::Single { stem, fits } => {
                 let path = stem.with_extension(if fits { "fits" } else { "png" });
                 let ctl = |id: &str| self.status.camera.as_ref().and_then(|c| c.controls.iter().find(|c| c.id == id)).map(|c| c.value);
-                let meta = rustflare_capture::FitsMeta { instrument: self.status.camera.as_ref().map(|c| c.name.clone()), exposure_us: ctl(CTRL_EXPOSURE_US), gain: ctl("gain"), object: crate::status::profile_object(self.status.profile), sensor_temp_c: self.sensor_temps().0, set_temp_c: self.sensor_temps().1, comments: self.astrometry_comments(&frame), wcs: self.astrometry_wcs(&frame) };
+                let meta = rustflare_capture::FitsMeta { instrument: self.status.camera.as_ref().map(|c| c.name.clone()), exposure_us: ctl(CTRL_EXPOSURE_US), gain: ctl("gain"), object: crate::status::profile_object(self.status.profile), filter: self.current_filter(), sensor_temp_c: self.sensor_temps().0, set_temp_c: self.sensor_temps().1, comments: self.astrometry_comments(&frame), wcs: self.astrometry_wcs(&frame) };
                 let gains = { let c = self.colour.lock().unwrap(); match c.mode { "off" => [1.0; 3], "manual" => [c.r, 1.0, c.b], _ => frame.bayer.map(|p| rustflare_capture::debayer::auto_white_balance(&frame, p)).unwrap_or([1.0; 3]) } };
                 let r = std::fs::create_dir_all(path.parent().unwrap()).map_err(s).and_then(|_| {
                     if fits {
@@ -6570,6 +6595,7 @@ impl Engine {
                 exposure_us: ctl(CTRL_EXPOSURE_US),
                 gain: ctl("gain"),
                 object: crate::status::profile_object(self.status.profile),
+                filter: self.current_filter(),
                 sensor_temp_c: self.sensor_temps().0,
                 set_temp_c: self.sensor_temps().1,
                 comments: vec![format!("flat applied to preview only: {}", if self.status.flats.applied { "yes" } else { "no" }), "frames are raw".into()],

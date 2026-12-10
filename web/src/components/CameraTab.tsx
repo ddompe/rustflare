@@ -13,6 +13,7 @@ import { LongExposure } from './LongExposure'
 import { RegionApi } from './RegionPanel'
 import { ColourControl } from './ColourControl'
 import { CoolerPanel } from './CoolerPanel'
+import { FilterWheelPanel } from './FilterWheelPanel'
 import { CameraCatalog, useDatasheet } from '../datasheet'
 import { regionLabel } from '../region'
 
@@ -247,6 +248,9 @@ export function CameraTab({ status, region, next, setup, openOptics, openCalibra
       )}
       <Disclosure tour="frame-size" title="Frame size" summary={((status?.camera?.binning_modes?.length ?? 0) > 1 ? `binning ${status?.camera?.binning && status.camera.binning > 1 ? `${status.camera.binning}×${status.camera.binning}` : 'off'} · ` : '') + (status?.roi ? regionLabel({ x: status.roi.x, y: status.roi.y, w: status.roi.width, h: status.roi.height }, { w: status.roi.sensor_width, h: status.roi.sensor_height }, status.roi.limits, status.camera?.binning ?? 1) : '')}>
         <RoiControl status={status} region={region} />
+      </Disclosure>
+      <Disclosure tour="filter-wheel" title="Filter wheel" summary={status?.filter_wheel ? (status.filter_wheel.moving ? 'turning…' : status.filter_wheel.filter ?? '') : 'none'}>
+        <FilterWheelPanel status={status} />
       </Disclosure>
       <div className="cal-row" data-tour="flats-darks">
         <div className="cal-line"><b>Flats and darks</b><span className="hint-text" role="status">{calibrationLine(status)}</span></div>

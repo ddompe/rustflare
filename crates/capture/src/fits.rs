@@ -13,6 +13,8 @@ pub struct FitsMeta {
     pub exposure_us: Option<f64>,
     pub gain: Option<f64>,
     pub object: Option<String>,
+    /// The filter in the light path (from the filter wheel): `FILTER`.
+    pub filter: Option<String>,
     /// Sensor temperature in degrees Celsius when the frame (or burst) started: `CCD-TEMP`. Dark frames only match light frames taken at the same temperature.
     pub sensor_temp_c: Option<f64>,
     /// The cooler's target in degrees Celsius, only while the cooler is on: `SET-TEMP`.
@@ -92,6 +94,9 @@ pub fn encode(frame: &Frame, meta: &FitsMeta) -> Vec<u8> {
     }
     if let Some(o) = &meta.object {
         cards.push(text_card("OBJECT", o));
+    }
+    if let Some(f) = &meta.filter {
+        cards.push(text_card("FILTER", f));
     }
     if let Some(e) = meta.exposure_us {
         cards.push(card("EXPTIME", &format!("{:.6}", e / 1e6), "exposure, seconds"));
@@ -208,6 +213,8 @@ mod tests {
         assert!(head.contains("-9.8 / sensor temperature, Celsius"), "{head}");
         assert!(head.contains("-10.0 / cooler target, Celsius"), "{head}");
         let warm = encode(&f, &FitsMeta { sensor_temp_c: Some(25.3), ..Default::default() });
+        let with_filter = String::from_utf8_lossy(&encode(&f, &FitsMeta { filter: Some("Ha".into()), ..Default::default() })[..2880]).to_string();
+        assert!(with_filter.contains("FILTER  = 'Ha      '"), "{with_filter}");
         let head = std::str::from_utf8(&warm[..2880]).unwrap();
         assert!(head.contains("25.3 / sensor temperature, Celsius") && !head.contains("SET-TEMP"));
         let none = encode(&f, &FitsMeta::default());

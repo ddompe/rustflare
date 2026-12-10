@@ -85,6 +85,8 @@ export interface Status {
   last_flip?: unknown
   guide_params?: { window_s: number; deadband_px: number; gain: number; speed: number; fast_speed: number; fast_above_px: number; pause_while_recording?: boolean }
   coronagraph?: { enabled: boolean; scale: number }
+  /** The filter wheel, when one is open. Slots count from 0; the screen shows them from 1. */
+  filter_wheel?: { driver: string; id: string; name: string; slots: number; slot_choices: number[]; position: number | null; target: number | null; moving: boolean; filters: string[]; filter: string | null } | null
   /** The focuser, when one is open. */
   focuser?: { driver: string; id: string; name: string; firmware: string | null; position: number; target: number | null; moving: boolean; hand_control: boolean; temperature_c: number | null; max_step: number; hardware_max_step: number; backlash: number; reverse: boolean; beep: boolean; setup: string | null; setup_position: number | null; autofocus: Autofocus | null } | null
   focus?: { enabled: boolean; live: number | null; lucky: number | null; lucky_err: number | null; best: number | null; best_err: number | null; best_age_s: number | null; history: [number, number, number][]; note: string | null }
