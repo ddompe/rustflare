@@ -1,6 +1,7 @@
 //! Sky-Watcher mounts through their motor controller protocol (the one EQMOD and INDI's EQMod speak): the Wave 100i and 150i, the EQ6-R, HEQ5, AZ-EQ6 and
-//! relatives, over a USB serial port. **A beta driver, never tried on a real mount**: written from Sky-Watcher's *Motor Controller Command Set* and tested
-//! against a mock port. Equatorial (German equatorial) use only.
+//! relatives, over a USB serial port. **A beta driver**: written from Sky-Watcher's *Motor Controller Command Set*, tested against a mock port, and
+//! tried on one real mount, an unloaded Wave 150i on the advanced set (2026-12-09 and 10: pad, tracking, a Go to, home; see
+//! `docs/project/2026-12-10-skywatcher-wave-150i-trial.md`). The classic set has not met a real board. Equatorial (German equatorial) use only.
 //!
 //! The motor boards only count steps, so this driver does what a master has to: it turns counts to angles with the counts per revolution, angles to
 //! sky positions with a **simple pointing model** (the mount's start position is its home: counterweight down, the telescope at the pole; the model
@@ -12,6 +13,20 @@
 //!
 //! The protocol: `:` + command letter + channel (`1` RA/azimuth, `2` Dec/altitude) + hexadecimal data, ended by a carriage return; the answer is `=` + data
 //! or `!` + an error code, ended by a carriage return. Numbers are little-endian by byte (0x123456 is sent `563412`); positions are offset by 0x800000.
+//!
+//! **Two command sets, chosen as Green Swamp Server (GSS) chooses them.** A board whose `:e1` answer, read as a 24-bit number, is above 0x032200 (and
+//! is not a Star Adventurer 0x038207 or an AZ-GTi before 3.40) takes the *advanced* set, `:X`, and is moved with it: velocity (`:Xn02`, steps per
+//! 1024 s, signed, no high speed mode), stop (`:Xn0504`), Go to an absolute position (`:Xn04`), position (`:Xn0003`), status (`:Xn0001`). Its counts are
+//! scaled down by GSS's resolution factor (`:Xn0002` over `:an`) and shifted to match `:jn` at connection, so the pointing model counts the same
+//! units from the same home on either set. Older boards use the classic set (`:G :I :J :K :H :M`, high speed mode above 128x with the `:g` ratio,
+//! as INDI's EQMod and GSS's classic path do). The Wave 150i tried on 2026-12-09 answers `034245`: firmware 3.66, advanced.
+//!
+//! **Directions**, as the ZWO driver and the pad: the primary axis positive is **east** (against the tracking), the secondary positive is **north**
+//! (towards the pole). The board turns motors, not sky directions, so north is worked out from the side of the pier: towards Dec count 0 (home, the pole).
+//! A press is given its direction when it starts: one that starts at the pole goes through it, as a hand controller's would.
+//!
+//! **On the Wave 150i, 800x runs 2.24 times too fast** on either command set (the value sent is twice the 400x one, which is right; GSS sends the
+//! same), and the board then takes about 1.3 s to stop. The cause is in the board, above a rate between 400x and 800x that has not been measured.
 
 use crate::ioptron::Port;
 use rustflare_core::{Axis, Error, LinkInfo, Mount, MountState, ParkState, RadPerSec, Result, SiteTime, SlewSpeed, TrackingRate, SIDEREAL_RATE};
@@ -22,12 +37,17 @@ const BAUDS: [u32; 2] = [115_200, 9_600];
 const REPLY_TIMEOUT: Duration = Duration::from_millis(1_500);
 /// The hour angle the mount's home position stands for (counterweight down, telescope at the pole: the RA axis is a quarter turn from the meridian).
 const HOME_HA_HOURS: f64 = -6.0;
-/// +1 when the RA counts grow as the mount tracks (the hour angle grows), -1 when they fall. A guess to be checked.
+/// +1 when the RA counts grow as the mount tracks (the hour angle grows), -1 when they fall. Checked on a Wave 150i (northern site, 2026-12-09):
+/// the counts grow while it tracks, and growing counts swing the counterweight east, the telescope west.
 const RA_SIGN: f64 = 1.0;
-/// +1 when the Dec counts grow as the telescope moves away from the pole (the declination falls).
-const DEC_SIGN: f64 = 1.0;
-/// The direction character of the motion mode that tracks (`0` clockwise, `1` counter-clockwise). A guess to be checked.
+/// +1 when the Dec counts grow as the telescope, from home, moves away from the pole on the east side of the pier (the side `HOME_HA_HOURS`
+/// stands for), -1 when they grow on the west side. Checked on a Wave 150i (northern site, 2026-12-10): from home, the saddle tips east as the
+/// Dec counts fall, west as they rise.
+const DEC_SIGN: f64 = -1.0;
+/// The direction character of the motion mode that tracks (`0` forward, counts growing). Checked on a Wave 150i, as `RA_SIGN`.
 const TRACK_DIR: char = '0';
+/// GSS: boards that answer `:e1` above this take the advanced command set.
+const ADVANCED_FROM: u32 = 0x03_2200;
 /// Targets lower than this above the horizon are refused (a beta driver does not point a mount at the ground).
 const MIN_ALTITUDE_DEG: f64 = 5.0;
 const SIDEREAL_DAY_S: f64 = 86_164.090_65;
@@ -45,6 +65,7 @@ const MAX_CPR: f64 = 16_777_216.0;
 const HIGH_SPEED_FROM: f64 = 128.0;
 
 #[derive(Debug, Clone, Copy, Default)]
+#[allow(dead_code)] // `ccw` and `blocked` are decoded for the tests and for reading a status by hand
 struct AxisStatus {
     /// Speed (tracking) mode, not Go to.
     speed_mode: bool,
@@ -75,6 +96,20 @@ pub struct SkyWatcher<P: Port> {
     rate: TrackingRate,
     /// The RA speed asked of the guider, as a multiple of sidereal (0 when none): added to the tracking rate.
     guide_ra: f64,
+    /// The Dec axis runs for the guider (not a slew).
+    guide_dec: bool,
+    /// A pad move runs on each axis.
+    pad: [bool; 2],
+    /// The advanced command set, when the board takes it.
+    adv: Option<Advanced>,
+}
+
+/// What the advanced command set needs: the resolution factor of each axis (`:Xn0002` / `:an`, at least 1, as GSS) and the shift that makes
+/// `:Xn0003` / factor read the same counts as `:jn` - 0x800000.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Advanced {
+    factor: [i64; 2],
+    shift: [i64; 2],
 }
 
 impl SkyWatcher<Box<dyn serialport::SerialPort>> {
@@ -172,22 +207,50 @@ fn dec24(s: &str) -> Option<u32> {
 fn enc_pos(counts: i64) -> String { enc24(((counts + 0x80_0000) & 0xFF_FFFF) as u32) }
 fn dec_pos(s: &str) -> Option<i64> { dec24(s).map(|v| v as i64 - 0x80_0000) }
 
+/// The advanced set writes numbers big-endian: a position as 8 hex digits (32-bit two's complement), a velocity as 16 (padded with F when negative,
+/// as GSS writes it).
+fn hex32(v: i64) -> String { format!("{:08X}", v as i32 as u32) }
+fn hex64(v: i64) -> String { format!("{:016X}", v as u64) }
+fn dec32(s: &str) -> Option<i64> {
+    if s.len() != 8 || !s.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+    u32::from_str_radix(s, 16).ok().map(|v| v as i32 as i64)
+}
+
+/// GSS's choice of command set from the `:e1` answer: above 0x032200, except the Star Adventurer firmware 0x038207 and an AZ-GTi (mount code 0xA5)
+/// before 3.40 (GSS compares the minor byte read as a number with 40).
+fn takes_advanced(v: &str) -> bool {
+    let Ok(n) = u32::from_str_radix(v, 16) else { return false };
+    if v.len() != 6 { return false; }
+    let (major, minor, code) = (n >> 16, (n >> 8) & 0xFF, n & 0xFF);
+    if code == 0xA5 && (major, minor) < (3, 40) { return false; }
+    n != 0x03_8207 && n > ADVANCED_FROM
+}
+
+/// The advanced status word (`:Xn0001`, 8 hex digits): bit 0 running, bit 6 initialised. It says nothing of the mode or the direction.
+fn parse_status_adv(s: &str) -> Option<AxisStatus> {
+    let v = dec32(s.trim())?;
+    Some(AxisStatus { running: v & 1 != 0, initialised: v & 0x40 != 0, ..Default::default() })
+}
+
 fn parse_status(s: &str) -> Option<AxisStatus> {
     let n: Vec<u32> = s.trim().chars().map(|c| c.to_digit(16)).collect::<Option<_>>()?;
     if n.len() != 3 { return None; }
     Some(AxisStatus { speed_mode: n[0] & 1 != 0, ccw: n[0] & 2 != 0, fast: n[0] & 4 != 0, running: n[1] & 1 != 0, blocked: n[1] & 2 != 0, initialised: n[2] & 1 != 0 })
 }
 
-/// The board version answer, `AABBCC` read as bytes: the last byte is the mount type (the codes INDI knows).
+/// The board version answer, `AABBCC` read as bytes: firmware AA.BB (BB read as a number, as GSS shows it: `0342` is 3.66) and the mount type CC
+/// (the codes INDI knows).
 fn model_from_version(v: &str) -> Option<String> {
     if v.len() != 6 || !v.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
-    let code = u8::from_str_radix(&v[4..6], 16).ok()?;
+    let byte = |i: usize| u8::from_str_radix(&v[i..i + 2], 16).ok();
+    let (major, minor, code) = (byte(0)?, byte(2)?, byte(4)?);
+    let fw = format!("firmware {major}.{minor:02}");
     let name = match code {
         0x00 => "EQ6", 0x01 => "HEQ5", 0x02 => "EQ5", 0x03 => "EQ3", 0x04 => "EQ8", 0x05 => "AZ-EQ6", 0x06 => "AZ-EQ5",
         0x80 => "GT", 0x81 => "MF", 0x82 => "114GT", 0x90 => "Dobsonian", 0xA5 => "AZ-GTi",
-        _ => return Some(format!("Sky-Watcher (mount type {code:02X}, board {})", &v[..4])),
+        _ => return Some(format!("Sky-Watcher (mount type {code:02X}, {fw})")),
     };
-    Some(format!("Sky-Watcher {name} (board {})", &v[..4]))
+    Some(format!("Sky-Watcher {name} ({fw})"))
 }
 
 // ----------------------------------------------------------------------------------------------------------------------- sky arithmetic
@@ -220,7 +283,8 @@ fn altitude_deg(lat: f64, ha_hours: f64, dec: f64) -> f64 {
 
 impl<P: Port> SkyWatcher<P> {
     /// Asks the board its version first and fails when nothing answers like a Sky-Watcher motor controller; then the counts per revolution, the timer
-    /// clock and the high speed ratio; finishes the board's initialisation if it says it is not done. Moves nothing.
+    /// clock and the high speed ratio; on a board that takes the advanced set, its resolution and both position readings (to line them up); finishes
+    /// the board's initialisation if it says it is not done. Moves nothing.
     pub fn new(mut port: P, device: &str) -> Result<Self> {
         let v = talk(&mut port, 'e', 1, "").map_err(|e| Error::Mount(format!("{e}: is this a Sky-Watcher mount's serial port?")))?;
         let model = model_from_version(&v).ok_or_else(|| Error::Mount(format!("a Sky-Watcher board answers :e1 with six hex digits, this answered {v:?}")))?;
@@ -243,20 +307,54 @@ impl<P: Port> SkyWatcher<P> {
         if cpr.iter().any(|c| *c > MAX_CPR) {
             return Err(Error::Mount(format!("the board gave {cpr:?} counts per revolution: more than the 24-bit position counter can hold for half a turn either side of home; this driver cannot point such a mount yet (please report it)")));
         }
-        let mut m = SkyWatcher { port, device: device.into(), model, cpr, timer_hz, ratio, ha0_hours: HOME_HA_HOURS, dec0_deg: 90.0, site: None, clock: None, tracking: false, rate: TrackingRate::Sidereal, guide_ra: 0.0 };
+        let adv = if takes_advanced(&v) { Some(Self::line_up(&mut port, cpr)?) } else { None };
+        let mut m = SkyWatcher { port, device: device.into(), model, cpr, timer_hz, ratio, ha0_hours: HOME_HA_HOURS, dec0_deg: 90.0, site: None, clock: None, tracking: false, rate: TrackingRate::Sidereal, guide_ra: 0.0, guide_dec: false, pad: [false; 2], adv };
         for ch in [1u8, 2] {
-            if !m.status(ch)?.initialised { talk(&mut m.port, 'F', ch, "")?; }
+            let s = m.status(ch)?;
+            if !s.initialised {
+                if m.adv.is_some() { talk(&mut m.port, 'X', ch, "0505")?; } else { talk(&mut m.port, 'F', ch, "")?; }
+            }
+            // a mount found running its RA axis (in speed mode, slowly, on the classic set) was left tracking by whatever drove it before
+            if ch == 1 { m.tracking = s.running && (m.adv.is_some() || (s.speed_mode && !s.fast)); }
         }
-        if let Ok(s) = m.state() { m.tracking = s.tracking.unwrap_or(false); }
         Ok(m)
     }
 
+    /// The advanced set's resolution factor of each axis (GSS: `:Xn0002` / `:an`, integer, at least 1) and the shift between its position reading,
+    /// divided by that factor, and the classic one (`:jn` - 0x800000), read once here so both count from the same home.
+    fn line_up(port: &mut P, cpr: [f64; 2]) -> Result<Advanced> {
+        let mut a = Advanced { factor: [1; 2], shift: [0; 2] };
+        for ch in [1u8, 2] {
+            let i = ch as usize - 1;
+            let r = talk(port, 'X', ch, "0002")?;
+            let res = dec32(&r).ok_or_else(|| Error::Mount(format!(":X{ch}0002 answered {r:?}, expected eight hex digits")))?;
+            a.factor[i] = (res / cpr[i] as i64).max(1);
+            let r = talk(port, 'j', ch, "")?;
+            let classic = dec_pos(&r).ok_or_else(|| Error::Mount(format!(":j{ch} answered {r:?}, expected six hex digits")))?;
+            let r = talk(port, 'X', ch, "0003")?;
+            let raw = dec32(&r).ok_or_else(|| Error::Mount(format!(":X{ch}0003 answered {r:?}, expected eight hex digits")))?;
+            a.shift[i] = raw.div_euclid(a.factor[i]) - classic;
+        }
+        Ok(a)
+    }
+
     fn status(&mut self, ch: u8) -> Result<AxisStatus> {
+        if self.adv.is_some() {
+            let r = talk(&mut self.port, 'X', ch, "0001")?;
+            return parse_status_adv(&r).ok_or_else(|| Error::Mount(format!(":X{ch}0001 answered {r:?}, expected eight hex digits")));
+        }
         let r = talk(&mut self.port, 'f', ch, "")?;
         parse_status(&r).ok_or_else(|| Error::Mount(format!(":f{ch} answered {r:?}, expected three hex digits")))
     }
 
+    /// Counts from home, in the classic units (`:an` per revolution) on either command set.
     fn counts(&mut self, ch: u8) -> Result<i64> {
+        if let Some(a) = self.adv {
+            let i = ch as usize - 1;
+            let r = talk(&mut self.port, 'X', ch, "0003")?;
+            let raw = dec32(&r).ok_or_else(|| Error::Mount(format!(":X{ch}0003 answered {r:?}, expected eight hex digits")))?;
+            return Ok(raw.div_euclid(a.factor[i]) - a.shift[i]);
+        }
         let r = talk(&mut self.port, 'j', ch, "")?;
         dec_pos(&r).ok_or_else(|| Error::Mount(format!(":j{ch} answered {r:?}, expected six hex digits")))
     }
@@ -274,7 +372,7 @@ impl<P: Port> SkyWatcher<P> {
     /// Stops an axis and waits (up to two seconds) for it to be at rest: the controller wants a full stop before the mode is changed.
     fn stop_axis(&mut self, ch: u8) -> Result<()> {
         if !self.status(ch)?.running { return Ok(()); }
-        talk(&mut self.port, 'K', ch, "")?;
+        self.send_stop(ch)?;
         for _ in 0..20 {
             if !self.status(ch)?.running { return Ok(()); }
             std::thread::sleep(Duration::from_millis(100));
@@ -282,7 +380,11 @@ impl<P: Port> SkyWatcher<P> {
         Err(Error::Mount(format!("axis {ch} did not stop within two seconds")))
     }
 
-    /// The T1 preset and whether the axis must run in high speed mode, for a speed in degrees per second.
+    fn send_stop(&mut self, ch: u8) -> Result<()> {
+        if self.adv.is_some() { talk(&mut self.port, 'X', ch, "0504").map(|_| ()) } else { talk(&mut self.port, 'K', ch, "").map(|_| ()) }
+    }
+
+    /// The T1 preset and whether the axis must run in high speed mode, for a speed in degrees per second (classic set).
     fn preset(&self, ch: u8, deg_per_s: f64) -> Result<(u32, bool)> {
         let cps = deg_per_s.abs() * self.cpr[ch as usize - 1] / 360.0;
         if cps < 1e-6 { return Err(Error::Mount("a speed of zero has no timer preset".into())); }
@@ -291,23 +393,61 @@ impl<P: Port> SkyWatcher<P> {
         Ok((raw.round().clamp(2.0, 16_777_215.0) as u32, fast))
     }
 
-    /// Starts an axis in speed mode: `deg_per_s` is signed, positive in the tracking direction of the axis.
-    fn run_speed(&mut self, ch: u8, deg_per_s: f64, forward_char: char) -> Result<()> {
+    /// The advanced velocity of an axis (GSS `AxisSlew_Advanced`): steps per 1024 seconds in classic units, rounded, times the resolution factor.
+    fn adv_velocity(&self, ch: u8, deg_per_s: f64) -> i64 {
+        let i = ch as usize - 1;
+        let f = self.adv.map(|a| a.factor[i]).unwrap_or(1);
+        (deg_per_s * 1024.0 * self.cpr[i] / 360.0).round() as i64 * f
+    }
+
+    /// Runs an axis at a speed: `deg_per_s` is signed, positive where the counts grow (the board's forward). The advanced set changes the speed on
+    /// the fly (`:Xn02`); the classic set stops the axis first, then sets the mode (high speed above 128x), the preset, and starts it.
+    fn run_speed(&mut self, ch: u8, deg_per_s: f64) -> Result<()> {
+        if self.adv.is_some() {
+            let v = self.adv_velocity(ch, deg_per_s);
+            if v == 0 { return self.stop_axis(ch); }
+            talk(&mut self.port, 'X', ch, &format!("02{}", hex64(v)))?;
+            return Ok(());
+        }
         self.stop_axis(ch)?;
         let (preset, fast) = self.preset(ch, deg_per_s)?;
-        let dir = if deg_per_s >= 0.0 { forward_char } else if forward_char == '0' { '1' } else { '0' };
+        let dir = if deg_per_s >= 0.0 { '0' } else { '1' };
         talk(&mut self.port, 'G', ch, &format!("{}{dir}", if fast { '3' } else { '1' }))?;
         talk(&mut self.port, 'I', ch, &enc24(preset))?;
         talk(&mut self.port, 'J', ch, "")?;
         Ok(())
     }
 
-    /// Moves an axis by `steps` counts in Go to mode, the way INDI's EQMod does it (`Skywatcher::SlewTo`): a move of more than
+    /// The RA axis at its tracking speed, in the tracking direction.
+    fn run_tracking(&mut self) -> Result<()> {
+        let v = self.ra_track_deg_s() * if TRACK_DIR == '0' { 1.0 } else { -1.0 };
+        self.run_speed(1, v)
+    }
+
+    /// Takes a new tracking (or guiding) speed while the RA axis tracks: on the fly on the advanced set; on the classic set a new preset, unless the
+    /// speed needs another mode.
+    fn retime_tracking(&mut self) -> Result<()> {
+        if self.adv.is_some() { return self.run_tracking(); }
+        let (preset, fast) = self.preset(1, self.ra_track_deg_s())?;
+        if !fast { talk(&mut self.port, 'I', 1, &enc24(preset))?; }
+        Ok(())
+    }
+
+    /// Moves an axis from `from` to `to` counts in Go to mode. Advanced set: an absolute target (`:Xn04`, GSS `AxisSlewTo_Advanced`, speed 0: the
+    /// board's own Go to speed, then at rest). Classic set, the way INDI's EQMod does it (`Skywatcher::SlewTo`): a move of more than
     /// `LOW_SPEED_MARGIN` counts runs in high speed Go to (`:G0`) at the fastest timer preset, a shorter one in low speed Go to (`:G2`) at a slow
     /// preset; the speed preset is always sent (`:I`), as the board otherwise keeps the last one, which after tracking is the sidereal rate; the
     /// brake point is a tenth of the move, at most 3200 counts at high speed and 200 at low speed.
-    fn goto_axis(&mut self, ch: u8, steps: i64) -> Result<()> {
+    fn goto_axis(&mut self, ch: u8, from: i64, to: i64) -> Result<()> {
+        if let Some(a) = self.adv {
+            let i = ch as usize - 1;
+            if to == from { return Ok(()); }
+            let target = (to + a.shift[i]) * a.factor[i];
+            talk(&mut self.port, 'X', ch, &format!("04{}{}", hex32(target), hex64(0)))?;
+            return Ok(());
+        }
         self.stop_axis(ch)?;
+        let steps = to - from;
         if steps == 0 { return Ok(()); }
         let n = steps.unsigned_abs().min(0xFF_FFFF);
         let high = n > LOW_SPEED_MARGIN;
@@ -362,7 +502,7 @@ impl<P: Port> Drop for SkyWatcher<P> {
 impl<P: Port> Mount for SkyWatcher<P> {
     fn link(&self) -> Option<LinkInfo> { Some(LinkInfo { kind: "usb", up: true }) }
 
-    fn info(&self) -> String { format!("{} on {} (beta)", self.model, self.device) }
+    fn info(&self) -> String { format!("{} on {} ({} command set, beta)", self.model, self.device, if self.adv.is_some() { "advanced" } else { "classic" }) }
 
     fn slew_speeds(&self) -> Vec<f64> { SPEEDS.to_vec() }
 
@@ -371,14 +511,15 @@ impl<P: Port> Mount for SkyWatcher<P> {
         SPEEDS.iter().any(|s| (m / s - 1.0).abs() <= 0.01)
     }
 
-    /// Both axes' status (`:f`) and counts (`:j`): at home when both are at their starting counts, slewing when an axis runs a Go to.
+    /// Both axes' status and counts. Whether the mount tracks is what this driver last asked (the board's status cannot tell a slow pad move from
+    /// tracking, nor, on the advanced set, any mode at all), shown only while the RA axis runs; slewing is an axis running for something else than
+    /// tracking or guiding (a Go to, a pad move, or a move that did not stop); at home when both are at their starting counts.
     fn state(&mut self) -> Result<MountState> {
         let (s1, s2) = (self.status(1)?, self.status(2)?);
         let (c1, c2) = (self.counts(1)?, self.counts(2)?);
-        let slewing = (s1.running && !s1.speed_mode) || (s2.running && !s2.speed_mode) || (s2.running && s2.fast) || (s1.running && s1.fast);
-        self.tracking = s1.running && s1.speed_mode && !s1.fast;
+        let slewing = self.pad.iter().any(|p| *p) || (s1.running && !self.tracking) || (s2.running && !self.guide_dec);
         let at_home = c1.abs() as f64 * self.deg_per_count(1) < 0.1 && c2.abs() as f64 * self.deg_per_count(2) < 0.1;
-        Ok(MountState { tracking: Some(self.tracking), slewing: Some(slewing), at_home: Some(at_home), park: Some(ParkState::Unparked), alt_az: Some(false) })
+        Ok(MountState { tracking: Some(self.tracking && s1.running), slewing: Some(slewing), at_home: Some(at_home), park: Some(ParkState::Unparked), alt_az: Some(false) })
     }
 
     fn equatorial(&mut self) -> Result<Option<(f64, f64)>> {
@@ -403,10 +544,10 @@ impl<P: Port> Mount for SkyWatcher<P> {
         }
         let now = (self.counts(1)?, self.counts(2)?);
         let (t1, t2) = self.counts_for(ra_hours, dec_deg, now).ok_or_else(|| Error::Mount("no site or time to point from".into()))?;
-        for (ch, from, to) in [(1u8, now.0, t1), (2u8, now.1, t2)] {
-            self.goto_axis(ch, to - from)?;
-        }
         self.tracking = false;
+        for (ch, from, to) in [(1u8, now.0, t1), (2u8, now.1, t2)] {
+            self.goto_axis(ch, from, to)?;
+        }
         Ok(())
     }
 
@@ -428,17 +569,16 @@ impl<P: Port> Mount for SkyWatcher<P> {
     /// Home is the counts the mount started from: a Go to zero on both axes.
     fn go_home(&mut self) -> Result<()> {
         let now = (self.counts(1)?, self.counts(2)?);
-        for (ch, from) in [(1u8, now.0), (2u8, now.1)] {
-            self.goto_axis(ch, -from)?;
-        }
         self.tracking = false;
+        for (ch, from) in [(1u8, now.0), (2u8, now.1)] {
+            self.goto_axis(ch, from, 0)?;
+        }
         Ok(())
     }
 
     fn set_tracking(&mut self, enabled: bool) -> Result<()> {
         if enabled {
-            let v = self.ra_track_deg_s();
-            self.run_speed(1, v, TRACK_DIR)?;
+            self.run_tracking()?;
         } else {
             self.stop_axis(1)?;
         }
@@ -449,10 +589,7 @@ impl<P: Port> Mount for SkyWatcher<P> {
     /// Takes effect at once when the mount is tracking (a new timer preset), otherwise at the next start.
     fn set_tracking_rate(&mut self, rate: TrackingRate) -> Result<()> {
         self.rate = rate;
-        if self.tracking {
-            let (preset, fast) = self.preset(1, self.ra_track_deg_s())?;
-            if !fast { talk(&mut self.port, 'I', 1, &enc24(preset))?; }
-        }
+        if self.tracking { self.retime_tracking()?; }
         Ok(())
     }
 
@@ -460,49 +597,70 @@ impl<P: Port> Mount for SkyWatcher<P> {
     fn guide(&mut self, a1: RadPerSec, a2: RadPerSec) -> Result<()> {
         if !(a1.is_zero() && a2.is_zero()) && !self.tracking { return Err(Error::Mount("cannot guide when tracking is disabled".into())); }
         self.guide_ra = a1.0 / SIDEREAL_RATE.0;
-        if self.tracking {
-            let (preset, fast) = self.preset(1, self.ra_track_deg_s())?;
-            if !fast { talk(&mut self.port, 'I', 1, &enc24(preset))?; }
-        }
+        if self.tracking { self.retime_tracking()?; }
         if a2.is_zero() {
-            if self.status(2)?.running { talk(&mut self.port, 'K', 2, "")?; }
+            if self.status(2)?.running { self.send_stop(2)?; }
+            self.guide_dec = false;
         } else {
             let v = a2.0 / SIDEREAL_RATE.0 * 360.0 / SIDEREAL_DAY_S;
-            self.run_speed(2, v, '0')?;
+            self.guide_dec = true;
+            self.run_speed(2, v)?;
         }
         Ok(())
     }
 
+    /// A pad move. Primary positive is east (against the tracking, as the ZWO driver and the pad's E), secondary positive is north. North is towards
+    /// the pole, which on this mount is towards Dec count 0 (home): the Dec counts fall towards the pole on the side of the pier where they are
+    /// positive and grow on the other, so the motor direction follows the side the telescope is on (from the pole itself, north is taken as the
+    /// positive-count side's, and the telescope crosses the pole). On release an RA move goes back to the tracking the mount had, and to nothing else.
     fn slew(&mut self, axis: Axis, speed: SlewSpeed) -> Result<()> {
         let ch = if axis == Axis::Primary { 1u8 } else { 2 };
         if speed.is_zero() {
-            self.stop_axis(ch)?;
-            // an RA pad move ends back at the tracking speed the mount had
-            if ch == 1 && self.tracking { let v = self.ra_track_deg_s(); self.run_speed(1, v, TRACK_DIR)?; }
-            return Ok(());
+            self.pad[ch as usize - 1] = false;
+            if ch == 1 && self.tracking {
+                if self.adv.is_none() { self.stop_axis(1)?; }
+                return self.run_tracking();
+            }
+            return self.stop_axis(ch);
         }
         let mult = match speed { SlewSpeed::Max(_) => *SPEEDS.last().unwrap(), SlewSpeed::Specific(s) => (s.0 / SIDEREAL_RATE.0).abs() };
         if !SPEEDS.iter().any(|s| (mult / s - 1.0).abs() <= 0.01) { return Err(Error::Unsupported("slewing speed".into())); }
-        let deg_s = mult * 360.0 / SIDEREAL_DAY_S * if speed.positive() { 1.0 } else { -1.0 };
-        // RA positive is west (the tracking direction); Dec positive is north, which is towards the pole of the pointing model
-        let forward = if ch == 1 { TRACK_DIR } else { '1' };
-        self.run_speed(ch, deg_s, forward)
+        let deg_s = mult * 360.0 / SIDEREAL_DAY_S;
+        let counts_sign = if ch == 1 {
+            // east is against the tracking direction of the counts
+            let track = if TRACK_DIR == '0' { 1.0 } else { -1.0 };
+            if speed.positive() { -track } else { track }
+        } else {
+            // away from the pole the counts grow by DEC_SIGN on the positive side and the other way on the other side
+            let side = if DEC_SIGN * self.counts(2)? as f64 >= 0.0 { 1.0 } else { -1.0 };
+            let away = DEC_SIGN * side;
+            if speed.positive() { -away } else { away }
+        };
+        self.pad[ch as usize - 1] = true;
+        self.run_speed(ch, deg_s * counts_sign)
     }
 
     /// Stops both axes; a tracking mount is put back to tracking by the caller (the engine does, after its own moves).
     fn stop(&mut self) -> Result<()> {
         for ch in [1u8, 2] {
-            if self.status(ch).map(|s| s.running).unwrap_or(false) { let _ = talk(&mut self.port, 'K', ch, ""); }
+            if self.status(ch).map(|s| s.running).unwrap_or(false) { let _ = self.send_stop(ch); }
         }
         self.tracking = false;
+        self.pad = [false; 2];
+        self.guide_dec = false;
         Ok(())
     }
 
-    /// A read-only question by name: `e1` (board version), `a1`, `a2`, `b1`, `g1`, `g2`, `f1`, `f2`, `j1`, `j2`, `D1`: for finding out on a real mount.
+    /// A read-only question by name: `e1` (board version), `a1`, `a2`, `b1`, `g1`, `g2`, `f1`, `f2`, `j1`, `j2`, `D1`, and on any board the advanced
+    /// set's inquiries `X1` or `X2` followed by `00` and a two-digit code (`X10001` status, `X10002` resolution, `X10003` position, `X10005` version,
+    /// `X10007` speed: GSS's rule for an inquiry is data starting `00`): for finding out on a real mount.
     fn query(&mut self, what: &str) -> Result<String> {
         let b = what.as_bytes();
+        if b.len() == 6 && b[0] == b'X' && matches!(b[1], b'1' | b'2') && &what[2..4] == "00" && b[4..].iter().all(|c| c.is_ascii_hexdigit()) {
+            return talk(&mut self.port, 'X', b[1] - b'0', &what[2..]);
+        }
         let ok = b.len() == 2 && matches!(b[0], b'e' | b'a' | b'b' | b'g' | b'f' | b'j' | b'D' | b'h' | b'i' | b'k') && matches!(b[1], b'1' | b'2') && !(b[0] == b'k');
-        if !ok { return Err(Error::Invalid(format!("{what} is not one of the questions allowed: e a b g f j D h i, then 1 or 2"))); }
+        if !ok { return Err(Error::Invalid(format!("{what} is not one of the questions allowed: e a b g f j D h i, then 1 or 2; or X1/X2 then 00 and two hex digits"))); }
         talk(&mut self.port, b[0] as char, b[1] - b'0', "")
     }
 }
@@ -529,10 +687,10 @@ mod tests {
 
     /// 9024000 counts per revolution (an EQ6-R class figure), a 64 MHz... timer of 1,500,000 counts per second, 32 steps per tick, both axes initialised.
     fn connect_replies() -> String {
-        // :e1 :a1 :a2 :b1 :g1 :g2, then :f1 :f2 (initialised, stopped), then :f1 :f2 :j1 :j2 (state read at the end of new)
+        // :e1 :a1 :a2 :b1 :g1 :g2, then :f1 :f2 (initialised, stopped)
         let cpr = enc24(9_024_000);
         let tmr = enc24(1_500_000);
-        format!("=000700\r={cpr}\r={cpr}\r={tmr}\r=20\r=20\r=101\r=101\r=101\r=101\r={}\r={}\r", enc_pos(0), enc_pos(0))
+        format!("=000700\r={cpr}\r={cpr}\r={tmr}\r=20\r=20\r=101\r=101\r")
     }
 
     fn mount(extra: &str) -> SkyWatcher<Mock> {
@@ -634,6 +792,12 @@ mod tests {
         let lst = m.lst_hours().unwrap();
         // home stands for the hour angle -6h: right ascension is the sidereal time plus six hours
         assert!((ra - (lst + 6.0).rem_euclid(24.0)).abs() < 1e-3, "{ra} {lst}");
+        // falling Dec counts tip the telescope east of the pole (a Wave 150i): the same hour angle, a lower declination
+        let mut m = mount(&format!("={}\r={}\r", enc_pos(0), enc_pos(-50_000)));
+        site(&mut m);
+        let (ra, dec) = m.equatorial().unwrap().unwrap();
+        let lst = m.lst_hours().unwrap();
+        assert!(dec < 90.0 && (ra - (lst + 6.0).rem_euclid(24.0)).abs() < 1e-3, "{ra} {dec} {lst}");
         // without a site there is no pointing to give
         let mut m = mount(&format!("={}\r={}\r", enc_pos(0), enc_pos(0)));
         assert_eq!(m.equatorial().unwrap(), None);
@@ -664,7 +828,8 @@ mod tests {
         let w = m.port.written.clone();
         // long moves: high speed Go to, forward, at the fastest preset (6), the brake a tenth of the move capped at 3200 (as INDI's EQMod)
         assert!(w.contains(":G100\r:I1060000\r:H1") && w.contains(&format!(":M1{}\r:J1\r", enc24(3_200))), "{w}");
-        assert!(w.contains(":G200\r:I2060000\r:H2") && w.contains(":J2\r"), "{w}");
+        // the telescope stays on the east side of the pier, where the Dec counts fall (DEC_SIGN): backward
+        assert!(w.contains(":G201\r:I2060000\r:H2") && w.contains(":J2\r"), "{w}");
         // the RA axis turns 90 degrees (a quarter of the counts per revolution), the Dec axis 30 degrees
         assert!(w.contains(&format!(":H1{}\r", enc24(2_256_000))), "{w}");
         assert!(w.contains(&format!(":H2{}\r", enc24(752_000))), "{w}");
@@ -675,7 +840,7 @@ mod tests {
     fn a_short_move_runs_in_low_speed_goto_with_a_small_brake() {
         let mut m = mount("=101\r=\r=\r=\r=\r=\r");
         m.port.written.clear();
-        m.goto_axis(2, -5_000).unwrap();
+        m.goto_axis(2, 0, -5_000).unwrap();
         assert_eq!(m.port.written, format!(":f2\r:G221\r:I2120000\r:H2{}\r:M2{}\r:J2\r", enc24(5_000), enc24(200)));
     }
 
@@ -697,8 +862,9 @@ mod tests {
     fn the_pad_speed_and_direction_and_stop() {
         let mut m = mount("=101\r=\r=\r=\r=111\r=\r=101\r");
         m.port.written.clear();
+        // east (primary positive, as the ZWO driver and the pad's E) runs against the tracking: backward
         m.slew(Axis::Primary, SlewSpeed::Specific(RadPerSec(8.0 * SIDEREAL_RATE.0))).unwrap();
-        assert!(m.port.written.starts_with(":f1\r:G110\r:I1") && m.port.written.ends_with(":J1\r"), "{}", m.port.written);
+        assert!(m.port.written.starts_with(":f1\r:G111\r:I1") && m.port.written.ends_with(":J1\r"), "{}", m.port.written);
         m.port.written.clear();
         m.slew(Axis::Primary, SlewSpeed::zero()).unwrap();
         assert!(m.port.written.starts_with(":f1\r:K1\r"), "{}", m.port.written);
@@ -708,11 +874,139 @@ mod tests {
     }
 
     #[test]
+    fn west_runs_with_the_tracking_and_north_follows_the_side_of_the_pier() {
+        // west: forward, as the tracking
+        let mut m = mount("=101\r=\r=\r=\r");
+        m.port.written.clear();
+        m.slew(Axis::Primary, SlewSpeed::Specific(RadPerSec(-8.0 * SIDEREAL_RATE.0))).unwrap();
+        assert!(m.port.written.starts_with(":f1\r:G110\r"), "{}", m.port.written);
+        // north with the Dec counts positive (the home side): towards count 0, backward
+        let mut m = mount(&format!("={}\r=101\r=\r=\r=\r", enc_pos(50_000)));
+        m.port.written.clear();
+        m.slew(Axis::Secondary, SlewSpeed::Specific(RadPerSec(8.0 * SIDEREAL_RATE.0))).unwrap();
+        assert!(m.port.written.starts_with(":j2\r:f2\r:G211\r"), "{}", m.port.written);
+        // north past the pole (Dec counts negative, the other side of the pier): towards count 0 is forward
+        let mut m = mount(&format!("={}\r=101\r=\r=\r=\r", enc_pos(-50_000)));
+        m.port.written.clear();
+        m.slew(Axis::Secondary, SlewSpeed::Specific(RadPerSec(8.0 * SIDEREAL_RATE.0))).unwrap();
+        assert!(m.port.written.starts_with(":j2\r:f2\r:G210\r"), "{}", m.port.written);
+        // and south there is backward
+        let mut m = mount(&format!("={}\r=101\r=\r=\r=\r", enc_pos(-50_000)));
+        m.port.written.clear();
+        m.slew(Axis::Secondary, SlewSpeed::Specific(RadPerSec(-8.0 * SIDEREAL_RATE.0))).unwrap();
+        assert!(m.port.written.starts_with(":j2\r:f2\r:G211\r"), "{}", m.port.written);
+    }
+
+    #[test]
+    fn a_pad_move_ends_in_the_tracking_the_mount_had_and_in_no_other() {
+        // tracking on; a fast pad move (the board reports high speed mode); release: tracking again
+        let mut m = mount("=101\r=\r=\r=\r");
+        m.set_tracking(true).unwrap();
+        // the move: :f1 running (tracking), :K1, :f1 stopped, then :G :I :J; a poll: :f1 (high speed), :f2, :j1, :j2; the release: :f1 running,
+        // :K1, :f1 stopped, then tracking again: :f1 stopped, :G :I :J
+        m.port.replies = format!("=111\r=\r=101\r=\r=\r=\r=511\r=101\r={}\r={}\r=511\r=\r=101\r=101\r=\r=\r=\r", enc_pos(0), enc_pos(0)).bytes().collect();
+        m.slew(Axis::Primary, SlewSpeed::Specific(RadPerSec(800.0 * SIDEREAL_RATE.0))).unwrap();
+        // a poll during the move must not lose the tracking
+        let s = m.state().unwrap();
+        assert_eq!(s.slewing, Some(true));
+        m.port.written.clear();
+        m.slew(Axis::Primary, SlewSpeed::zero()).unwrap();
+        let track = format!(":G110\r:I1{}\r:J1\r", enc24(m.preset(1, m.ra_track_deg_s()).unwrap().0));
+        assert!(m.port.written.ends_with(&track), "{}", m.port.written);
+        assert!(m.tracking);
+        // tracking off; a slow pad move (the board reports slow speed mode, which looks like tracking); release: nothing more than the stop
+        let mut m = mount("");
+        m.port.replies = format!("=101\r=\r=\r=\r=111\r=101\r={}\r={}\r=111\r=\r=101\r", enc_pos(0), enc_pos(0)).bytes().collect();
+        m.slew(Axis::Primary, SlewSpeed::Specific(RadPerSec(64.0 * SIDEREAL_RATE.0))).unwrap();
+        let s = m.state().unwrap();
+        assert_eq!((s.tracking, s.slewing), (Some(false), Some(true)));
+        m.port.written.clear();
+        m.slew(Axis::Primary, SlewSpeed::zero()).unwrap();
+        assert_eq!(m.port.written, ":f1\r:K1\r:f1\r");
+        assert!(!m.tracking);
+    }
+
+    /// A Wave 150i as found on 2026-12-09: firmware 3.66 (`034245`), 3,878,400 and 3,525,120 counts per revolution, 14 MHz, `:g` 1; the advanced
+    /// resolution taken as four times the classic one (256 against 64 microsteps, GSS's note), positions read 1000 and -2000 classic counts.
+    fn wave_replies() -> String {
+        let (a1, a2) = (3_878_400i64, 3_525_120i64);
+        let raw1 = (1_000 + 123_456) * 4; // the advanced reading has its own zero: the shift is found at connection
+        let raw2 = (-2_000 - 77) * 4;
+        format!("=034245\r={}\r={}\r={}\r=01\r=01\r={}\r={}\r={}\r={}\r={}\r={}\r=00000040\r=00000040\r",
+            enc24(a1 as u32), enc24(a2 as u32), enc24(14_000_000), hex32(a1 * 4), enc_pos(1_000), hex32(raw1), hex32(a2 * 4), enc_pos(-2_000), hex32(raw2))
+    }
+
+    fn wave(extra: &str) -> SkyWatcher<Mock> {
+        SkyWatcher::new(Mock { written: String::new(), replies: format!("{}{extra}", wave_replies()).bytes().collect() }, "mock").unwrap()
+    }
+
+    #[test]
+    fn a_wave_takes_the_advanced_set_lines_up_its_counts_and_moves_with_it() {
+        let mut m = wave("");
+        assert!(m.info().contains("firmware 3.66") && m.info().contains("advanced"), "{}", m.info());
+        assert!(m.port.written.starts_with(":e1\r:a1\r:a2\r:b1\r:g1\r:g2\r:X10002\r:j1\r:X10003\r:X20002\r:j2\r:X20003\r:X10001\r:X20001\r"), "{}", m.port.written);
+        assert_eq!(m.adv, Some(Advanced { factor: [4, 4], shift: [123_456, -77] }));
+        // the advanced position reading, scaled and shifted, gives the classic counts
+        m.port.replies = format!("={}\r", hex32((5_000 + 123_456) * 4)).bytes().collect();
+        assert_eq!(m.counts(1).unwrap(), 5_000);
+        // 800x east: one velocity command, against the tracking, no high speed mode and no :g
+        m.port.written.clear();
+        m.port.replies = "=\r".bytes().collect();
+        m.slew(Axis::Primary, SlewSpeed::Specific(RadPerSec(800.0 * SIDEREAL_RATE.0))).unwrap();
+        let v = (800.0 * 360.0 / SIDEREAL_DAY_S * 1024.0 * 3_878_400.0 / 360.0_f64).round() as i64 * 4;
+        assert_eq!(m.port.written, format!(":X102{}\r", hex64(-v)));
+        assert!(hex64(-v).starts_with("FFFFFFFF"), "{}", hex64(-v));
+        // release with tracking off: the advanced stop, waited for
+        m.port.written.clear();
+        m.port.replies = "=00000041\r=\r=00000040\r".bytes().collect();
+        m.slew(Axis::Primary, SlewSpeed::zero()).unwrap();
+        assert_eq!(m.port.written, ":X10001\r:X10504\r:X10001\r");
+        // tracking: the sidereal velocity, forward; a pad release goes back to it on the fly
+        m.port.written.clear();
+        m.port.replies = "=\r=\r=\r".bytes().collect();
+        m.set_tracking(true).unwrap();
+        m.slew(Axis::Primary, SlewSpeed::Specific(RadPerSec(-400.0 * SIDEREAL_RATE.0))).unwrap();
+        m.slew(Axis::Primary, SlewSpeed::zero()).unwrap();
+        let t = (360.0 / SIDEREAL_DAY_S * 1024.0 * 3_878_400.0 / 360.0_f64).round() as i64 * 4;
+        assert_eq!(m.port.written, format!(":X102{}\r:X102{}\r:X102{}\r", hex64(t), hex64((400.0 * 360.0 / SIDEREAL_DAY_S * 1024.0 * 3_878_400.0 / 360.0_f64).round() as i64 * 4), hex64(t)));
+        assert!(m.tracking);
+    }
+
+    #[test]
+    fn a_wave_goes_to_an_absolute_target_in_its_own_units() {
+        let mut m = wave("");
+        m.port.written.clear();
+        m.port.replies = "=\r".bytes().collect();
+        m.goto_axis(1, 5_000, 20_000).unwrap();
+        assert_eq!(m.port.written, format!(":X104{}{}\r", hex32((20_000 + 123_456) * 4), hex64(0)));
+        // no move, nothing sent
+        m.port.written.clear();
+        m.goto_axis(2, 7, 7).unwrap();
+        assert_eq!(m.port.written, "");
+    }
+
+    #[test]
+    fn the_command_set_is_chosen_as_gss_chooses_it() {
+        assert!(takes_advanced("034245"));
+        assert!(!takes_advanced("032200") && takes_advanced("032201"));
+        assert!(!takes_advanced("038207"), "Star Adventurer");
+        assert!(!takes_advanced("0327A5") && takes_advanced("0328A5"), "AZ-GTi before 3.40");
+        assert!(!takes_advanced("000700") && !takes_advanced("ZZ") && !takes_advanced("0342"));
+        assert_eq!(dec32("FFFFFFFF"), Some(-1));
+        assert_eq!(hex32(-1), "FFFFFFFF");
+        assert_eq!(hex64(-2), "FFFFFFFFFFFFFFFE");
+        assert_eq!(parse_status_adv("00000041").map(|s| (s.running, s.initialised)), Some((true, true)));
+    }
+
+    #[test]
     fn only_a_short_list_of_questions_is_allowed() {
         let mut m = mount("=000700\r");
         assert_eq!(m.query("e1").unwrap(), "000700");
         assert!(m.query("J1").is_err());
         assert!(m.query("e3").is_err());
+        let mut m = mount("=00000040\r");
+        assert_eq!(m.query("X10003").unwrap(), "00000040");
+        assert!(m.query("X10504").is_err() && m.query("X30003").is_err());
     }
 
     #[test]
@@ -721,6 +1015,7 @@ mod tests {
         assert!((gmst_hours(946_728_000.0) - 18.697_374_558).abs() < 1e-4);
         assert!(model_from_version("000700").unwrap().contains("EQ6"));
         assert!(model_from_version("0007FE").unwrap().contains("mount type FE"));
+        assert!(model_from_version("034245").unwrap().contains("mount type 45, firmware 3.66"));
         assert!(model_from_version("00").is_none());
     }
 }

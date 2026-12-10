@@ -1,6 +1,6 @@
-# 0033. ToupTek cameras and a filter wheel device
+# 0036. ToupTek cameras and a filter wheel device
 
-- Status: Proposed (fake library and simulator only)
+- Status: Proposed (tried on one ToupTek 290M and one EFW, 2026-12-10)
 - Date: 2026-12-09
 
 ## Context
@@ -31,3 +31,6 @@ filter wheel at all.
 - The `.deb` can build with `--features toupcam` and needs no new dependency: the library is a Recommends-style optional install.
 - Not yet run on real hardware: the 16-bit shift, the black level range, the EFW reset on connect (copied from INDI) and the slot memory
   (`OPTION_EEPROMCFG`) are the first things to check (hardware checklist).
+- Tried on 2026-12-10 on a 290M and a 5-slot EFW ([device trial](../project/2026-12-10-device-trial.md)): streaming, the controls, a SER
+  recording, the wheel's turns and FITS `FILTER` are right. Still to do: the camera's name (libtoupcam's model code), binning, and the wheel's
+  shorter-way option.

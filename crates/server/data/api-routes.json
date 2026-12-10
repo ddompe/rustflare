@@ -78,6 +78,41 @@
  },
  {
   "method": "GET",
+  "path": "/api/flat-covers",
+  "tag": "read",
+  "summary": "Lists the flat covers found (a Gemini flip-flat, the simulator).",
+  "description": "Lists the flat covers found: the serial ports that could be a Gemini flip-flat (every CH340 port, by its place on the bus when two share a name; only connecting tells which is one) and the simulator. Nothing is opened."
+ },
+ {
+  "method": "POST",
+  "path": "/api/flat-cover/connect",
+  "tag": "session",
+  "summary": "Connects a flat cover: {driver, id}.",
+  "description": "Connects a flat cover `{\"driver\", \"id\"}`. Opening a Gemini's serial port restarts its board (it beeps); the driver then only asks what it is and its state. The cap does not move."
+ },
+ {
+  "method": "POST",
+  "path": "/api/flat-cover/disconnect",
+  "tag": "session",
+  "summary": "Disconnects the flat cover.",
+  "description": "Disconnects the flat cover; it is not reconnected by itself after this."
+ },
+ {
+  "method": "POST",
+  "path": "/api/flat-cover/cap",
+  "tag": "moves",
+  "summary": "Opens {open: true} or closes {open: false} the flat cover's cap; refused while a recording runs.",
+  "description": "Opens `{\"open\": true}` or closes `{\"open\": false}` the flat cover's cap; it returns at once and `status.flat_cover.cap` follows the move (`moving`, then `open` or `closed`; `stuck` when the device gave up). Refused while a recording runs."
+ },
+ {
+  "method": "POST",
+  "path": "/api/flat-cover/light",
+  "tag": "session",
+  "summary": "The flat light {on} and/or its brightness {brightness}; refused while a recording runs.",
+  "description": "Switches the flat light `{\"on\": true|false}` and/or sets its brightness `{\"brightness\"}` (0 to `status.flat_cover.brightness_max`, 255 on a Gemini). Refused while a recording runs and on a cover without a light."
+ },
+ {
+  "method": "GET",
   "path": "/api/focusers",
   "tag": "read",
   "summary": "Lists the focusers found (a ZWO EAF, the Gemini focuser, the simulator).",

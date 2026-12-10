@@ -21,6 +21,7 @@ rustflare-camera.workspace = true
 rustflare-mount.workspace = true
 rustflare-focuser.workspace = true
 rustflare-filterwheel.workspace = true
+rustflare-cover.workspace = true
 rustflare-tracking.workspace = true
 rustflare-capture.workspace = true
 rustflare-stack.workspace = true

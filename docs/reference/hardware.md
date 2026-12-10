@@ -15,6 +15,11 @@ Controls exposed: exposure (µs), gain, offset, 8/16-bit output. Colour cameras 
     **SD card write speed** (Pi 5): ≈ 65 MB/s sustained (572 MB burst flushed in ≈ 8.7 s), i.e. ≈ 11 fps of full-frame 16-bit video; the RAM buffer is what makes faster bursts possible.
     **Frame rate:** the first version used the SDK's one-shot capture, which re-arms the camera for every frame and measured a constant **8.4 fps (9.8 fps at 8-bit) whatever the exposure**. The driver now uses the SDK's continuous mode (arm once, fetch frames). **Measured after the change: 57 fps at 16-bit and 82 fps at 8-bit (1944×1472), constant from 10 ms down to 0.1 ms exposure**, about 7–8× faster, so the camera or USB link is now the limit.
 
+!!! warning "Frames over 8 MiB need Linux's USB memory limit raised"
+    Linux lets a program hold 16 MB of USB transfers at once (`/sys/module/usbcore/parameters/usbfs_memory_mb`), and the SDK keeps two frames in flight. A Uranus-C Pro (IMX585, 3856 × 2180) delivered every frame up to 8.1 MB and **none at all from 8.4 MB**, whatever the USB bandwidth setting: the SDK reset the camera in a loop and RustFlare reconnected it every 10 s. With the limit at 200 MB it streamed at full frame, on USB 2: 4.4 fps at 8 bits, 2.3 at 16. RustFlare's udev rule raises the limit to 200 MB when a Player One or ToupTek camera is plugged in (ZWO's libasi rule does the same, but only for a ZWO device). By hand, until the next boot: `echo 200 | sudo tee /sys/module/usbcore/parameters/usbfs_memory_mb`. See the [device trial](../project/2026-12-10-device-trial.md).
+
+The cooler of a Player One camera reads and sets the same way as a ZWO one: tried on a Uranus-C Pro (17 °C to 0 °C in 2 min 40 s with no overshoot, then -10 °C at 17 % power, and the gentle warm-up on switching off).
+
 ## ZWO ASI cameras
 
 ZWO ASI cameras are driven through ZWO's userspace library `libASICamera2`, which RustFlare **loads at run time** (`dlopen`); it is never linked or bundled. On Raspberry Pi OS / Debian install it with `sudo apt install libasi` (the `.deb` lists it as *Recommends*, so apt installs it by default). Without it the ASI driver lists no cameras and opening one reports `install it with: sudo apt install libasi`. Build with `--features asi`; see [ADR 0014](../adr/0014-zwo-asi-cameras.md).
@@ -42,19 +47,28 @@ The catalog (`crates/server/data/catalog.json`) carries `hcg_gain` for the ZWO c
 
 ## ToupTek cameras (beta)
 
-Driver name `toupcam`. ToupTek cameras (and the OEM brands on the same SDK) are driven through ToupTek's library `libtoupcam`, which RustFlare **loads at run time**; it is never linked or bundled. On Ubuntu or Debian install the `libtoupcam` package of the INDI drivers (the INDI PPA on Ubuntu; StellarMate ships it), or unpack ToupTek's own SDK and point `RUSTFLARE_TOUPCAM_LIB` at its `linux/x64/libtoupcam.so` (or `linux/arm64/`): nothing else of INDI is needed. RustFlare's udev rule covers ToupTek's USB vendor id (`0547`). Build with `--features toupcam`; see [ADR 0033](../adr/0033-toupcam-cameras-and-filter-wheels.md).
+Driver name `toupcam`. ToupTek cameras (and the OEM brands on the same SDK) are driven through ToupTek's library `libtoupcam`, which RustFlare **loads at run time**; it is never linked or bundled. On Ubuntu or Debian install the `libtoupcam` package of the INDI drivers (the INDI PPA on Ubuntu; StellarMate ships it), or unpack ToupTek's own SDK and point `RUSTFLARE_TOUPCAM_LIB` at its `linux/x64/libtoupcam.so` (or `linux/arm64/`): nothing else of INDI is needed. RustFlare's udev rule covers ToupTek's USB vendor id (`0547`). Build with `--features toupcam`; see [ADR 0036](../adr/0036-toupcam-cameras-and-filter-wheels.md).
 
 Frames are RAW (the sensor's own data). In 16-bit mode the SDK gives the sensor's depth (12 bits on the IMX290) and the driver shifts it to the full 16-bit range. Controls: exposure (µs), gain (ToupTek's percent: 100 is the lowest), offset (the black level, 0 to 31 at 8 bits, scaled with the depth), 16-bit output; a region of interest (even corner and size). No binning and no cooler yet.
 
-!!! note "Status: tested against a fake library only"
-    Written from `toupcam.h` (SDK 60) and INDI's `indi_toupbase`. The checks are in the [hardware checklist](../project/hardware-checklist.md).
+The gain is libtoupcam's own unit, a percentage: 100 is ×1 and 5000 is ×50, unlike the ZWO and Player One gains.
+
+!!! note "Status: tried on one ToupTek 290M (2026-12-10)"
+    Written from `toupcam.h` (SDK 60) and INDI's `indi_toupbase`, then tried on a G3M290M mono on an x86-64 mini PC: it streams 1920 × 1080; exposure, gain, offset and 8/16-bit apply and read back; a SER recording is right. The camera is USB 2 only (37 MB/s: 9 fps at 16 bits, 18 at 8). libtoupcam names it by its model code (`GPCMOS02000KMA`), which appears in the list, the folder names and the file headers. See the [device trial](../project/2026-12-10-device-trial.md) and the [hardware checklist](../project/hardware-checklist.md).
 
 ## Filter wheels
 
 The **Camera** tab's *Filter wheel* section connects a wheel, turns it to a filter (one button per slot) and names the filters; the names and the slot count are kept in the settings file. The wheel never turns while a recording runs, and a FITS recording carries the filter in `FILTER`. API: [api.md](api.md).
 
-- **ToupTek EFW** (driver `toupcam`, beta): through the same `libtoupcam` as the cameras. It is reset when it connects (it turns to find its reference, as INDI does), turns clockwise, and is told its slot count (5, 7 or 8) unless it keeps it in its memory. **Never tried on a real wheel.**
+- **ToupTek EFW** (driver `toupcam`, beta): through the same `libtoupcam` as the cameras. It is reset when it connects (it turns to find its reference, as INDI does), turns clockwise, and is told its slot count (5, 7 or 8) unless it keeps it in its memory. **Tried on one 5-slot EFW** (2026-12-10): about 1.15 s a slot, clockwise only (the EFW can take the shorter way, a choice not offered yet); a FITS file carried the right `FILTER`.
 - `simulator`: five slots, 0.4 s per slot.
+
+## Flat covers
+
+The **Camera** tab's *Flat cover* section connects a motorised cap, opens and closes it, and switches its flat light and its brightness. Neither the cap nor the light changes while a recording runs. API: [api.md](api.md); see [ADR 0037](../adr/0037-flat-cover-device.md).
+
+- **Gemini flip-flat** (driver `gemini`, beta): a CH340 USB serial device at 9600 baud, offered on every CH340 port (only connecting tells a flip-flat from a Gemini focuser). Commands from INDI's `gemini_flatpanel` driver: `>H#` names it (Pro, revision 2; a Lite has no cap and is refused), `>S#` reads the cap and the light, `>O#` and `>C#` open and close, `>L#` and `>D#` switch the light, `>B<n>#` sets the brightness (0 to 255). **Tried on one Pro (firmware 107)**, 2026-12-10: connection, open and close (about 20 s each, the arrival read from the device), light on and off. On that unit the cap pressed at the end of its opening: the end stops are the device's own settings.
+- `simulator`: a cap that takes 3 s, a light of 0 to 255.
 
 ## ZWO AM3 / AM5 mounts
 
@@ -98,17 +112,23 @@ Through the protocol: Go to (`:Sr`, `:Sd`, `:MS#`, with the controller's own ref
 
 ## Sky-Watcher mounts (beta)
 
-Driver name `skywatcher`: mounts that speak Sky-Watcher's motor controller protocol (the one EQMOD uses): EQ6, HEQ5, AZ-EQ6, EQ8 and the Wave, over a USB serial port, **German equatorial use only**. The motor boards only count steps, so the driver keeps a two-offset pointing model (start the mount at its home, counterweight down and the telescope at the pole, or press **Sync** once) and needs the site and time, which the app sends. Go to is refused below 5 degrees of altitude. A Go to runs as INDI's EQMod does it: high speed Go to at the fastest timer preset for moves of more than 20000 counts, low speed Go to below, with the speed preset always sent and a brake point of a tenth of the move. Power the mount on at its home position: the counts start from where it is switched on. Wi-Fi (UDP 11880) and alt-azimuth are not supported.
+Driver name `skywatcher`: mounts that speak Sky-Watcher's motor controller protocol (the one EQMOD uses): EQ6, HEQ5, AZ-EQ6, EQ8 and the Wave, over a USB serial port, **German equatorial use only**. The motor boards only count steps, so the driver keeps a two-offset pointing model (start the mount at its home, counterweight down and the telescope at the pole, or press **Sync** once) and needs the site and time, which the app sends. Go to is refused below 5 degrees of altitude. Power the mount on at its home position: the counts start from where it is switched on. Wi-Fi (UDP 11880) and alt-azimuth are not supported.
 
-!!! note "Status: never tried on a real mount"
-    Written from Sky-Watcher's *Motor Controller Command Set* and tested against a mock port. The direction of the RA counts, the baud rate and the brake point of a Go to are the first things to check ([hardware checklist](../project/hardware-checklist.md); research in [research-skywatcher.md](../project/research-skywatcher.md)).
+The driver picks one of two command sets as Green Swamp Server (GSS) does. A board whose version (`:e1`, read as a 24-bit number) is above 0x032200, except the Star Adventurer 0x038207 and an AZ-GTi before 3.40, takes the **advanced set** (`:X`): a signed velocity for the pad and the tracking, a stop, and a Go to to an absolute position at the board's own speed. Its positions are scaled by GSS's resolution factor (`:X0002` over `:a`) and lined up with `:j` at connection, so the pointing model counts the same units from the same home on both sets. Older boards take the **classic set**: a Go to runs as INDI's EQMod does it (high speed Go to at the fastest timer preset for moves of more than 20000 counts, low speed Go to below, the speed preset always sent, a brake point of a tenth of the move), and speeds above 128x use the board's high speed mode.
+
+Directions follow the ZWO driver and the pad: E runs against the tracking, W with it, N towards the pole and S away from it, whichever side of the pier the telescope is on. A press takes its direction when it starts, so N pressed at the pole carries on through it, as a hand controller's would. The tracking that was on before a pad move comes back after it, and a mount that was not tracking stays still.
+
+On a **Wave 150i** (firmware 3.66, advanced set) the 800x pad speed runs **2.24 times too fast** and takes about 1.3 s, some 4 degrees, to stop after the button is let go; 400x and below are right. The value sent for 800x is twice the 400x one, and GSS sends the same: the cause is in the board, and the owner sees the same run-on with NINA and INDI.
+
+!!! note "Status: tried on one Wave 150i, unloaded"
+    Written from Sky-Watcher's *Motor Controller Command Set* and tested against a mock port, then tried on an unloaded Wave 150i on the advanced set on 2026-12-09 and 10: the pad in all four directions at 400x and 800x, sidereal tracking (exact to 0.01 count a second), tracking kept or not after a pad move, a Go to Mars (Dec exact, RA 2 arcminutes behind) and Send home from both sides of the pier ([trial report](../project/2026-12-10-skywatcher-wave-150i-trial.md)). Not yet tried: the classic set (an HEQ5 or EQ6-R), guide pulses, Sync, a loaded mount and a night sky ([hardware checklist](../project/hardware-checklist.md); research in [research-skywatcher.md](../project/research-skywatcher.md)).
 
 ## Focusers
 
 The **Focus** tab drives an electronic focuser: the position, moves, **Autofocus** (with a finer second pass) and a saved in-focus position per optical setup.
 
 - **ZWO EAF** (driver `eaf`): a USB HID device, through ZWO's `libEAFFocuser` (the libasi package), loaded at run time. Verified on a real EAF, including an autofocus on Saturn.
-- **Gemini Astro focuser** (Gemini EAF, driver `gemini`; beta): a CH340 USB serial device, found among the serial ports, speaking the MyFocuserPro2 protocol that INDI's driver for it uses. **Never tried on a real unit**; if it does not answer, `scripts/probe-gemini-eaf.py` and [issue #185](https://github.com/ddompe/rustflare/issues/185) say what to send back.
+- **Gemini Astro focuser** (Gemini EAF, driver `gemini`; beta): a CH340 USB serial device, found among the serial ports, speaking the MyFocuserPro2 protocol that INDI's driver for it uses. When two CH340 adapters share one `/dev/serial/by-id` name (neither has a serial number), each is offered by its place on the bus (`/dev/serial/by-path`). **Tried on one unit** (firmware 338, 2026-12-10): it answers at 9600 baud only some 4 s after the port opens (the board restarts), so the driver asks again for a few seconds; the position read and an absolute move up and back were right. If it does not answer, `scripts/probe-gemini-eaf.py` and [issue #185](https://github.com/ddompe/rustflare/issues/185) say what to send back.
 - `simulator`: blurs the simulated camera away from its best position.
 
 ## Agents and scripts

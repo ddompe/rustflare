@@ -436,6 +436,22 @@ pub struct FilterWheelStatus {
     pub filter: Option<String>,
 }
 
+/// An open flat cover (a motorised cap, with a flat light behind it or not).
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct FlatCoverStatus {
+    pub driver: String,
+    pub id: String,
+    pub name: String,
+    /// `closed`, `open`, `moving`, `stuck` (the device gave up on a move) or `unknown`.
+    pub cap: rustflare_core::CapState,
+    /// Where it was last sent (`true` open), until it is there.
+    pub target_open: Option<bool>,
+    pub has_light: bool,
+    pub light_on: bool,
+    pub brightness: Option<u32>,
+    pub brightness_max: u32,
+}
+
 /// An open focuser: where it is, what it is doing and what it keeps in itself.
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct FocuserStatus {
@@ -820,6 +836,8 @@ pub struct Status {
     pub focuser: Option<FocuserStatus>,
     /// The filter wheel, when one is open.
     pub filter_wheel: Option<FilterWheelStatus>,
+    /// The flat cover, when one is open.
+    pub flat_cover: Option<FlatCoverStatus>,
     /// In an eclipse: the Moon's disc against the Sun (fitted from the bite while some of the Sun is lit, carried on at its speed in totality).
     pub occluder: Option<OccluderStatus>,
     /// What we believe about an eclipse and why (the ephemeris, the picture): see [`EclipseStatus`].
@@ -877,6 +895,7 @@ impl Default for Status {
             mount: None,
             focuser: None,
             filter_wheel: None,
+            flat_cover: None,
             occluder: None,
             eclipse: None,
             tracking: None,
