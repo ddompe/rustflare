@@ -22,6 +22,8 @@ rustflare-capture = { path = "crates/capture" }
 rustflare-stack = { path = "crates/stack" }
 rustflare-ring = { path = "crates/ring" }
 
+# Do not set `panic = "abort"` here (nor in any other profile): the Player One driver turns a panic inside the vendor wrapper crate into a
+# camera error with `catch_unwind` (crates/camera/src/sdkguard.rs); with abort the app would die instead.
 [profile.release]
 opt-level = 3
 lto = "thin"

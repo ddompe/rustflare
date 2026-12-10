@@ -185,34 +185,129 @@ struct RealSdk {
     data: FnData,
     /// The SDK is not documented as thread-safe; serialise all calls.
     lock: Mutex<()>,
+    /// `ASIGetSDKVersion`, when the SDK has it.
+    version: Option<String>,
+    /// Where the library was loaded from.
+    path: String,
+}
+
+/// The one loaded library (or why it could not be loaded), shared by all cameras. Loading logs the SDK version once.
+fn real() -> &'static std::result::Result<Arc<RealSdk>, String> {
+    static SDK: OnceLock<std::result::Result<Arc<RealSdk>, String>> = OnceLock::new();
+    SDK.get_or_init(|| {
+        RealSdk::load().map(|s| {
+            log::info!("ZWO SDK {} loaded from {}", s.version.as_deref().unwrap_or("(version unknown)"), s.path);
+            Arc::new(s)
+        })
+    })
+}
+
+/// What the self-test and the diagnostics say about the SDK.
+pub struct SdkStatus {
+    pub version: Option<String>,
+    pub path: Option<String>,
+    /// Why it could not be loaded.
+    pub error: Option<String>,
+}
+
+pub fn sdk_status() -> SdkStatus {
+    match real() {
+        Ok(s) => SdkStatus { version: s.version.clone(), path: Some(s.path.clone()), error: None },
+        Err(e) => SdkStatus { version: None, path: None, error: Some(e.clone()) },
+    }
+}
+
+/// True when a ZWO device (USB vendor 03c3) is on the bus (Linux: read from sysfs; elsewhere unknown, so false).
+pub fn zwo_usb_present() -> bool {
+    std::fs::read_dir("/sys/bus/usb/devices").is_ok_and(|d| {
+        d.flatten().any(|e| std::fs::read_to_string(e.path().join("idVendor")).is_ok_and(|v| v.trim().eq_ignore_ascii_case("03c3")))
+    })
+}
+
+/// The library file names to try, in order: the override first, then the Linux names (the macOS name only on macOS: on Linux a
+/// `.dylib` can never load and its error used to hide the real one).
+fn candidate_names(over: Option<String>) -> Vec<String> {
+    let mut names: Vec<String> = over.into_iter().collect();
+    let std: &[&str] = if cfg!(target_os = "macos") {
+        &["libASICamera2.dylib", "libASICamera2.so", "libASICamera2.so.1"]
+    } else {
+        &["libASICamera2.so", "libASICamera2.so.1"]
+    };
+    names.extend(std.iter().map(|n| n.to_string()));
+    names
+}
+
+/// True when the loader's message says the file `name` itself does not exist (as opposed to a file that exists but cannot be
+/// loaded: wrong ELF class, a missing dependency, which the loader names instead of the file).
+fn is_not_found(name: &str, e: &str) -> bool {
+    let l = e.to_lowercase();
+    e.starts_with(&format!("{name}: cannot open shared object file"))
+        || (l.contains("no such file") && l.contains(&name.to_lowercase()) && !l.contains("wrong architecture") && !l.contains("incompatible") && !l.contains("mach-o"))
+}
+
+/// The message for a failed load: the install hint when no candidate exists at all, otherwise what the loader said for every candidate.
+fn load_error(tried: &[(String, String)]) -> String {
+    let all = tried.iter().map(|(n, e)| format!("{n}: {e}")).collect::<Vec<_>>().join("; ");
+    if tried.iter().all(|(n, e)| is_not_found(n, e)) {
+        format!("{INSTALL_HINT} (tried {all})")
+    } else {
+        format!(
+            "ZWO ASI SDK found but could not be loaded: {all}. This usually means the file is for another architecture, needs a library \
+             that is not installed, or is too old: install the current SDK from ZWO or the libasi package and remove the old copy"
+        )
+    }
+}
+
+/// The path of the mapped library: from the process's memory map on Linux, else the name that was loaded.
+fn loaded_path(name: &str) -> String {
+    #[cfg(target_os = "linux")]
+    if let Ok(maps) = std::fs::read_to_string("/proc/self/maps") {
+        for line in maps.lines() {
+            if let Some(path) = line.split_whitespace().nth(5) {
+                if path.rsplit('/').next().is_some_and(|f| f.starts_with("libASICamera2")) {
+                    return path.to_string();
+                }
+            }
+        }
+    }
+    name.to_string()
 }
 
 impl RealSdk {
     fn load() -> std::result::Result<RealSdk, String> {
-        let mut names: Vec<String> = Vec::new();
-        if let Ok(p) = std::env::var("RUSTFLARE_ASI_LIB") {
-            names.push(p);
-        }
-        for n in ["libASICamera2.so", "libASICamera2.so.1", "libASICamera2.dylib"] {
-            names.push(n.into());
-        }
-        let mut last = String::new();
-        for n in &names {
-            // SAFETY: loading a vendor shared library runs its initialisers; that is the point.
-            match unsafe { Library::new(n) } {
-                Ok(l) => return Self::bind(l),
-                Err(e) => last = e.to_string(),
-            }
-        }
-        Err(format!("{INSTALL_HINT} ({last})"))
+        Self::load_from(&candidate_names(std::env::var("RUSTFLARE_ASI_LIB").ok()))
     }
 
-    fn bind(lib: Library) -> std::result::Result<RealSdk, String> {
+    fn load_from(names: &[String]) -> std::result::Result<RealSdk, String> {
+        let mut tried: Vec<(String, String)> = Vec::new();
+        for n in names {
+            // SAFETY: loading a vendor shared library runs its initialisers; that is the point.
+            match unsafe { Library::new(n) } {
+                Ok(l) => return Self::bind(l, n),
+                Err(e) => tried.push((n.clone(), e.to_string())),
+            }
+        }
+        Err(load_error(&tried))
+    }
+
+    fn bind(lib: Library, name: &str) -> std::result::Result<RealSdk, String> {
+        // optional: very old SDKs do not have it
+        // SAFETY: the signature matches ASICamera2.h (`char* ASIGetSDKVersion()`).
+        let version = unsafe { lib.get::<unsafe extern "C" fn() -> *const c_char>(b"ASIGetSDKVersion\0") }.ok().and_then(|f| {
+            let p = unsafe { f() };
+            // SAFETY: the SDK returns a pointer to a static NUL-terminated string.
+            (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().trim().to_string()).filter(|v| !v.is_empty())
+        });
+        let path = loaded_path(name);
         macro_rules! sym {
             ($n:literal, $t:ty) => {
                 // SAFETY: the signatures match ASICamera2.h.
-                *unsafe { lib.get::<$t>(concat!($n, "\0").as_bytes()) }
-                    .map_err(|e| format!("libASICamera2 is missing {}: {e}", $n))?
+                *unsafe { lib.get::<$t>(concat!($n, "\0").as_bytes()) }.map_err(|e| {
+                    format!(
+                        "ZWO ASI SDK loaded from {path} but it has no function {} ({e}): the SDK is too old for this app, install the current one from ZWO or the libasi package",
+                        $n
+                    )
+                })?
             };
         }
         Ok(RealSdk {
@@ -231,6 +326,8 @@ impl RealSdk {
             stop: sym!("ASIStopVideoCapture", FnId),
             data: sym!("ASIGetVideoData", FnData),
             lock: Mutex::new(()),
+            version,
+            path: path.clone(),
             _lib: lib,
         })
     }
@@ -326,8 +423,7 @@ impl Sdk for RealSdk {
 
 /// The loaded library (or the reason it could not be loaded), shared by all cameras.
 fn sdk() -> std::result::Result<Arc<dyn Sdk>, String> {
-    static SDK: OnceLock<std::result::Result<Arc<RealSdk>, String>> = OnceLock::new();
-    match SDK.get_or_init(|| RealSdk::load().map(Arc::new)) {
+    match real() {
         Ok(s) => Ok(s.clone() as Arc<dyn Sdk>),
         Err(e) => Err(e.clone()),
     }
@@ -907,6 +1003,41 @@ mod tests {
         let mut c = open_with(colour, "0").unwrap();
         assert_eq!(c.bayer(), Some(rustflare_core::BayerPattern::Rggb));
         assert_eq!(c.capture(Duration::from_secs(1)).unwrap().bayer, Some(rustflare_core::BayerPattern::Rggb));
+    }
+
+    #[test]
+    fn linux_never_tries_the_dylib() {
+        let n = candidate_names(Some("/x/override.so".into()));
+        assert_eq!(n[0], "/x/override.so");
+        assert_eq!(n.iter().any(|n| n.ends_with(".dylib")), cfg!(target_os = "macos"));
+        assert!(n.iter().any(|n| n == "libASICamera2.so") && n.iter().any(|n| n == "libASICamera2.so.1"));
+    }
+
+    #[test]
+    fn every_candidates_error_is_reported() {
+        let dir = std::env::temp_dir().join(format!("rf-asi-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bad = dir.join("libASICamera2.so");
+        std::fs::write(&bad, b"this is not an ELF file").unwrap();
+        let (bad, gone) = (bad.to_string_lossy().to_string(), dir.join("nothing.so").to_string_lossy().to_string());
+        let e = RealSdk::load_from(&[gone.clone(), bad.clone()]).err().unwrap();
+        // found but not loadable: no install hint, both candidates with the loader's words, and what it usually means
+        assert!(e.contains("found but could not be loaded"), "{e}");
+        assert!(e.contains(&format!("{gone}: ")) && e.contains(&format!("{bad}: ")), "{e}");
+        assert!(e.contains("remove the old copy"), "{e}");
+        assert!(!e.contains("sudo apt install"), "{e}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn not_found_at_all_is_the_install_hint() {
+        let e = RealSdk::load_from(&["/nonexistent/a.so".into(), "/nonexistent/b.so".into()]).err().unwrap();
+        assert!(e.contains("sudo apt install libasi"), "{e}");
+        assert!(e.contains("/nonexistent/a.so: ") && e.contains("/nonexistent/b.so: "), "{e}");
+        // a missing dependency names the dependency, not the file: that is "found"
+        assert!(!is_not_found("libASICamera2.so", "libusb-1.0.so.0: cannot open shared object file: No such file or directory"));
+        assert!(!is_not_found("libASICamera2.so", "libASICamera2.so: wrong ELF class: ELFCLASS32"));
+        assert!(is_not_found("libASICamera2.so", "libASICamera2.so: cannot open shared object file: No such file or directory"));
     }
 
     #[test]
