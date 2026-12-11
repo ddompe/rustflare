@@ -1336,6 +1336,17 @@ mod catalog_tests {
         assert_eq!(entry_for("ZWO ASI2600MM Pro")["qe_peak_pct"], 91);
     }
 
+    /// The ToupTek camera tried on 2026-12-10 is known by the name libtoupcam gives it, with what the SDK reports (no guessed product name).
+    #[test]
+    fn the_touptek_camera_is_found_under_its_sdk_name() {
+        let e = entry_for("GPCMOS02000KMA");
+        assert_eq!((e["vendor"].as_str(), e["model"].as_str()), (Some("ToupTek"), Some("GPCMOS02000KMA")));
+        assert_eq!(e["pixel_um"], 2.9);
+        assert_eq!(e["resolution"], "1920 x 1080");
+        let c = crate::sampling::catalogue_cameras();
+        assert!(c.iter().any(|(n, px, sz)| n == "GPCMOS02000KMA" && *px == 2.9 && *sz == Some((1920, 1080))), "the suggestions list it too");
+    }
+
     fn mount_for(info: &str) -> Value {
         let cat: Value = serde_json::from_str(CATALOG).unwrap();
         let l = info.to_lowercase();

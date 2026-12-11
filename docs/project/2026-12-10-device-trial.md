@@ -11,7 +11,7 @@ The mini PC's USB 3 port goes to the hub on the Wave's saddle, then to a power b
 | Device | Where | Link |
 |---|---|---|
 | Player One Uranus-C Pro | power box USB 3 port, but seen behind the camera's own built-in hub | 480 Mbps |
-| ToupTek 290M (G3M290M, mono) | power box USB-C | 480 Mbps (a USB 2 camera) |
+| ToupTek 290M (mono; libtoupcam names it `GPCMOS02000KMA`) | power box USB-C | 480 Mbps (a USB 2 camera) |
 | ToupTek EFW (5 slots) | power box | |
 | Gemini focuser (CH340) | power box | |
 | Gemini flip-flat (CH340) | the Uranus's built-in hub | |
