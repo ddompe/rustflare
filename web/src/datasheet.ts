@@ -20,7 +20,7 @@ export interface CameraCatalog {
 }
 export interface MountLive { model?: string; port?: string; tracking?: boolean }
 export interface MountCatalog {
-  vendor?: string; model?: string; payload_kg?: number; weight_kg?: number; modes?: string[]; guide_rates?: string | string[]
+  vendor?: string; model?: string; payload_kg?: number; payload_with_counterweight_kg?: number; weight_kg?: number; modes?: string[]; guide_rates?: string | string[]
   tracking_rates?: string[]; power?: string; ports?: string[]; notes?: string; sources?: string[]; image?: string
 }
 export interface FocuserLive { model?: string; firmware?: string; driver?: string; position?: number; max_step?: number; hardware_max_step?: number; backlash?: number; reverse?: boolean; beep?: boolean; temperature_c?: number | null }
