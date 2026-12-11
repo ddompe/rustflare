@@ -58,6 +58,41 @@ pub fn mean_of_ser(path: &Path) -> Result<(usize, usize, Vec<f32>), String> {
     Ok((w, h, sum.into_iter().map(|v| (v / n as f64) as f32).collect()))
 }
 
+/// A flat normalised to a mean of 1 has no pixel below about 0.5 in a real optical train (vignetting, dust shadows). A pixel under
+/// `FLAT_BAD_BELOW` is a defect of the flat, not of the light path: a hot pixel whose dark current was taken off twice, a dead one, or a
+/// flat dark taken warmer than the flat. Dividing the light by it multiplies that pixel by 4 to 10 and one such pixel (419141 in a stack
+/// whose disc is 46000, 2026-12-09) makes every tool that stretches to the maximum show the whole picture several times darker. The
+/// pixel takes the median of its eight neighbours' flat instead, which keeps a dust speck's correction about right.
+pub const FLAT_BAD_BELOW: f32 = 0.3;
+
+pub fn repair_flat(w: usize, h: usize, f: &mut [f32]) {
+    let bad: Vec<usize> = (0..f.len()).filter(|&i| !(f[i] >= FLAT_BAD_BELOW)).collect();
+    if bad.is_empty() {
+        return;
+    }
+    let src = f.to_vec();
+    for i in &bad {
+        let (x, y) = (i % w, i / w);
+        let mut n: Vec<f32> = Vec::with_capacity(8);
+        for dy in -1i64..=1 {
+            for dx in -1i64..=1 {
+                if (dx, dy) == (0, 0) {
+                    continue;
+                }
+                let (xx, yy) = (x as i64 + dx, y as i64 + dy);
+                if xx >= 0 && yy >= 0 && (xx as usize) < w && (yy as usize) < h {
+                    let v = src[yy as usize * w + xx as usize];
+                    if v >= FLAT_BAD_BELOW {
+                        n.push(v);
+                    }
+                }
+            }
+        }
+        n.sort_by(|a, b| a.total_cmp(b));
+        f[*i] = if n.is_empty() { 1.0 } else { n[n.len() / 2] };
+    }
+}
+
 impl Calibration {
     /// A flat from raw frames with the given master dark taken off first.
     pub fn load_with_dark(flat: &Path, dark: Arc<Vec<f32>>) -> Result<Calibration, String> {
@@ -73,8 +108,9 @@ impl Calibration {
             return Err("the flat is black".into());
         }
         for v in &mut f {
-            *v = ((*v as f64 / mean) as f32).max(0.1);
+            *v = (*v as f64 / mean) as f32;
         }
+        repair_flat(w, h, &mut f);
         let inv_flat = Some(Arc::new(f.iter().map(|v| 1.0 / v).collect()));
         Ok(Calibration { width: w, height: h, dark: None, flat: Some(Arc::new(f)), inv_flat, flat_dark_applied: true, ..Default::default() })
     }
@@ -104,8 +140,9 @@ impl Calibration {
                 return Err("the flat is black".into());
             }
             for v in &mut f {
-                *v = ((*v as f64 / mean) as f32).max(0.1);
+                *v = (*v as f64 / mean) as f32;
             }
+            repair_flat(w, h, &mut f);
             c.inv_flat = Some(Arc::new(f.iter().map(|v| 1.0 / v).collect()));
             c.flat = Some(Arc::new(f));
         }
@@ -409,5 +446,39 @@ mod record_tests {
         assert_eq!(old.flat_dark, None);
         assert!(!old.notes.iter().any(|n| n.contains("flat_dark")), "{:?}", old.notes);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod flat_repair_tests {
+    use super::*;
+
+    #[test]
+    fn a_defective_flat_pixel_takes_its_neighbours_not_a_tenfold_gain() {
+        let (w, h) = (8, 6);
+        let mut f = vec![1.0f32; w * h];
+        f[3 * w + 4] = 0.0; // a pixel whose flat is nothing (a hot pixel taken off twice)
+        f[3 * w + 5] = 0.05;
+        f[0] = 0.28; // a corner pixel just under the limit
+        // a real dust shadow and the vignetting stay as they are
+        f[w + 2] = 0.6;
+        f[5 * w + 7] = 0.5;
+        repair_flat(w, h, &mut f);
+        assert!(f[3 * w + 4] > 0.9 && f[3 * w + 5] > 0.9, "{} {}", f[3 * w + 4], f[3 * w + 5]);
+        assert!(f[0] > 0.9);
+        assert_eq!((f[w + 2], f[5 * w + 7]), (0.6, 0.5));
+        // a light pixel of 40000 is no longer multiplied to hundreds of thousands
+        assert!(40000.0 / f[3 * w + 4] < 45000.0);
+    }
+
+    #[test]
+    fn a_flat_with_nothing_bad_is_left_alone_and_a_wholly_bad_neighbourhood_is_not_amplified() {
+        let mut f = vec![0.8f32, 1.0, 1.2, 0.9];
+        let g = f.clone();
+        repair_flat(2, 2, &mut f);
+        assert_eq!(f, g);
+        let mut z = vec![0.0f32; 4];
+        repair_flat(2, 2, &mut z);
+        assert!(z.iter().all(|&v| v == 1.0), "{z:?}");
     }
 }
