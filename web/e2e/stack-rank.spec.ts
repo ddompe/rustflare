@@ -85,3 +85,11 @@ test('a folder with no grades has no quality sorts and no poor-stacks button', a
   await expect(fm.getByRole('button', { name: /Select the poor stacks/ })).toHaveCount(0)
   await expect(fm.getByLabel('Sort').locator('option[value="quality"]')).toHaveCount(0)
 })
+
+test('a patchwork stack is tagged Patchy with its reason, and is not one of the poor stacks', async ({ page }) => {
+  const reason = 'the tiles of the picture differ in brightness by 9 % (a patchwork)'
+  const fm = await open(page, [good(1), good(2), good(3), stack(10, { quality: 55, grade: 'patchy', reason, level_rel: 0.95, sharp_rel: 1.0 })])
+  await expect(fm.getByText('Patchy').first()).toBeVisible()
+  await expect(fm.getByText(reason).first()).toBeVisible()
+  await expect(fm.getByRole('button', { name: /Select the poor stacks/ })).toHaveCount(0)
+})

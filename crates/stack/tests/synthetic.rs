@@ -676,3 +676,103 @@ fn a_mono_recording_stacks_exactly_as_before_colour_was_added() {
         assert!((got.1 - want.1).abs() <= 1e-4 * want.1.abs().max(1e-9) && (got.2 - want.2).abs() <= 1e-4 * want.2.abs().max(1e-9), "{got:?} vs {want:?}");
     }
 }
+
+/// A burst through a moving shadow edge: every frame is the scene shifted by seeing jitter, sharp in some cells of the picture and blurred
+/// in the others (different cells in every frame, as seeing is), with the left of an edge dimmed to half light; the edge is somewhere else
+/// in every frame (a tree's shadow sweeping across).
+fn shadow_burst(n: usize, shadow: bool) -> Vec<Vec<f32>> {
+    let base = scene(21);
+    let soft = blur(&base, 2);
+    let mut r = Rng(5);
+    (0..n)
+        .map(|i| {
+            let (dx, dy) = ((2.0 * r.gauss()) as f64, (2.0 * r.gauss()) as f64);
+            let (sharp, dull) = (shifted(&base, dx, dy), shifted(&soft, dx, dy));
+            let edge = -60.0 + 440.0 * ((i * 37 % n) as f32 / n as f32);
+            let cell: Vec<bool> = (0..(W / 32 + 1) * (H / 32 + 1)).map(|_| r.next() < 0.5).collect();
+            let mut f = vec![0f32; W * H];
+            for y in 0..H {
+                for x in 0..W {
+                    let v = if cell[(y / 32) * (W / 32 + 1) + x / 32] { sharp[y * W + x] } else { dull[y * W + x] };
+                    let light = if shadow { 1.0 - 0.8 / (1.0 + ((x as f32 - edge) / 45.0).exp()) } else { 1.0 };
+                    f[y * W + x] = (v * light + 120.0 * r.gauss()).max(3.0);
+                }
+            }
+            f
+        })
+        .collect()
+}
+
+/// The steps between tiles of one stack against another made of the same frames in even light: over the tile centres of the grid the tests
+/// use (16 px from the edge, every 24 px; a 12 px block each), the ratio of the two stacks' blocks, each against the mean ratio of its
+/// neighbours on both sides (its second difference along the row and the column: a smooth change of the light across the picture is not a step), the spread (95th minus 5th percentile) over the disc.
+fn tile_step_spread(a: &[f32], b: &[f32]) -> f64 {
+    let (a, b) = (&blur(a, 2), &blur(b, 2));
+    let (nx, ny) = ((W - 32) / 24 + 1, (H - 32) / 24 + 1);
+    let mut r = vec![f64::NAN; nx * ny];
+    for j in 0..ny {
+        for i in 0..nx {
+            let (cx, cy) = (16 + 24 * i, 16 + 24 * j);
+            if (((cx as f32 - 160.0).powi(2) + (cy as f32 - 120.0).powi(2)).sqrt()) > 62.0 {
+                continue;
+            }
+            let (mut sa, mut sb) = (0.0f64, 0.0f64);
+            for y in cy - 6..cy + 6 {
+                for x in cx - 6..cx + 6 {
+                    sa += a[y * W + x] as f64;
+                    sb += b[y * W + x] as f64;
+                }
+            }
+            r[j * nx + i] = sa / sb;
+        }
+    }
+        let mut v = Vec::new();
+    for j in 1..ny - 1 {
+        for i in 1..nx - 1 {
+            let at = |a: usize, b: usize| r[b * nx + a];
+            for (p, q) in [(at(i - 1, j), at(i + 1, j)), (at(i, j - 1), at(i, j + 1))] {
+                if !(r[j * nx + i].is_nan() || p.is_nan() || q.is_nan()) {
+                    v.push(r[j * nx + i] / (0.5 * (p + q)) - 1.0);
+                }
+            }
+        }
+    }
+    v.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    v[(v.len() - 1) * 95 / 100] - v[(v.len() - 1) * 5 / 100]
+}
+
+#[test]
+fn a_shadow_edge_across_the_burst_does_not_make_a_patchwork_of_tiles() {
+    let dir = std::env::temp_dir().join(format!("rf-stack-quilt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("shadow.ser");
+    write_ser(&path, &shadow_burst(80, true));
+    let cal = Calibration::default();
+    let o = Options { ap_half: 8, search: 10, min_structure: 0.02, keep: 0.2, register: 1.0, ..Options::default() };
+    let (off, on) = (stack_ser(&path, &Options { level_match: false, ..o.clone() }, &cal).unwrap(), stack_ser(&path, &o, &cal).unwrap());
+    // the same frames in even light: what the stack should look like
+    write_ser(&path, &shadow_burst(80, false));
+    let even = stack_ser(&path, &o, &cal).unwrap();
+    assert!(on.report.aps > 20, "{} points", on.report.aps);
+    let (raw, matched) = (off.report.quilt.unwrap(), on.report.quilt.unwrap());
+    let (img_off, img_on) = (tile_step_spread(&off.data, &even.data), tile_step_spread(&on.data, &even.data));
+    eprintln!("quilt without matching {raw:.4}, with {matched:.4}; tile steps in the picture (against the same frames in even light) {img_off:.4} without, {img_on:.4} with");
+    assert!((off.report.quilt_raw.unwrap() - raw).abs() < 1e-9 && (on.report.quilt_raw.unwrap() - raw).abs() < 1e-6, "the raw quilt is the same with the matching on or off");
+    // the tiles of the unmatched stack carry their own frames' light: visible steps, as the statistic says and the picture shows
+    assert!(raw > 0.05, "raw quilt {raw}");
+    assert!(img_off > 0.04, "tile steps without matching {img_off}");
+    // matched: every tile has the light of its surroundings
+    assert!(matched < 0.012 && matched < raw / 4.0, "quilt with matching {matched}");
+    assert!(img_on < img_off / 2.5, "tile steps with matching {img_on} against {img_off} without");
+    // and nothing else changed: the same detail (the split-half measure), the same overall level
+    assert!(on.report.signal > off.report.signal * 0.97, "detail {} vs {}", on.report.signal, off.report.signal);
+    let (mean_on, mean_off) = (on.data.iter().map(|&v| v as f64).sum::<f64>(), off.data.iter().map(|&v| v as f64).sum::<f64>());
+    assert!((mean_on / mean_off - 1.0).abs() < 0.01, "overall level {mean_on} vs {mean_off}");
+    // a burst of even light is not touched at all
+    let (frames, _) = burst(40);
+    write_ser(&path, &frames);
+    let (a, b) = (stack_ser(&path, &Options { level_match: false, ..Options::default() }, &cal).unwrap(), stack_ser(&path, &Options::default(), &cal).unwrap());
+    assert!(a.data.iter().zip(&b.data).all(|(x, y)| x.to_bits() == y.to_bits()), "an even burst stacks the same with the level matching");
+    assert!(b.report.quilt.unwrap() < 0.01, "an even burst has quilt {:?}", b.report.quilt);
+    let _ = std::fs::remove_dir_all(&dir);
+}

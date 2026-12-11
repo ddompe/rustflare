@@ -8,7 +8,7 @@
 use crate::align::{accumulate_shifted, Aligner};
 use crate::calib::Calibration;
 use crate::image::{bin, mask_f32, sharpness_masked, valid_mask, Img};
-use crate::multipoint::{add_box, build_grid, LocalAligner, Patch};
+use crate::multipoint::{add_box, box_level, build_grid, hann_window, LocalAligner, Patch};
 use crate::ser::Ser;
 use crate::source::FrameSource;
 use serde::Serialize;
@@ -65,10 +65,13 @@ pub struct Options {
     pub disc_mask: bool,
     /// Size of that black disc as a multiple of the disc's radius.
     pub disc_scale: f64,
+    /// Multi-point: bring every box to the light the kept frames had at that place, so that frames of changing, uneven light (a shadow edge
+    /// crossing the picture) do not make a patchwork of tiles of different brightness (ADR 0036, amendment of 2026-12-11).
+    pub level_match: bool,
 }
 
 impl Default for Options {
-    fn default() -> Self { Options { keep: 0.25, align: true, threads: 2, bin: 2, whiten: 0.7, erode: 8, rank: Rank::Reference, cache_mb: 1024, integer_shifts: false, clip: 0.0, refine: 0.10, multipoint: true, ap_half: 24, search: 14, register: 0.5, min_structure: 0.05, disc_mask: true, disc_scale: 1.0 } }
+    fn default() -> Self { Options { keep: 0.25, align: true, threads: 2, bin: 2, whiten: 0.7, erode: 8, rank: Rank::Reference, cache_mb: 1024, integer_shifts: false, clip: 0.0, refine: 0.10, multipoint: true, ap_half: 24, search: 14, register: 0.5, min_structure: 0.05, disc_mask: true, disc_scale: 1.0, level_match: true } }
 }
 
 #[derive(Serialize, Clone, Debug, Default)]
@@ -105,9 +108,18 @@ pub struct Report {
     pub flat_dark_applied: bool,
     /// The kept frames' median brightness over the 90th percentile of all the frames' brightness (1 = the kept frames had the burst's best light).
     pub kept_brightness_rel: f64,
+    /// Multi-point only: how uneven the light of the boxes of the finished stack still is, the spread (95th minus 5th percentile) over the
+    /// alignment points of the mean light of their chosen frames, relative to the kept frames' light at that place (0 = every tile has the
+    /// light of its surroundings; 0.05 = tiles differ by 5 %, which shows as a patchwork). After the level matching, when it is on.
+    pub quilt: Option<f64>,
+    /// The same spread as it would have been without the level matching.
+    pub quilt_raw: Option<f64>,
     /// The colour-filter pattern of a colour (mosaic) recording: the stack has three planes (ADR 0041).
     pub bayer: Option<String>,
 }
+
+/// A box whose light differs from the kept frames' by less than this share is left as it is.
+const LEVEL_DEADBAND: f32 = 0.005;
 
 /// The red, green and blue planes of a colour stack (not white balanced), each `width x height`.
 pub struct ColourPlanes {
@@ -135,7 +147,8 @@ impl Stacked {
     pub fn ensure_measure(&mut self) {
         if self.measure.is_none() {
             let masked = self.disc.as_ref().map_or(false, |d| d.masked);
-            self.measure = crate::measure::measure(self.width, self.height, &self.data, Some(self.report.kept_brightness_rel).filter(|k| *k > 0.0), masked);
+            self.measure = crate::measure::measure(self.width, self.height, &self.data, Some(self.report.kept_brightness_rel).filter(|k| *k > 0.0), masked)
+                .map(|m| crate::measure::Measure { quilt: self.report.quilt, quilt_raw: self.report.quilt_raw, ..m });
         }
     }
 }
@@ -414,12 +427,15 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
     struct Plan {
         grid: Vec<(usize, usize)>,
         local: Vec<Vec<(f32, f32, f32)>>,
+        /// Per registered frame and point: the factor that brings the box to the light the kept frames had there (1 when it is level).
+        gain: Vec<Vec<f32>>,
         chosen: Vec<Vec<u8>>,
         registered: Vec<usize>,
         half: usize,
         per_ap: usize,
     }
     let (mut aps_n, mut mp_rms, mut mp_seconds) = (0usize, 0.0f64, 0.0f64);
+    let (mut quilt, mut quilt_raw) = (None::<f64>, None::<f64>);
     // sigma clipping works on the global-shift stack: asking for it turns multi-point off
     let plan: Option<Plan> = if opts.multipoint && opts.align && opts.clip == 0.0 && n >= 8 {
         let t2 = Instant::now();
@@ -446,20 +462,45 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
             let refp: Vec<Patch> = grid.iter().map(|&(x, y)| la.prepare(&ref_img.d, bw, bh, x as isize, y as isize)).collect();
             let reg_n = ((n as f64 * opts.register).round() as usize).clamp(kept_n, n);
             let registered: Vec<usize> = ord[..reg_n].to_vec();
+            // the light each point's box carries in the reference, and (below) in every frame at the place the box is taken from: the
+            // ratio is the frame's light at that place, with the structure of the picture divided out
+            let win = hann_window(half);
+            let ref_level: Vec<f32> = grid.iter().map(|&(x, y)| box_level(&ref_img.d, bw, bh, x as isize, y as isize, half, &win)).collect();
             let local_r = run_parallel(reg_n, opts.threads, |k| {
                 let i = registered[k];
                 let img = get(i)?;
                 let (gx, gy) = (shifts_b[i].0.round() as isize, shifts_b[i].1.round() as isize);
+                let s_i = scale(i);
                 Ok::<_, String>(grid.iter().enumerate().map(|(j, &(x, y))| {
                     let cur = la.prepare(&img.d, bw, bh, x as isize + gx, y as isize + gy);
                     let (dx, dy, ncc) = la.correlate(&refp[j], &cur);
-                    (gx as f32 + dx, gy as f32 + dy, ncc)
+                    let (lx, ly) = (gx as f32 + dx, gy as f32 + dy);
+                    let lvl = box_level(&img.d, bw, bh, x as isize + lx.round() as isize, y as isize + ly.round() as isize, half, &win);
+                    let rho = if ref_level[j] > 0.0 && lvl > 0.0 { lvl / ref_level[j] * s_i } else { 1.0 };
+                    ((lx, ly, ncc), rho)
                 }).collect::<Vec<_>>())
             });
             let mut local: Vec<Vec<(f32, f32, f32)>> = Vec::with_capacity(reg_n);
+            let mut light: Vec<Vec<f32>> = Vec::with_capacity(reg_n);
             for (k, r) in local_r.into_iter().enumerate() {
-                local.push(r.map_err(|e| format!("frame {}: {e}", registered[k]))?);
+                let r = r.map_err(|e| format!("frame {}: {e}", registered[k]))?;
+                local.push(r.iter().map(|v| v.0).collect());
+                light.push(r.iter().map(|v| v.1).collect());
             }
+            // the light the kept frames had at each point (their mean: the global stack, which shows through outside the grid and a little
+            // inside it, has exactly that), and the factor that brings each frame's box to it, within 0.5 to 2 and with the first
+            // LEVEL_DEADBAND of a difference left alone (noise and the box's structure, so a burst of even light is not touched at all)
+            let in_kept: Vec<bool> = registered.iter().map(|i| kept.contains(i)).collect();
+            let nk = in_kept.iter().filter(|&&k| k).count().max(1) as f32;
+            let want: Vec<f32> = (0..aps_n).map(|j| {
+                let sum: f32 = (0..reg_n).filter(|&k| in_kept[k]).map(|k| light[k][j]).sum();
+                if in_kept.iter().any(|&k| k) { sum / nk } else { (0..reg_n).map(|k| light[k][j]).sum::<f32>() / reg_n as f32 }
+            }).collect();
+            let gain: Vec<Vec<f32>> = (0..reg_n).map(|k| (0..aps_n).map(|j| {
+                if !opts.level_match { return 1.0; }
+                let g = (want[j] / light[k][j].max(1e-6)).clamp(0.5, 2.0) - 1.0;
+                1.0 + g.signum() * (g.abs() - LEVEL_DEADBAND).max(0.0)
+            }).collect()).collect();
             // per point: the best `kept_n` frames by correlation, alternately into two halves (to measure the result)
             let per_ap = kept_n.min(reg_n);
             let mut chosen = vec![vec![0u8; aps_n]; reg_n];
@@ -475,7 +516,24 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
                 }
             }
             mp_rms = (rs / rc.max(1) as f64).sqrt() * b as f64;
-            Some(Plan { grid, local, chosen, registered, half, per_ap })
+            // how uneven the tiles' light is: per point the mean light of its chosen frames over the light of the kept frames there
+            let spread = |with_gain: bool| -> f64 {
+                let mut v: Vec<f64> = (0..aps_n).filter_map(|j| {
+                    let (mut sum, mut cnt) = (0.0f64, 0usize);
+                    for k in 0..reg_n {
+                        if chosen[k][j] != 0 {
+                            sum += (light[k][j] * if with_gain { gain[k][j] } else { 1.0 }) as f64;
+                            cnt += 1;
+                        }
+                    }
+                    if cnt > 0 && want[j] > 0.0 { Some(sum / cnt as f64 / want[j] as f64) } else { None }
+                }).collect();
+                if v.len() < 8 { return 0.0; }
+                v.sort_by(|a, c| a.partial_cmp(c).unwrap_or(std::cmp::Ordering::Equal));
+                v[(v.len() - 1) * 95 / 100] - v[(v.len() - 1) * 5 / 100]
+            };
+            (quilt, quilt_raw) = (Some(spread(true)), Some(spread(false)));
+            Some(Plan { grid, local, gain, chosen, registered, half, per_ap })
         };
         mp_seconds = t2.elapsed().as_secs_f64();
         plan
@@ -558,7 +616,7 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
                                 }
                                 let (dx, dy, _) = p.local[k][j];
                                 let g = &mut st[(c - 1) as usize];
-                                add_box(&mut g.0, &mut g.1, &frame, w, h, (x * b) as isize, (y * b) as isize, p.half * b, dx * b as f32, dy * b as f32);
+                                add_box(&mut g.0, &mut g.1, &frame, w, h, (x * b) as isize, (y * b) as isize, p.half * b, dx * b as f32, dy * b as f32, p.gain[k][j]);
                             }
                         }
                         accs.lock().unwrap().push(st);
@@ -692,6 +750,8 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
         dark_applied: cal.dark.is_some(),
         flat_dark_applied: cal.flat.is_some() && cal.flat_dark_applied,
         kept_brightness_rel,
+        quilt: if plan.is_some() { quilt } else { None },
+        quilt_raw: if plan.is_some() { quilt_raw } else { None },
         bayer: bayer.map(|b| b.name().to_string()),
     };
     if let Some(bay) = bayer {

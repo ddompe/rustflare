@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 const USAGE: &str = "usage: rustflare-stack stack <file.ser>... [options]
        rustflare-stack watch [--state-dir DIR] [--root DIR] [--once]   stack recordings as they finish (settings: DIR/stack.json)
-       rustflare-stack measure <stacks folder | stack.fits>...   measure old stacks (how bright, sharp, noisy): into the FITS header and stacks/manifest.json
+       rustflare-stack measure [--dry-run] <stacks folder | stack.fits>...   measure old stacks (how bright, sharp, noisy, patchy): into the FITS header and stacks/manifest.json (--dry-run: only print)
        rustflare-stack session <folder> [options]       every recording under the folder, into <folder>/stacks/
 options:
   --keep PERCENT     frames to keep, the best first (default 25)
@@ -16,7 +16,7 @@ options:
   --refine PERCENT   with --global (or --clip): align a second time against the mean of the best PERCENT of the frames (default 10, 0 = off); multi-point has no second pass
   --global           global alignment only (default: multi-point, a shift and a frame choice per alignment point)
   --ap-half N  --search N  --register PERCENT  --min-structure F   multi-point tuning (24, 14, 50, 0.05); the first, second and fourth are also stack.json settings
-  --no-align  --rank reference|laplacian|order|worst  --u16 (unsigned 16-bit FITS; default is 32-bit float)
+  --no-level-match (multi-point: keep each box at its own frames' light)  --no-align  --rank reference|laplacian|order|worst  --u16 (unsigned 16-bit FITS; default is 32-bit float)
   --threads N  --bin N  --whiten 0..1  --integer-shifts  --force (session: redo finished ones)  --json  --shifts";
 
 fn main() {
@@ -38,12 +38,13 @@ fn main() {
         return;
     }
     if mode == "measure" {
-        let paths: Vec<PathBuf> = args[1..].iter().map(PathBuf::from).collect();
+        let dry = args.iter().any(|a| a == "--dry-run");
+        let paths: Vec<PathBuf> = args[1..].iter().filter(|a| *a != "--dry-run").map(PathBuf::from).collect();
         if paths.is_empty() {
             eprintln!("{USAGE}");
             std::process::exit(2);
         }
-        let n = rustflare_stack::measure::measure_paths(&paths, &|m| println!("{m}"));
+        let n = rustflare_stack::measure::measure_paths_opt(&paths, !dry, &|m| println!("{m}"));
         println!("{n} stacks measured");
         return;
     }
@@ -68,6 +69,7 @@ fn main() {
             "--refine" => opts.refine = val(&mut i).parse::<f64>().unwrap_or(10.0) / 100.0,
             "--no-align" => opts.align = false,
             "--global" => opts.multipoint = false,
+            "--no-level-match" => opts.level_match = false,
             "--ap-half" => opts.ap_half = val(&mut i).parse().unwrap_or(24),
             "--search" => opts.search = val(&mut i).parse().unwrap_or(14),
             "--register" => opts.register = val(&mut i).parse::<f64>().unwrap_or(50.0) / 100.0,
@@ -140,8 +142,9 @@ fn main() {
                     println!("{}", serde_json::to_string(r).unwrap_or_default());
                 } else {
                     println!(
-                        "{} -> {}\n  frames {} kept {} | split-half detail {:.5} (global-shift stack {:.5}) | {} points, their shifts differ from the global one by {:.2} px rms ({:.1} s) | global shift rms {:.2} px, second pass moved {:.2} px | clipped {:.2}% | rank {:.1} s, stack {:.1} s",
-                        f.display(), target.display(), r.frames, r.kept, r.signal, r.signal_global, r.aps, r.local_shift_rms_px, r.multipoint_seconds, r.shift_rms_px, r.refine_change_px, r.clipped_fraction * 100.0, r.rank_seconds, r.stack_seconds
+                        "{} -> {}\n  frames {} kept {} | split-half detail {:.5} (global-shift stack {:.5}) | {} points, their shifts differ from the global one by {:.2} px rms ({:.1} s) | global shift rms {:.2} px, second pass moved {:.2} px | clipped {:.2}% | rank {:.1} s, stack {:.1} s{}",
+                        f.display(), target.display(), r.frames, r.kept, r.signal, r.signal_global, r.aps, r.local_shift_rms_px, r.multipoint_seconds, r.shift_rms_px, r.refine_change_px, r.clipped_fraction * 100.0, r.rank_seconds, r.stack_seconds,
+                        r.quilt.map_or(String::new(), |q| format!(" | patchwork {:.2}% (without level matching {:.2}%)", q * 100.0, r.quilt_raw.unwrap_or(0.0) * 100.0))
                     );
                 }
             }

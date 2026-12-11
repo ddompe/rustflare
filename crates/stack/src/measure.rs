@@ -18,6 +18,12 @@ const EDGE: usize = 8;
 pub const SHARP_VERSION: u32 = 2;
 /// Side of the flat block at the disc's centre where the noise is measured.
 const BLOCK: usize = 64;
+/// The multi-point grid of a default stack, in full-resolution pixels: the first alignment point is at `TILE_FIRST`, the next ones every
+/// `TILE_PITCH` (24 px half-width of a box, 2x binning: boxes 96 px wide overlapping by 24). Inside `TILE_R` of a point's centre a pixel
+/// comes from that point's frames alone.
+const TILE_FIRST: usize = 48;
+const TILE_PITCH: usize = 72;
+const TILE_R: usize = 24;
 
 /// What one stack measured. All relative to the stack's own brightness except `level`, so two stacks compare.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
@@ -37,6 +43,17 @@ pub struct Measure {
     /// stacker made the stack.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept_brightness_rel: Option<f64>,
+    /// Multi-point stacks: how uneven the light of the tiles still is, the spread (95th minus 5th percentile) over the alignment points of
+    /// their frames' light relative to the kept frames' light there (the stacker knows; `Report::quilt`). Absent from older stacks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quilt: Option<f64>,
+    /// The same spread without the level matching: how patchy the stack would have been (`Report::quilt_raw`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quilt_raw: Option<f64>,
+    /// Estimated from the finished picture alone: the robust spread of the tiles' own level around their neighbours' on the multi-point
+    /// grid (`tile_step`). For stacks that carry no `quilt`, and a check on those that do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quilt_img: Option<f64>,
 }
 
 fn median(v: &mut [f32]) -> f32 {
@@ -78,7 +95,7 @@ pub fn measure(w: usize, h: usize, data: &[f32], kept_brightness_rel: Option<f64
     if data.len() != w * h || w < 4 * EDGE || h < 4 * EDGE {
         return None;
     }
-    let black = Some(Measure { level: 0.0, sharp: 0.0, noise: 1000.0, gradient: 0.0, masked, kept_brightness_rel });
+    let black = Some(Measure { level: 0.0, sharp: 0.0, noise: 1000.0, gradient: 0.0, masked, kept_brightness_rel, quilt: None, quilt_raw: None, quilt_img: None });
     let mut sample: Vec<f32> = data.iter().step_by(7).copied().filter(|v| v.is_finite()).collect();
     if sample.is_empty() {
         return black;
@@ -166,7 +183,66 @@ pub fn measure(w: usize, h: usize, data: &[f32], kept_brightness_rel: Option<f64
         }
     }
     let noise = if n >= 100 { ((s2 / n as f64) - (s / n as f64).powi(2)).max(0.0).sqrt() / level } else { 1.0 };
-    Some(Measure { level, sharp, noise, gradient, masked, kept_brightness_rel })
+    let quilt_img = if masked { None } else { tile_step(w, h, data, thr * 1.1) };
+    Some(Measure { level, sharp, noise, gradient, masked, kept_brightness_rel, quilt: None, quilt_raw: None, quilt_img })
+}
+
+/// How patchy the picture is, from the picture alone: the level of each tile of the multi-point grid (the median of the 48 px square at its
+/// centre, which only that point's frames made) against the median of its neighbouring tiles' levels, as a ratio minus one; the robust
+/// spread (1.4826 times the median absolute deviation) of that over the tiles on the disc (above `floor`). A smooth picture gives about 1 %
+/// (granulation and filaments are what is left); a patchwork of tiles that carry different light gives 2 to 3 % and more. `None` with fewer
+/// than 30 tiles on the disc. Measured on the 539 stacks of 2026-12-09 (see ADR 0036): median 1.1 %, 99th percentile 2.0 %.
+pub fn tile_step(w: usize, h: usize, data: &[f32], floor: f32) -> Option<f64> {
+    let nx = if w >= 2 * TILE_FIRST { (w - TILE_FIRST - TILE_R) / TILE_PITCH + 1 } else { 0 };
+    let ny = if h >= 2 * TILE_FIRST { (h - TILE_FIRST - TILE_R) / TILE_PITCH + 1 } else { 0 };
+    if nx < 3 || ny < 3 {
+        return None;
+    }
+    let mut t = vec![f32::NAN; nx * ny];
+    let mut block = Vec::with_capacity(4 * TILE_R * TILE_R);
+    for j in 0..ny {
+        for i in 0..nx {
+            let (cx, cy) = (TILE_FIRST + i * TILE_PITCH, TILE_FIRST + j * TILE_PITCH);
+            if cx + TILE_R > w || cy + TILE_R > h {
+                continue;
+            }
+            block.clear();
+            for y in cy - TILE_R..cy + TILE_R {
+                block.extend_from_slice(&data[y * w + cx - TILE_R..y * w + cx + TILE_R]);
+            }
+            let m = median(&mut block);
+            if m.is_finite() && m > floor {
+                t[j * nx + i] = m;
+            }
+        }
+    }
+    let mut res = Vec::<f32>::new();
+    for j in 0..ny {
+        for i in 0..nx {
+            let c = t[j * nx + i];
+            if c.is_nan() {
+                continue;
+            }
+            let mut nb = Vec::<f32>::with_capacity(8);
+            for jj in j.saturating_sub(1)..(j + 2).min(ny) {
+                for ii in i.saturating_sub(1)..(i + 2).min(nx) {
+                    let v = t[jj * nx + ii];
+                    if (ii, jj) != (i, j) && !v.is_nan() {
+                        nb.push(v);
+                    }
+                }
+            }
+            if nb.len() >= 5 {
+                res.push(c / median(&mut nb) - 1.0);
+            }
+        }
+    }
+    if res.len() < 30 {
+        return None;
+    }
+    let m = median(&mut res.clone());
+    let mut dev: Vec<f32> = res.iter().map(|v| (v - m).abs()).collect();
+    Some(1.4826 * median(&mut dev) as f64)
 }
 
 /// The FITS cards a measurement is written as: (key, value, comment).
@@ -181,6 +257,15 @@ pub fn cards(m: &Measure) -> Vec<(String, String, String)> {
     if let Some(k) = m.kept_brightness_rel {
         v.push(("KEPTBRIT".to_string(), format!("{k:.4}"), "kept frames' brightness / burst's 90th percentile".to_string()));
     }
+    if let Some(q) = m.quilt {
+        v.push(("STKQUILT".to_string(), format!("{q:.6E}"), "tile-to-tile light spread (p95-p5), multi-point".to_string()));
+    }
+    if let Some(q) = m.quilt_raw {
+        v.push(("STKQRAW".to_string(), format!("{q:.6E}"), "the same without level matching".to_string()));
+    }
+    if let Some(q) = m.quilt_img {
+        v.push(("STKQIMG".to_string(), format!("{q:.6E}"), "tile steps estimated from the picture".to_string()));
+    }
     v
 }
 
@@ -190,12 +275,15 @@ pub fn from_cards(cards: &[(String, String)]) -> Option<Measure> {
     if f("STKSHVER")? as u32 != SHARP_VERSION {
         return None;
     }
-    Some(Measure { level: f("STKLEVEL")?, sharp: f("STKSHARP")?, noise: f("STKNOISE")?, gradient: f("STKGRAD")?, masked: cards.iter().any(|c| c.0 == "DISCMASK" && c.1 == "T"), kept_brightness_rel: f("KEPTBRIT") })
+    Some(Measure { level: f("STKLEVEL")?, sharp: f("STKSHARP")?, noise: f("STKNOISE")?, gradient: f("STKGRAD")?, masked: cards.iter().any(|c| c.0 == "DISCMASK" && c.1 == "T"), kept_brightness_rel: f("KEPTBRIT"), quilt: f("STKQUILT"), quilt_raw: f("STKQRAW"), quilt_img: f("STKQIMG") })
 }
 
 /// Measures the stacks given (FITS files, or folders searched below), writing each result into the file's header and into the manifest
 /// of the `stacks/` folder above it (`log` hears one line per stack). One at a time, in order. Returns how many were measured.
-pub fn measure_paths(paths: &[std::path::PathBuf], log: &dyn Fn(&str)) -> usize {
+pub fn measure_paths(paths: &[std::path::PathBuf], log: &dyn Fn(&str)) -> usize { measure_paths_opt(paths, true, log) }
+
+/// `measure_paths`, or with `write` false only reading the stacks and logging the numbers (nothing is written).
+pub fn measure_paths_opt(paths: &[std::path::PathBuf], write: bool, log: &dyn Fn(&str)) -> usize {
     let mut files = Vec::new();
     fn walk(p: &Path, out: &mut Vec<std::path::PathBuf>) {
         if p.is_dir() {
@@ -216,10 +304,11 @@ pub fn measure_paths(paths: &[std::path::PathBuf], log: &dyn Fn(&str)) -> usize 
     }
     let mut done = 0;
     for f in &files {
-        match measure_one(f) {
+        match if write { measure_one(f) } else { measure_file(f).and_then(|m| m.ok_or("the picture is too small to measure".to_string())) } {
             Ok(m) => {
                 done += 1;
-                log(&format!("{}: level {:.4e}, sharp {:.3e}, noise {:.3}, gradient {:.3}", f.display(), m.level, m.sharp, m.noise, m.gradient));
+                let q = |v: Option<f64>| v.map_or("-".to_string(), |v| format!("{:.2} %", v * 100.0));
+                log(&format!("{}: level {:.4e}, sharp {:.3e}, noise {:.3}, gradient {:.3}, tile spread {} (without level matching {}), tile steps from the picture {}", f.display(), m.level, m.sharp, m.noise, m.gradient, q(m.quilt), q(m.quilt_raw), q(m.quilt_img)));
             }
             Err(e) => log(&format!("{}: {e}", f.display())),
         }
@@ -250,7 +339,8 @@ pub fn measure_file(path: &Path) -> Result<Option<Measure>, String> {
     let (w, h, data, cards) = crate::fits::read_with_cards(path)?;
     let masked = cards.iter().any(|c| c.0 == "DISCMASK" && c.1 == "T");
     let kept = cards.iter().find(|c| c.0 == "KEPTBRIT").and_then(|c| c.1.parse().ok());
-    Ok(measure(w, h, &data, kept, masked))
+    let card = |k: &str| cards.iter().find(|c| c.0 == k).and_then(|c| c.1.parse::<f64>().ok());
+    Ok(measure(w, h, &data, kept, masked).map(|m| Measure { quilt: card("STKQUILT"), quilt_raw: card("STKQRAW"), ..m }))
 }
 
 /// Writes the measurement's cards into the file's header (replacing earlier ones) without touching the pixels: the new file is made
@@ -277,7 +367,7 @@ pub fn write_header(path: &Path, m: &Measure) -> Result<(), String> {
             break;
         }
         let key = String::from_utf8_lossy(&c[..8.min(c.len())]).trim().to_string();
-        if ["STKLEVEL", "STKSHARP", "STKNOISE", "STKGRAD", "KEPTBRIT"].contains(&key.as_str()) {
+        if ["STKLEVEL", "STKSHARP", "STKSHVER", "STKNOISE", "STKGRAD", "KEPTBRIT", "STKQUILT", "STKQRAW", "STKQIMG"].contains(&key.as_str()) {
             continue;
         }
         kept_cards.push(c.to_vec());
@@ -328,6 +418,14 @@ pub const DARK_NOISE: f64 = 6.0;
 pub const GRADIENT_ABOVE: f64 = 0.20;
 /// A burst whose kept frames were this much dimmer than its best light was taken in changing light (`dim`).
 pub const KEPT_BRIGHTNESS_BELOW: f64 = 0.70;
+/// A multi-point stack whose tiles' light spreads (95th minus 5th percentile) by more than this is `patchy`: the stacker measured it, so the
+/// number is absolute. After the level matching a normal burst has 0.2 to 1 %; the bench's raw (unmatched) quilt reached 4 %, the owner's
+/// worst stack of 2026-12-09 looks like 10 to 15 %.
+pub const PATCHY_ABOVE: f64 = 0.03;
+/// A stack with no stacker statistic is `patchy` when the picture's tile-step estimate (`tile_step`) is above this, and above
+/// `PATCHY_IMG_TIMES` the folder's median of the estimate: of the owner's 539 stacks of 2026-12-09 it flags 12 (the median is 1.1 %).
+pub const PATCHY_IMG_ABOVE: f64 = 0.018;
+pub const PATCHY_IMG_TIMES: f64 = 1.5;
 /// The fewest measured stacks of one kind (exposure and gain) in a folder that make a reference.
 pub const MIN_REFERENCE: usize = 3;
 
@@ -335,7 +433,7 @@ pub const MIN_REFERENCE: usize = 3;
 pub struct Grade {
     /// 0 (useless) to 100.
     pub quality: u8,
-    /// `good`, `dim`, `soft`, `noisy` or `dark`.
+    /// `good`, `dim`, `soft`, `noisy`, `patchy` or `dark`.
     pub grade: &'static str,
     pub reason: String,
     /// Level and sharpness over the folder's median.
@@ -375,7 +473,8 @@ pub fn grade_folder(items: &[GradeInput]) -> Vec<Option<Grade>> {
             let ref_sharp = med(same.iter().map(|m| m.sharp).collect());
             let ref_noise = med(same.iter().map(|m| m.noise).collect());
             let ref_grad = med(same.iter().map(|m| m.gradient).collect());
-            Some(grade_one(&m, ref_level, ref_sharp, ref_noise, ref_grad))
+            let ref_img = med(same.iter().filter_map(|m| m.quilt_img).collect());
+            Some(grade_one(&m, ref_level, ref_sharp, ref_noise, ref_grad, ref_img))
         })
         .collect()
 }
@@ -383,7 +482,7 @@ pub fn grade_folder(items: &[GradeInput]) -> Vec<Option<Grade>> {
 fn pct(x: f64) -> String { format!("{:.0} %", x * 100.0) }
 
 /// The grade of one measurement against a reference (the folder's medians).
-pub fn grade_one(m: &Measure, ref_level: f64, ref_sharp: f64, ref_noise: f64, ref_grad: f64) -> Grade {
+pub fn grade_one(m: &Measure, ref_level: f64, ref_sharp: f64, ref_noise: f64, ref_grad: f64, ref_quilt_img: f64) -> Grade {
     let level_rel = if ref_level > 0.0 { m.level / ref_level } else { 1.0 };
     let sharp_rel = if ref_sharp > 0.0 { m.sharp / ref_sharp } else { 1.0 };
     let noise_rel = if ref_noise > 0.0 { m.noise / ref_noise } else { 1.0 };
@@ -394,7 +493,14 @@ pub fn grade_one(m: &Measure, ref_level: f64, ref_sharp: f64, ref_noise: f64, re
     let q_noise = (1.0 - (noise_rel - 1.5) / (DARK_NOISE - 1.5)).clamp(0.0, 1.0);
     let q_shade = (1.0 - shade / (2.0 * GRADIENT_ABOVE)).clamp(0.0, 1.0);
     let q_burst = m.kept_brightness_rel.map_or(1.0, |k| (k / 0.85).clamp(0.0, 1.0));
-    let quality = (100.0 * q_level.min(q_sharp).min(q_noise).min(q_shade).min(q_burst)).round() as u8;
+    // patchiness: how many times over its limit, from the stacker's own statistic when the stack has one, else the picture's estimate
+    let (patch_x, patch_reason) = match (m.quilt, m.quilt_img) {
+        (Some(q), _) => (q / PATCHY_ABOVE, format!("the tiles of the picture differ in brightness by {} (a patchwork)", pct(q))),
+        (None, Some(e)) => (e / PATCHY_IMG_ABOVE.max(PATCHY_IMG_TIMES * ref_quilt_img), format!("the picture looks patchy: tiles about {:.1} % off their neighbours, estimated from the picture", e * 100.0)),
+        (None, None) => (0.0, String::new()),
+    };
+    let q_patch = (1.0 - (patch_x - 0.6) / 1.4).clamp(0.0, 1.0);
+    let quality = (100.0 * q_level.min(q_sharp).min(q_noise).min(q_shade).min(q_burst).min(q_patch)).round() as u8;
     let (grade, reason): (&'static str, String) = if level_rel < DARK_BELOW {
         ("dark", format!("level {} of this folder's median", pct(level_rel)))
     } else if noise_rel > DARK_NOISE {
@@ -405,6 +511,8 @@ pub fn grade_one(m: &Measure, ref_level: f64, ref_sharp: f64, ref_noise: f64, re
         ("dim", format!("one side of the picture is {} darker than the other (a shadow)", pct(m.gradient)))
     } else if m.kept_brightness_rel.map_or(false, |k| k < KEPT_BRIGHTNESS_BELOW) {
         ("dim", format!("the light changed during the burst: the kept frames were {} of its brightest", pct(m.kept_brightness_rel.unwrap_or(0.0))))
+    } else if patch_x > 1.0 {
+        ("patchy", patch_reason)
     } else if noise_rel > NOISY_ABOVE {
         ("noisy", format!("noise {:.1} times this folder's median", noise_rel))
     } else if sharp_rel < SOFT_BELOW {
@@ -562,5 +670,85 @@ mod tests {
         let cards = crate::fits::read_cards(&out.join("2026-12-08/stack_1.fits")).unwrap();
         assert!(cards.iter().any(|c| c.0 == "STKLEVEL"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A picture of the multi-point grid's size with each tile of the grid carrying its own light (`steps` is the spread of the factors).
+    fn tiled(w: usize, h: usize, steps: f32, seed: u64) -> Vec<f32> {
+        let mut v = disc(w, h, 1000.0, 0, 0.0, 0.0, seed);
+        let mut s = seed ^ 0x9e3779b97f4a7c15;
+        let mut rnd = move || {
+            s = s.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            ((s >> 33) as f32) / (1u64 << 31) as f32 - 0.5
+        };
+        let (nx, ny) = (w / TILE_PITCH + 1, h / TILE_PITCH + 1);
+        let f: Vec<f32> = (0..nx * ny).map(|_| 1.0 + steps * rnd()).collect();
+        for y in 0..h {
+            for x in 0..w {
+                // the tile whose centre is the nearest on the grid
+                let near = |c: usize, n: usize| (((c + TILE_PITCH / 2).saturating_sub(TILE_FIRST)) / TILE_PITCH).min(n - 1);
+                let (i, j) = (near(x, nx), near(y, ny));
+                v[y * w + x] *= f[j * nx + i];
+            }
+        }
+        v
+    }
+
+    #[test]
+    fn tiles_of_different_light_show_in_the_picture_and_a_smooth_picture_does_not() {
+        let (w, h) = (960, 720);
+        let smooth = measure(w, h, &disc(w, h, 1000.0, 0, 0.0, 0.0, 5), None, false).unwrap();
+        let shaded = measure(w, h, &disc(w, h, 1000.0, 0, 0.0, 0.8, 6), None, false).unwrap(); // a strong smooth gradient is not a patchwork
+        let patchy = measure(w, h, &tiled(w, h, 0.12, 7), None, false).unwrap();
+        let (a, b, c) = (smooth.quilt_img.unwrap(), shaded.quilt_img.unwrap(), patchy.quilt_img.unwrap());
+        assert!(a < 0.02 && b < 0.02, "smooth {a} shaded {b}");
+        assert!(c > 0.03 && c > 2.0 * a.max(b), "patchwork {c} against {a}");
+        let masked = measure(w, h, &tiled(w, h, 0.12, 7), None, true).unwrap();
+        assert!(masked.quilt_img.is_none(), "a coronagraph picture has no disc to judge");
+        assert!(tile_step(100, 100, &vec![1.0; 10000], 0.0).is_none(), "a small picture has no grid");
+    }
+
+    #[test]
+    fn a_patchy_stack_is_graded_patchy_from_the_stackers_number_or_the_pictures_estimate() {
+        let (w, h) = (960, 720);
+        let mut items: Vec<GradeInput> = (0..6).map(|i| GradeInput { measure: Some(measure(w, h, &disc(w, h, 1000.0 + 10.0 * i as f32, 0, 0.0, 0.0, 20 + i), None, false).unwrap()), exposure_us: None, gain: None }).collect();
+        let mut stacker = items[0].measure.unwrap();
+        stacker.quilt = Some(0.09);
+        stacker.quilt_raw = Some(0.12);
+        let mut fine = items[1].measure.unwrap();
+        fine.quilt = Some(0.006);
+        fine.quilt_raw = Some(0.09); // the level matching removed it
+        items.push(GradeInput { measure: Some(stacker), exposure_us: None, gain: None });
+        items.push(GradeInput { measure: Some(fine), exposure_us: None, gain: None });
+        items.push(GradeInput { measure: Some(measure(w, h, &tiled(w, h, 0.12, 9), None, false).unwrap()), exposure_us: None, gain: None }); // an old stack: only the estimate
+        let g = grade_folder(&items);
+        for (i, x) in g.iter().take(6).enumerate() {
+            assert_eq!(x.as_ref().unwrap().grade, "good", "stack {i}: {x:?}");
+        }
+        assert_eq!(g[6].as_ref().unwrap().grade, "patchy", "{:?}", g[6]);
+        assert!(g[6].as_ref().unwrap().reason.contains("differ in brightness by 9 %"), "{:?}", g[6]);
+        assert_eq!(g[7].as_ref().unwrap().grade, "good", "{:?}", g[7]);
+        assert_eq!(g[8].as_ref().unwrap().grade, "patchy", "{:?}", g[8]);
+        assert!(g[8].as_ref().unwrap().reason.contains("estimated from the picture"), "{:?}", g[8]);
+        assert!(g[6].as_ref().unwrap().quality < 60 && g[8].as_ref().unwrap().quality < 60 && g[7].as_ref().unwrap().quality >= 85);
+    }
+
+    #[test]
+    fn the_quilt_cards_read_back_and_a_second_write_does_not_duplicate_any_card() {
+        let dir = std::env::temp_dir().join(format!("rf-measure-quilt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (w, h) = (960, 720);
+        let p = dir.join("stack_q.fits");
+        crate::fits::write(&p, w, h, &tiled(w, h, 0.1, 3), true, &[("STKQUILT".into(), "6.100000E-2".into(), "".into()), ("STKQRAW".into(), "1.200000E-1".into(), "".into())]).unwrap();
+        let m = measure_file(&p).unwrap().unwrap();
+        assert!((m.quilt.unwrap() - 0.061).abs() < 1e-9 && (m.quilt_raw.unwrap() - 0.12).abs() < 1e-9 && m.quilt_img.unwrap() > 0.02, "{m:?}");
+        write_header(&p, &m).unwrap();
+        write_header(&p, &m).unwrap();
+        let cards = crate::fits::read_cards(&p).unwrap();
+        for k in ["STKQUILT", "STKQRAW", "STKQIMG", "STKSHVER", "STKLEVEL"] {
+            assert_eq!(cards.iter().filter(|c| c.0 == k).count(), 1, "{k}");
+        }
+        let back = from_cards(&cards).unwrap();
+        assert!((back.quilt.unwrap() - 0.061).abs() < 1e-6 && back.quilt_img.is_some());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

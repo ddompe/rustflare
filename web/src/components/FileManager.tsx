@@ -11,9 +11,9 @@ interface Entry {
   /** A stack's usefulness (ADR 0036): measured at all, and, when three or more stacks of its folder were made the same way, its grade against them. */
   measured?: boolean; quality?: number; grade?: Grade; reason?: string; level_rel?: number; sharp_rel?: number
 }
-type Grade = 'good' | 'dim' | 'soft' | 'noisy' | 'dark'
-const GRADE_WORD: Record<Grade, string> = { good: 'Good', dim: 'Dim', soft: 'Soft', noisy: 'Noisy', dark: 'Dark' }
-/** The grades "Select the poor stacks" picks. A noisy stack is only marked: it may be a long exposure that is simply grainy. */
+type Grade = 'good' | 'dim' | 'soft' | 'noisy' | 'patchy' | 'dark'
+const GRADE_WORD: Record<Grade, string> = { good: 'Good', dim: 'Dim', soft: 'Soft', noisy: 'Noisy', patchy: 'Patchy', dark: 'Dark' }
+/** The grades "Select the poor stacks" picks. A noisy stack is only marked: it may be a long exposure that is simply grainy. A patchy one is only marked too: its detail may be fine and only the light of its tiles differs. */
 const POOR: Grade[] = ['dark', 'dim', 'soft']
 type SortKey = 'name' | 'new' | 'big' | 'quality' | 'bright' | 'sharp'
 const QUALITY_SORTS: SortKey[] = ['quality', 'bright', 'sharp']
