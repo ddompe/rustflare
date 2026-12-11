@@ -350,6 +350,9 @@ pub fn zwo_device_on_usb() -> bool {
 /// Can the ZWO SDK (libASICamera2) be loaded?
 pub fn sdk_present() -> bool { sdk().is_ok() }
 
+/// Why the ZWO SDK could not be loaded (the result of the first try is kept for the life of the process), or None when it loaded.
+pub fn sdk_error() -> Option<String> { sdk().err() }
+
 /// The text that says how to get the SDK (the same as in the log and in the camera self-test).
 pub fn install_hint() -> &'static str { INSTALL_HINT }
 
