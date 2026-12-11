@@ -7212,7 +7212,9 @@ impl Engine {
     fn load_calibration_for_camera(&mut self) {
         let Some(cs) = self.status.camera.as_ref() else { return };
         let (key, name) = (format!("{}/{}", cs.driver, cs.id), cs.name.clone());
-        if self.cal_camera.as_deref() != Some(key.as_str()) {
+        // a different camera that takes over the same driver and id (a 2600MC after a 533MC, both "asi/0") is a different camera: its live masters go too
+        let ident = format!("{key} ({name})");
+        if self.cal_camera.as_deref() != Some(ident.as_str()) {
             let mut s = self.flat.lock().unwrap();
             s.field = None;
             s.name = None;
@@ -7223,7 +7225,7 @@ impl Engine {
             s.dark_gain = None;
             drop(s);
             self.pending_cal.clear();
-            self.cal_camera = Some(key.clone());
+            self.cal_camera = Some(ident);
         }
         let cfg = crate::config::read(self.storage.config_file());
         let saved = cfg.get("calibration").and_then(|c| c.get(&key)).cloned();
@@ -7237,6 +7239,15 @@ impl Engine {
                 },
             };
             let Some(rel) = entry.get("master").and_then(|v| v.as_str()) else { continue };
+            // the choice is remembered under the driver and the id ("asi/0"), which a different camera of the same driver takes over (a 2600MC after a
+            // 533MC): a master whose note names another camera is not this camera's and is not put on its live view (2026-12-10: the 533MC's dark made
+            // the 2600MC's preview wrong and the sheet said "Dark applied, dark differs: camera, region, exposure, temperature")
+            if let Some(other) = self.master_note(rel).and_then(|n| n.get("camera").and_then(|c| c.as_str()).map(str::to_string)) {
+                if other != name {
+                    log::info!("{kind}: {rel} was made with {other}, not {name}: not loaded for {key}");
+                    continue;
+                }
+            }
             let p = PendingCal {
                 kind: if kind == "flat" { "flat" } else { "dark" },
                 rel: rel.to_string(),
