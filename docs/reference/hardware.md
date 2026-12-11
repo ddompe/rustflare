@@ -55,9 +55,17 @@ Driver name `toupcam`. ToupTek cameras (and the OEM brands on the same SDK) are 
 
 **Camera catalogue:** the device card and the camera suggestions know the camera tried here under the name libtoupcam gives it, `GPCMOS02000KMA`: mono, 1920 × 1080, 2.9 µm pixels, 12-bit RAW, as the SDK reports them (the SDK does not name the sensor, and the maker's product name for this code was not checked). Other ToupTek models are not in the catalogue yet; the driver reads the pixel size from the SDK for any of them, so the optics work without it.
 
+![The camera's device card on the Camera tab for the ToupTek 290M: GPCMOS02000KMA, 1920×1080, 2.9 µm, 8-bit; This unit, then the catalogue's datasheet: ToupTek, mono CMOS, 5.6 x 3.1 mm, 12-bit ADC, with its note and source](../img/hardware/touptek-290m-device-card.webp)
+
+*The 290M's device card with its catalogue entry (2026-12-11).*
+
 Frames are RAW (the sensor's own data). In 16-bit mode the SDK gives the sensor's depth (12 bits on the IMX290) and the driver shifts it to the full 16-bit range. Controls: exposure (µs), gain (ToupTek's percent: 100 is the lowest), offset (the black level, 0 to 31 at 8 bits, scaled with the depth), 16-bit output; a region of interest (even corner and size). No binning and no cooler yet.
 
 The gain is libtoupcam's own unit, a percentage: 100 is ×1 and 5000 is ×50, unlike the ZWO and Player One gains.
+
+![The top of the Camera tab with the ToupTek 290M open: Planet profile, histogram, exposure 99.88 ms, gain 3604 % (libtoupcam's percent), and Extra controls: Offset, 16-bit output](../img/hardware/touptek-290m-camera-controls.webp)
+
+*The Camera tab with the 290M: the gain in libtoupcam's percent; offset and 16-bit output are under Extra controls (2026-12-11).*
 
 !!! note "Status: tried on one ToupTek 290M (2026-12-10)"
     Written from `toupcam.h` (SDK 60) and INDI's `indi_toupbase`, then tried on a mono ToupTek camera sold as a 290M (libtoupcam: `GPCMOS02000KMA`, SDK 60.32226) on an x86-64 mini PC: it streams 1920 × 1080; exposure, gain, offset and 8/16-bit apply and read back; a SER recording is right. The camera is USB 2 only (37 MB/s: 9 fps at 16 bits, 18 at 8). libtoupcam names it by its model code (`GPCMOS02000KMA`), which appears in the list, the folder names and the file headers. See the [device trial](../project/2026-12-10-device-trial.md) and the [hardware checklist](../project/hardware-checklist.md).
