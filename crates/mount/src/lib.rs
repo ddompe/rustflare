@@ -1,5 +1,5 @@
 //! Mount drivers. Add a new mount by implementing `rustflare_core::Mount`
-//! and adding a case to [`connect`]. Drivers: `zwo` (AM3/AM5, serial or Bluetooth), `ioptron` (CEM70 series and relatives, serial), `onstep` (OnStep controllers such as the ML Astro SAL, serial), `skywatcher` (beta: Sky-Watcher motor controllers, serial), `simulator`.
+//! and adding a case to [`connect`]. Drivers: `zwo` (AM3/AM5, serial or Bluetooth), `ioptron` (CEM70 series and relatives, serial), `onstep` (OnStep controllers such as the ML Astro SAL, serial), `skywatcher` (Sky-Watcher motor controllers, serial), `simulator`.
 
 pub mod ble;
 pub mod ioptron;

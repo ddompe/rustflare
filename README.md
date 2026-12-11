@@ -99,7 +99,7 @@ This is what a first session looks like. Each step is a tab or a strip on the on
 | **Aiming** | Go to the Sun, Moon and four planets; a slew pad with speeds from the mount; home and search home; the state the mount itself reports; mount time and place check and sync |
 | **Holding the target** | Disc, partial disc and surface-feature tracking; automatic calibration of both axes; a gentle drift-only guider with an error graph; recovery after a camera or mount drops |
 | **Setting up the camera** | Exposure, gain, offset, 8 or 16 bit, a frame-size (ROI) choice for higher frame rates, a histogram per colour, temperature, the cooler, fan and anti-dew heater of cooled ZWO cameras, darks and flats |
-| **Focusing** | Focus assist for the Sun and for planets, an electronic focuser (ZWO EAF; a beta Gemini driver), autofocus, and a saved in-focus position per optical setup |
+| **Focusing** | Focus assist for the Sun and for planets, an electronic focuser (ZWO EAF; Gemini), autofocus, and a saved in-focus position per optical setup |
 | **Recording** | SER, PNG and FITS; single frames, sequences, scheduled bursts, HDR lanes and prominence lanes; a RAM buffer; FAT32-safe file splitting; a safe-eject button; folders and a `catalog.json` that explain themselves |
 | **Stacking** | A multi-point, low-priority stacker; keep best frames, with flats and darks; stacks as thumbnails and re-stack from the Files room |
 | **Running it** | Signed apt updates; a field Wi-Fi hotspot; password and HTTPS; a battery and power monitor that stops and saves a recording before a laptop runs flat, and warns a Pi of a weak supply; keep-awake while recording |
@@ -122,8 +122,8 @@ It is open source (MIT), written in Rust (server) and React (interface), has a d
 
 - **A computer for the telescope:** a **Raspberry Pi 5** (a Pi 4 works; 8 GB is best if you stack) with the official power supply and cooling, **or** an **x86-64 Linux computer** (a mini PC, an old laptop, a virtual machine) with Debian 12 or Ubuntu 22.04 or newer.
 - **A camera:** Player One or ZWO ASI (USB 3 for full speed). The built-in simulators let you try everything without one.
-- **A mount** (optional, for tracking): ZWO AM3 family (USB or Bluetooth), iOptron CEM70 and HAE69C, OnStep controllers, or a beta Sky-Watcher driver.
-- **A focuser** (optional): ZWO EAF, or a beta Gemini driver.
+- **A mount** (optional, for tracking): ZWO AM3 family (USB or Bluetooth), iOptron CEM70 and HAE69C, OnStep controllers, or Sky-Watcher.
+- **A focuser** (optional): ZWO EAF, or Gemini.
 - **A drive for the recordings:** a USB stick or SSD (not the Pi's SD card).
 - **A phone, tablet or computer** on the same network, or the Pi's own field hotspot.
 

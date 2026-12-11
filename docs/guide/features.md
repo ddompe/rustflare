@@ -1,6 +1,6 @@
 # What it does
 
-**Mount** (ZWO AM3 family over USB or Bluetooth; iOptron CEM70 series and the HAE69C over USB; OnStep controllers such as the ML Astro SAL over USB; a beta driver for Sky-Watcher motor controllers over USB; a simulator)
+**Mount** (ZWO AM3 family over USB or Bluetooth; iOptron CEM70 series and the HAE69C over USB; OnStep controllers such as the ML Astro SAL over USB; a driver for Sky-Watcher motor controllers over USB; a simulator)
 - **Go to Sun** (and the Moon, Mars, Jupiter and Saturn): slews to the target's current position from your site and the Pi's clock, then switches on tracking at the solar, lunar or sidereal rate. **Send home**, **Search home** (iOptron), a slew pad with remembered speed (the speeds come from the mount's driver), and the state the mount itself reports (it follows changes made with the mount's own buttons).
 - **Find my mount** asks each serial port which mount answers. **Mount time and place** reads the mount's own site and clock, compares them with the Pi's and can send the Pi's (by itself on connecting, if you leave that on): the HAE69C has no clock battery and restarts from 2017-01-01.
 - USB re-enumeration and Bluetooth link loss are detected; the mount is found again automatically.
@@ -25,7 +25,7 @@
 - **Guided tours and a glossary**: the first run asks what you want to do (just record, follow with a mount, many recordings and stacking, everything) and lights up the controls that matter, in order of complexity; the **?** opens the guides again, and a small **i** after a word opens its meaning. The text lives in one place and the manual's walkthrough and glossary pages are generated from it.
 - Centring aids (bullseye, Sun outline), zoom, brightness/contrast/gamma, auto-stretch, H-alpha tint.
 - **Prominence view**: a software coronagraph that blacks out the disc so you can judge the exposure for prominences. **Prominence pair** capture saves a disc frame, a longer exposure and their composite; the **+ Prominence** recording saves both as raw lanes.
-- **Focus tab**: focus assist for the Sun (surface detail) and for planets (limb, bands and ring edges): a sharpness score and its history, an electronic focuser (the ZWO EAF; a beta driver for the Gemini focuser) with **autofocus** and a saved in-focus position per optical setup.
+- **Focus tab**: focus assist for the Sun (surface detail) and for planets (limb, bands and ring edges): a sharpness score and its history, an electronic focuser (the ZWO EAF; a driver for the Gemini focuser) with **autofocus** and a saved in-focus position per optical setup.
 
 **Recording**
 - **Single frames, sequences and scheduled bursts** ("100 frames every 30 s"), **HDR lanes** and a **+ Prominence** lane recording, as **SER** videos, **PNG** or **FITS** files, through a **RAM buffer** so a slow disk never limits a fast camera; choose to wait for the disk or **drop frames** when the buffer is full. Pause and resume, and an optional "send the mount home when finished".

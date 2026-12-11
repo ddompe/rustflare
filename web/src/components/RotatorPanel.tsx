@@ -52,7 +52,6 @@ export function RotatorPanel({ status }: { status: Status | null }) {
 
   return (
     <div className="rotator-panel">
-      {r.driver === 'caa' && <p className="hint-text" role="note">Beta: this driver for the ZWO CAA has not been tried on a real unit yet. Watch the first turns and tell us how it went.</p>}
       <p className="hint-text" aria-live="polite" title={r.identity ? `Serial ${r.identity}: the sky angle and direction are kept for this rotator, on any USB port` : undefined}>
         {r.name}{r.firmware ? <> · firmware {r.firmware}</> : null}: {r.moving ? <>turning{r.target_deg != null ? <> to {r.target_deg.toFixed(1)}°</> : ''}…</> : <>at <b>{r.sky_pa_deg.toFixed(1)}°</b> sky angle (rotator {r.angle_deg.toFixed(1)}°)</>}
       </p>

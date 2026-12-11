@@ -1,6 +1,6 @@
 //! Gemini Astro flat panels with a motorised cap (the "flip-flat"), over their USB serial port (a CH340, 9600 baud).
 //!
-//! **Beta.** The commands come from INDI's `gemini_flatpanel` driver (indilib/indi, `drivers/auxiliary/gemini_flatpanel_adapters.cpp`, read as
+//! The commands come from INDI's `gemini_flatpanel` driver (indilib/indi, `drivers/auxiliary/gemini_flatpanel_adapters.cpp`, read as
 //! documentation): every command is `>` + a letter (+ a number) + `#`, every answer `*` + the same letter + data + `#`. `>H#` names the device
 //! (`*HGeminiFlatPanelPro#`, `*HGeminiFlatPanel#` for the revision 2, `*HGeminiFlatPanelLite#` for the one without a cap), `>V#` gives the firmware,
 //! `>S#` the state, `>O#` and `>C#` open and close the cap, `>L#` and `>D#` switch the light on and off, `>B<n>#` sets its brightness (0 to 255) and
@@ -177,7 +177,7 @@ impl FlatCoverDriver for GeminiCoverDriver {
         Ok(rustflare_focuser::gemini::ch340_ports()
             .into_iter()
             .map(|(path, label)| {
-                let name = if path.contains("/by-path/") { format!("Gemini flip-flat (beta, {label})") } else { "Gemini flip-flat (beta, serial port)".into() };
+                let name = if path.contains("/by-path/") { format!("Gemini flip-flat ({label})") } else { "Gemini flip-flat (serial port)".into() };
                 FlatCoverInfo { driver: "gemini".into(), id: path, name }
             })
             .collect())

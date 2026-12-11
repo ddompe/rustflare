@@ -22,7 +22,7 @@ pub struct RotatorState {
     /// Where it is, in mechanical degrees.
     pub angle_deg: f64,
     pub moving: bool,
-    /// It is being turned with its own hand control (a CAA has a knob): `halt` cannot stop that.
+    /// It is being turned with its own hand control (a CAA takes an external control): `halt` cannot stop that.
     pub hand_control: bool,
 }
 
