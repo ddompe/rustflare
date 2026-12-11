@@ -34,5 +34,5 @@ for path in files(sys.argv[1:]):
         out = path[:-5] + "_fixed.fits"
         hdr = hdu.header.copy()
         hdr["HISTORY"] = f"fix-stack-hot-pixels: {n} pixel(s) above {limit:.0f} replaced by the 3x3 median"
-        fits.PrimaryHDU(a.astype(hdu.data.dtype), header=hdr).writeto(out, overwrite=True)
+        fits.PrimaryHDU(a.astype(hdu.data.dtype), header=hdr).writeto(out, overwrite=True, output_verify="silentfix")
         print(f"{os.path.basename(path)}: {n} pixel(s) repaired -> {os.path.basename(out)}")

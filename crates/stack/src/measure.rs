@@ -172,10 +172,10 @@ pub fn measure(w: usize, h: usize, data: &[f32], kept_brightness_rel: Option<f64
 /// The FITS cards a measurement is written as: (key, value, comment).
 pub fn cards(m: &Measure) -> Vec<(String, String, String)> {
     let mut v = vec![
-        ("STKLEVEL".to_string(), format!("{:.6e}", m.level), "median of the disc pixels".to_string()),
-        ("STKSHARP".to_string(), format!("{:.6e}", m.sharp), "Laplacian variance of the blurred disc / level^2".to_string()),
+        ("STKLEVEL".to_string(), format!("{:.6E}", m.level), "median of the disc pixels".to_string()),
+        ("STKSHARP".to_string(), format!("{:.6E}", m.sharp), "Laplacian variance of the blurred disc / level^2".to_string()),
         ("STKSHVER".to_string(), SHARP_VERSION.to_string(), "sharpness method (2: after a sigma 2 blur)".to_string()),
-        ("STKNOISE".to_string(), format!("{:.6e}", m.noise), "high-pass std at the centre / level".to_string()),
+        ("STKNOISE".to_string(), format!("{:.6E}", m.noise), "high-pass std at the centre / level".to_string()),
         ("STKGRAD".to_string(), format!("{:.5}", m.gradient), "disc halves' brightness difference / level".to_string()),
     ];
     if let Some(k) = m.kept_brightness_rel {
