@@ -1397,3 +1397,39 @@ fieldset.locked:disabled { opacity: .55; }
 .fm-measure .small { margin-left: .3rem; }
 .fm-cellq { position: absolute; top: .25rem; right: .25rem; padding: 0 .4rem; border-radius: 999px; font-size: .72rem; font-weight: 700; line-height: 1.3rem; color: #f2ece8; background: rgba(0, 0, 0, .75); font-variant-numeric: tabular-nums; }
 .fm-cellq.dark, .fm-cellq.dim, .fm-cellq.soft, .fm-cellq.noisy { color: #000; background: var(--warn); }
+
+/* ---------- a narrow portrait phone (issue #326): the rail to 400 CSS px, the Start row to 440, the header and the set-up label to 370, a small phone or an enlarged display ----------
+   The rail is narrower, the header buttons are icons (their words stay for a screen reader), the title shrinks, the strip may not grow
+   past the screen (a grid item would take the width of its Start label) and the set-up step wraps instead of fading out. */
+.hico { display: none; }
+@media (max-width: 400px) and (orientation: portrait) { :root { --rail-w: 52px; } }
+@media (max-width: 370px) and (orientation: portrait) {
+  .top { padding-inline: .4rem; gap: .3rem; }
+  .top h1 { font-size: .95rem; letter-spacing: -.04em; flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .mark { width: 20px; height: 20px; }
+  .hright { gap: .2rem; }
+  .helpbtn, .hfiles, .themebtn, .hidebtn { display: inline-grid; place-items: center; min-width: 40px; min-height: 40px; padding: 0; }
+  .hico { display: block; }
+  .hlbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .setup-strip { gap: .2rem; }
+  .setup-strip .ss-label { font-size: .78rem; white-space: normal; line-height: 1.1; max-width: 3.4rem; }
+}
+@media (max-width: 440px) and (orientation: portrait) {
+  .strip { grid-template-columns: minmax(0, 1fr); }
+  .quick { min-width: 0; }
+  .quick { gap: .3rem; }
+  .quick-rec { gap: .35rem; padding-left: .2rem; }
+  .quick-rec .rec-glyph { width: 34px; height: 34px; }
+  .quick-rec .qr-main { font-size: .8rem; }
+  .quick-rec .qr-keep { font-size: .7rem; }
+  .quick-rec .muted { margin-left: 0; }
+  .quick button:not(.quick-rec):not(.mode-seg button) { padding: 0 .5rem; }
+  .mode-seg button { padding: 0 .3rem; font-size: .82rem; }
+}
+/* 320 px: the Start label is 100 px of text, so every neighbour gives a little, and a label that is still too long wraps instead of being cut */
+@media (max-width: 360px) and (orientation: portrait) {
+  .quick-rec .rec-glyph { width: 30px; height: 30px; }
+  .quick-rec .qr-main { font-size: .76rem; white-space: normal; }
+  .quick button:not(.quick-rec):not(.mode-seg button) { padding: 0 .35rem; font-size: .8rem; }
+  .mode-seg button { padding: 0 .25rem; font-size: .78rem; }
+}

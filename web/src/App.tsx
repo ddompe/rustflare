@@ -136,13 +136,19 @@ export function App() {
         {cam && <span className="camname">{cam.name} · {cam.width}×{cam.height} · {cam.bits}-bit{cam.bayer ? ` · colour ${cam.bayer}` : ''}</span>}
         <span className="hright">
           <button type="button" className="helpbtn" onClick={() => setGuide('menu')} aria-label="Guides: a short tour of the app and a glossary">?</button>
-          <button type="button" className="hfiles" onClick={() => setFilesOpen(true)} aria-label="Files: recordings and stacks">Files</button>
+          <button type="button" className="hfiles" onClick={() => setFilesOpen(true)} aria-label="Files: recordings and stacks">
+            <svg className="hico" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h3.6l1.6 2H16a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" /></svg>
+            <span className="hlbl">Files</span>
+          </button>
           <button type="button" className="themebtn" onClick={() => setTheme(theme === 'night' ? 'day' : 'night')} aria-label={theme === 'night' ? 'Switch to the daylight theme' : 'Switch to the night theme'}>
             {theme === 'night'
               ? <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="10" cy="10" r="3.6" fill="currentColor" /><path d="M10 1.8v2.4M10 15.8v2.4M1.8 10h2.4M15.8 10h2.4M4.2 4.2l1.7 1.7M14.1 14.1l1.7 1.7M4.2 15.8l1.7-1.7M14.1 5.9l1.7-1.7" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" fill="none" /></svg>
               : <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M16.5 12.2A7 7 0 0 1 7.8 3.5a7 7 0 1 0 8.7 8.7z" fill="currentColor" /></svg>}
           </button>
-          <button type="button" className="hidebtn" onClick={() => setFull(true)}>Hide controls</button>
+          <button type="button" className="hidebtn" onClick={() => setFull(true)}>
+            <svg className="hico" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 4.5h14M3 15.5h14M6.5 10l3.5-3.5 3.5 3.5M6.5 10l3.5 3.5 3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" transform="rotate(90 10 10)" /></svg>
+            <span className="hlbl">Hide controls</span>
+          </button>
         </span>
       </header>
       <section className="view" aria-label="Live view" data-tour="picture">

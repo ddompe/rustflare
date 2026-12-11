@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, Status, StorageInfo, reportError } from '../api'
 import { endsText, ToneIcon, afterText } from './ui'
 import { recipeLabel, recordRequest, savedRecipe } from '../recipe'
@@ -95,6 +95,11 @@ function keepText(status: Status, storage?: StorageInfo | null): { text: string;
 }
 
 /** The one Start button: always visible when the camera is open and idle, and says what one tap will do. */
+/** A phone narrower than 441 CSS px (an enlarged display, a small phone): the Start label drops the word "recording" so its size stays on screen. */
+const NARROW = '(max-width: 440px)'
+const subscribeNarrow = (cb: () => void) => { const m = matchMedia(NARROW); m.addEventListener('change', cb); return () => m.removeEventListener('change', cb) }
+const useNarrow = () => useSyncExternalStore(subscribeNarrow, () => matchMedia(NARROW).matches, () => false)
+
 export function StatusStrip({ status, storage, goto, onStop, hide = [], clockOpen, noQuick, setup }: { status: Status | null; storage?: StorageInfo | null; goto: (t: TabId, focus?: string) => void; onStop: () => void; hide?: string[]; /** the Mount time and place section on Aim is open: it has the Send control */ clockOpen?: boolean; noQuick?: boolean; /** the collapsed set-up chip, shown with the other chips */ setup?: React.ReactNode; }) {
   const [mode] = useExposureMode()
   const expProgress = useExposureProgress(status)
@@ -136,6 +141,7 @@ export function StatusStrip({ status, storage, goto, onStop, hide = [], clockOpe
   const c = status?.capture
     const alerts = chips.filter((x) => x.tone === 'bad').map((x) => `${x.value ?? ''} ${x.label}`.trim()).join('. ')
   const calibrating = status?.guiding.state === 'calibrating'
+  const narrow = useNarrow()
   const keep = quick ? keepText(status!, storage) : null
   const sendWhy = status ? sendReason(status) : null
   // the notes chip is as serious as its most serious note and leads with the key words ("Clock off 3 min"), not with a count
@@ -203,7 +209,7 @@ export function StatusStrip({ status, storage, goto, onStop, hide = [], clockOpe
           <button type="button" title={`Start ${recipeLabel(savedRecipe())}${quickSize(savedRecipe())}. ${keep.text}`} className={`quick-rec ${keep.warn && !calibrating ? 'warn' : ''}`} disabled={calibrating} aria-describedby={calibrating ? 'start-why' : undefined} onClick={startQuick}>
             <RecordGlyph />
             <span className="qr-text">
-              <span className="qr-main">Start <span className="muted">{recipeLabel(savedRecipe())}{quickSize(savedRecipe())}</span></span>
+              <span className="qr-main">Start <span className="muted">{narrow && quickSize(savedRecipe()) ? quickSize(savedRecipe()).trim() : `${recipeLabel(savedRecipe())}${quickSize(savedRecipe())}`}</span></span>
               <span className="qr-keep" id={calibrating ? 'start-why' : undefined}>{calibrating ? 'Calibrating: the mount is moving the picture' : keep.text}</span>
             </span>
           </button>
