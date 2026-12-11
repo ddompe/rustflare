@@ -358,6 +358,41 @@
       "image_source": "https://www.zwoastro.com/product/asi2600/"
     },
     {
+      "match": "ASI2600MM Pro",
+      "vendor": "ZWO",
+      "model": "ASI2600MM Pro",
+      "sensor": "Sony IMX571, APS-C CMOS, monochrome, back-illuminated",
+      "sensor_size_mm": "23.5 x 15.7 mm",
+      "resolution": "6248 x 4176",
+      "pixel_um": 3.76,
+      "adc_bits": 16,
+      "qe_peak_pct": 91,
+      "notes": "Native 16-bit ADC, zero amp glow, two-stage cooling 30 to 35 C below ambient, anti-dew heater, USB 3.0 with a DDR3 buffer (512 MB on the newer page), 14.3 fps at full resolution, read noise 1.0 to 3.3 e-, 55 mm back focus, about 0.7 kg; needs an external 11 to 14 V supply for the cooler. The full well is left out: ZWO's newer page says 73 ke- and the project's ASI2600MC Pro entry says 50 ke-.",
+      "sources": [
+        "https://www.zwoastro.com/product/asi2600/",
+        "https://www.zwoastro.com/product/new-asi2600mm-mc-pro/"
+      ],
+      "hcg_gain": 100,
+      "hcg_note": "HCG high-gain mode turns on at gain 100.",
+      "image": "zwo-asi2600mm-pro.webp",
+      "image_source": "https://www.zwoastro.com/product/new-asi2600mm-mc-pro/"
+    },
+    {
+      "match": "ASI462MM",
+      "vendor": "ZWO",
+      "model": "ASI462MM",
+      "qe_peak_pct": 89,
+      "read_noise_e": 0.47,
+      "notes": "Monochrome planetary camera with a STARVIS sensor, USB 3.0 and an ST4 guide port, 256 MB DDR3 buffer (not in the first 200 early-bird cameras); 136.1 fps (10 bit) or 63.9 fps (12 bit) at full resolution (2 megapixels); HCG turns on at gain 80 and the read noise is as low as 0.47 e-; about 12 stops of dynamic range at HCG; QE peak about 89 percent; AR-coated window, 21 mm. Needs the ZWO ASI SDK 1.42 or newer: the 1.27 that some distributions ship does not detect it. The sensor model, the pixel size and the resolution are in a picture on ZWO's page, not in its text, and are left out.",
+      "sources": [
+        "https://www.zwoastro.com/product/asi462mm/"
+      ],
+      "hcg_gain": 80,
+      "hcg_note": "HCG mode turns on at gain 80 (ZWO's page).",
+      "image": "zwo-asi462mm.webp",
+      "image_source": "https://www.zwoastro.com/product/asi462mm/"
+    },
+    {
       "match": "ASI533MC Pro",
       "vendor": "ZWO",
       "model": "ASI533MC Pro",
@@ -789,6 +824,51 @@
       ],
       "image": "zwo-am3.webp",
       "image_source": "https://www.zwoastro.com/product/am3n/"
+    },
+    {
+      "match": "AM5",
+      "vendor": "ZWO",
+      "model": "AM5 / AM5N",
+      "modes": [
+        "Equatorial",
+        "Alt-azimuth (strain wave gear, both axes)"
+      ],
+      "payload_kg": 13,
+      "power": "12 V DC (11 to 15 V, a supply of at least 3 A; the mount beeps below 10.8 V)",
+      "ports": [
+        "USB (computer control and Go to without the hand controller)",
+        "Wi-Fi (hotspot of the hand controller; the mount itself has none)"
+      ],
+      "notes": "Payload without a counterweight: 13 kg on ZWO's 2022 AM5 FAQ, 15 kg (reference figure, 30 N·m) on the current AM5N page; with a counterweight of 5 kg or less 20 kg on both; the figures are references, not limits, and the lever arm of the counterweight matters. Strain wave gear, 300:1; periodic error within +/-10 arcseconds, tested for each mount (the 2022 FAQ gave under +/-20 arcseconds); no periodic error correction; altitude 0 to 90 degrees; works with ASCOM, INDI and the LX200 command set. The AM5 and the AM5N both answer the serial protocol as 'AM5'. Verified with this project on a real mount: it is identified over USB as 'ZWO AM5' by the serial protocol, the clock and the place read back, and the pad's speed list runs from 0.25x to 1440x sidereal. Nothing else has been checked on it yet. Weight, tracking rates and the guide rate are not in the ZWO pages read for this card and are left out.",
+      "sources": [
+        "https://www.zwoastro.com/product/zwo-am5n/",
+        "https://www.zwoastro.com/2022/01/13/am5-faq-35-things-you-want-to-know-about-zwo-am5-mount/"
+      ],
+      "image": "zwo-am5.webp",
+      "image_source": "https://www.zwoastro.com/product/zwo-am5n/"
+    },
+    {
+      "match": "AM7",
+      "vendor": "ZWO",
+      "model": "AM7",
+      "modes": [
+        "Equatorial",
+        "Alt-azimuth (strain wave gear)"
+      ],
+      "payload_kg": 20,
+      "power": "DC input on the dovetail saddle (marked 12 V on ZWO's picture)",
+      "ports": [
+        "USB-C (on the dovetail saddle)",
+        "DC power (on the dovetail saddle)",
+        "Bluetooth",
+        "Wi-Fi (hotspot of the hand controller)"
+      ],
+      "notes": "Payload 20 kg without a counterweight, 30 kg with one. Custom strain wave gear, total reduction 300:1; periodic error within +/-10 arcseconds with a test report for each mount; altitude range 0 to 90 degrees in two stages; rated down to -20 C; the product page gives the weight as about 6.5 kg in one place and 6.75 kg in another. Supports ASIAIR in station mode and the Sky Atlas app. Not verified: no AM7 hardware was available to this project, and the ZWO serial driver here knows the answers 'AM3' and 'AM5' only, so an AM7 may not be recognised until someone tries it. Tracking rates and the guide rate are not on the ZWO page and are left out.",
+      "sources": [
+        "https://www.zwoastro.com/product/am7-harmonic-equatorial-mount/"
+      ],
+      "image": "zwo-am7.webp",
+      "image_source": "https://www.zwoastro.com/product/am7-harmonic-equatorial-mount/"
     },
     {
       "match": "OnStep",

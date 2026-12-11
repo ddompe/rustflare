@@ -42,7 +42,7 @@ The driver offers a cooler only when the camera says `IsCoolerCam` **and** the S
 
 **ASI533MC Pro** (IMX533, colour), from [ZWO's ASI533 Pro page](https://www.zwoastro.com/product/asi533-pro-series/), [its product page](https://www.zwoastro.com/product/asi533mc-pro/) and the [ASI533 manual](https://astronomy-imaging-camera.com/manuals/ASI533_Manual_EN.pdf): Sony IMX533, 1" (11.31 × 11.31 mm), 3008 × 3008, 3.76 µm pixels, 14-bit ADC, full well 50 ke-, read noise 1.0 to 3.8 e- depending on gain (1.53 e- at gain 100), peak QE about 80 % (colour), 20 fps at full resolution on USB 3.0, two-stage TEC with Delta T 35 °C below ambient, DDR3 256 MB. Gain 100 (offset 70) is ZWO's default "Unity Gain" setting for it, and gain 100 is where ZWO's cameras of this family switch on high conversion gain (stated in ZWO's ASI2600 text; the ASI533 pages do not say "HCG", so the catalog marks it and says so).
 
-The catalog (`crates/server/data/catalog.json`) carries `hcg_gain` for the ZWO cameras whose switch point ZWO's own pages state: ASI294 (120), ASI662 (200), ASI2600 (100), ASI664 (180) and the ASI533 (100, see above). Not stated on ZWO's ASI585, ASI678, ASI715, ASI676 or ASI183 pages as fetched, so they have none yet (retailers quote 252 for the ASI585 and 182 for the ASI678; add them when ZWO's manual is checked).
+The catalog (`crates/server/data/catalog.json`) carries `hcg_gain` for the ZWO cameras whose switch point ZWO's own pages state: ASI294 (120), ASI662 (200), ASI2600 (100, the MC and the MM Pro), ASI462 (80), ASI664 (180) and the ASI533 (100, see above). Not stated on ZWO's ASI585, ASI678, ASI715, ASI676 or ASI183 pages as fetched, so they have none yet (retailers quote 252 for the ASI585 and 182 for the ASI678; add them when ZWO's manual is checked).
 
 
 ## ToupTek cameras (beta)
@@ -82,6 +82,8 @@ The mount can also be connected over **Bluetooth** (Aim tab: Connection > Blueto
 
 !!! note "Status"
     Verified on a real ZWO AM3 over USB and Bluetooth: connect, tracking, nudge, Send home and Go to Sun. Other models (AM3N, AM5, AM5N) probably behave the same but have not been tried. Guiding on a real sky and the meridian flip assist are not yet verified.
+
+**Device cards.** The catalog (`crates/server/data/catalog.json`) has entries for the AM3, the AM5 (and AM5N, which answers the serial protocol as `AM5`) and the AM7, with the picture and its source page in `image_source`. The AM5 and AM7 figures come from ZWO's own pages only ([AM5N](https://www.zwoastro.com/product/zwo-am5n/), [AM5 FAQ](https://www.zwoastro.com/2022/01/13/am5-faq-35-things-you-want-to-know-about-zwo-am5-mount/), [AM7](https://www.zwoastro.com/product/am7-harmonic-equatorial-mount/)); a figure ZWO does not publish there (weight of the AM5, tracking rates, guide rates) is left out. The AM5 is verified here as far as: identified over USB, clock and place read back, pad speeds 0.25x to 1440x. The AM7 has no hardware behind it: the driver recognises the answers `AM3` and `AM5` only, so an AM7 may not connect until someone tries it.
 
 
 ## iOptron mounts (CEM70 series, HAE69 and relatives)
