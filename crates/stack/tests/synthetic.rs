@@ -771,7 +771,8 @@ fn a_shadow_edge_across_the_burst_does_not_make_a_patchwork_of_tiles() {
     // a burst of even light is not touched at all
     let (frames, _) = burst(40);
     write_ser(&path, &frames);
-    let (a, b) = (stack_ser(&path, &Options { level_match: false, ..Options::default() }, &cal).unwrap(), stack_ser(&path, &Options::default(), &cal).unwrap());
+    let even_o = Options { threads: 1, ..Options::default() }; // one thread: the float sums have a fixed order
+    let (a, b) = (stack_ser(&path, &Options { level_match: false, ..even_o.clone() }, &cal).unwrap(), stack_ser(&path, &even_o, &cal).unwrap());
     assert!(a.data.iter().zip(&b.data).all(|(x, y)| x.to_bits() == y.to_bits()), "an even burst stacks the same with the level matching");
     assert!(b.report.quilt.unwrap() < 0.01, "an even burst has quilt {:?}", b.report.quilt);
     let _ = std::fs::remove_dir_all(&dir);
