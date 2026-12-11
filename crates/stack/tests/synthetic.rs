@@ -665,7 +665,9 @@ fn a_mono_recording_stacks_exactly_as_before_colour_was_added() {
     // The hashes are those of the code before colour stacking was added, taken on aarch64 (the Pi and a Mac: NEON kernels); another
     // architecture rounds the vectorised sums differently, so there the numbers must only agree to six digits.
     let golden: [(u64, f64, f64, usize); 3] = [
-        (236316021746975078, 0.09422064242261215, 1.588427955786159, 180),
+        // multi-point: updated on 2026-12-11 when the tiles were blended with windows twice the pitch wide and faded into the global stack by
+        // a ramp (ADR 0036, amendment); shifts, frames kept and the two global configurations below are bit for bit what they were
+        (12766106437256750129, 0.09527878458632016, 1.588427955786159, 180),
         (6632111851815484574, 0.10125467388189067, 1.722495592780548, 180),
         (7656769098928054346, 0.08467832325902802, 1.7592281637394918, 370),
     ];
@@ -775,5 +777,22 @@ fn a_shadow_edge_across_the_burst_does_not_make_a_patchwork_of_tiles() {
     let (a, b) = (stack_ser(&path, &Options { level_match: false, ..even_o.clone() }, &cal).unwrap(), stack_ser(&path, &even_o, &cal).unwrap());
     assert!(a.data.iter().zip(&b.data).all(|(x, y)| x.to_bits() == y.to_bits()), "an even burst stacks the same with the level matching");
     assert!(b.report.quilt.unwrap() < 0.01, "an even burst has quilt {:?}", b.report.quilt);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A burst of even light: the tiles and the global stack must hand over without a step at the outline of the gridded area and without
+/// seams (ADR 0036, amendment of 2026-12-11). The measures are the stacker's own (`Report::border`, `Report::grid`).
+#[test]
+fn a_burst_of_even_light_has_no_step_at_the_outline_of_the_tiles_and_no_seams() {
+    let dir = std::env::temp_dir().join(format!("rf-stack-border-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("even.ser");
+    let (frames, _) = burst(40);
+    write_ser(&path, &frames);
+    let s = stack_ser(&path, &Options::default(), &Calibration::default()).unwrap();
+    assert!(s.report.aps > 0);
+    let (border, grid) = (s.report.border.unwrap_or(0.0), s.report.grid.unwrap_or(0.0));
+    eprintln!("even light: border {border:.5}, grid {grid:.5}, patchwork {:?}", s.report.quilt);
+    assert!(border < 0.015 && grid < 0.006, "border {border}, grid {grid}");
     let _ = std::fs::remove_dir_all(&dir);
 }
