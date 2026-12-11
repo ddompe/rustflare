@@ -60,23 +60,39 @@ Debian 12: sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sou
 Debian 13: sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources && sudo apt update && sudo apt install libasi. \
 Then: sudo systemctl restart rustflare. (An old copy of the SDK put in /usr/lib by hand can be too old for a recent camera: remove it first.)";
 
-/// The problems the devices on the bus and the state of the ZWO SDK add up to. One entry per vendor (several cameras of one maker say it once).
-pub fn problems(devices: &[UsbDevice], zwo: &SdkState) -> Vec<SdkProblem> {
+/// A ZWO device that is a filter wheel (the EFW lists itself as "EFW" or "ZWO EFW"; the product string is the only thing read, as for cameras).
+/// Not confirmed on a real EFW; if the string differs the wheel is counted with the cameras, as before.
+fn is_efw(d: &UsbDevice) -> bool {
+    d.product.to_lowercase().contains("efw")
+}
+
+/// The problems the devices on the bus and the state of the ZWO SDKs add up to. One entry per vendor and library (several cameras of one maker say it once).
+pub fn problems(devices: &[UsbDevice], zwo: &SdkState, efw: &SdkState) -> Vec<SdkProblem> {
     let mut out = vec![];
-    let SdkState::Failed(why) = zwo else { return out };
-    let zwo_devices: Vec<&UsbDevice> = devices.iter().filter(|d| d.vendor == ZWO).collect();
-    if zwo_devices.is_empty() {
-        return out;
+    let zwo_devices: Vec<&UsbDevice> = devices.iter().filter(|d| d.vendor == ZWO && !is_efw(d)).collect();
+    let efw_devices: Vec<&UsbDevice> = devices.iter().filter(|d| d.vendor == ZWO && is_efw(d)).collect();
+    if let (SdkState::Failed(why), false) = (zwo, zwo_devices.is_empty()) {
+        let product = zwo_devices.iter().map(|d| d.product.as_str()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
+        let what = if product.is_empty() { "A ZWO camera".to_string() } else { format!("A ZWO camera ({product})") };
+        let missing = why.contains("not found");
+        let (kind, text, detail) = if missing {
+            ("missing", format!("{what} is plugged in, but the ZWO SDK is not installed"), format!("{what} is on the USB bus, but the ZWO camera library (libASICamera2) was not found, so the camera cannot be listed or used. {STEPS}"))
+        } else {
+            ("cannot_load", format!("{what} is plugged in, but the ZWO SDK would not load"), format!("{what} is on the USB bus, but the ZWO camera library (libASICamera2) could not be loaded: {why}. A library for another architecture, a missing dependency or an SDK too old for the app or the camera are the usual reasons: install the current one. {STEPS}"))
+        };
+        out.push(SdkProblem { driver: "asi".into(), vendor: "ZWO".into(), product, kind: kind.into(), text, detail });
     }
-    let product = zwo_devices.iter().map(|d| d.product.as_str()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
-    let what = if product.is_empty() { "A ZWO camera".to_string() } else { format!("A ZWO camera ({product})") };
-    let missing = why.contains("not found");
-    let (kind, text, detail) = if missing {
-        ("missing", format!("{what} is plugged in, but the ZWO SDK is not installed"), format!("{what} is on the USB bus, but the ZWO camera library (libASICamera2) was not found, so the camera cannot be listed or used. {STEPS}"))
-    } else {
-        ("cannot_load", format!("{what} is plugged in, but the ZWO SDK would not load"), format!("{what} is on the USB bus, but the ZWO camera library (libASICamera2) could not be loaded: {why}. A library for another architecture, a missing dependency or an SDK too old for the app or the camera are the usual reasons: install the current one. {STEPS}"))
-    };
-    out.push(SdkProblem { driver: "asi".into(), vendor: "ZWO".into(), product, kind: kind.into(), text, detail });
+    if let (SdkState::Failed(why), false) = (efw, efw_devices.is_empty()) {
+        let product = efw_devices.iter().map(|d| d.product.as_str()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
+        let what = if product.is_empty() { "A ZWO filter wheel".to_string() } else { format!("A ZWO filter wheel ({product})") };
+        let missing = why.contains("not found");
+        let (kind, text, detail) = if missing {
+            ("missing", format!("{what} is plugged in, but the ZWO SDK is not installed"), format!("{what} is on the USB bus, but the ZWO filter wheel library (libEFWFilter) was not found, so the wheel cannot be listed or used. {STEPS}"))
+        } else {
+            ("cannot_load", format!("{what} is plugged in, but the ZWO SDK would not load"), format!("{what} is on the USB bus, but the ZWO filter wheel library (libEFWFilter) could not be loaded: {why}. {STEPS}"))
+        };
+        out.push(SdkProblem { driver: "efw".into(), vendor: "ZWO".into(), product, kind: kind.into(), text, detail });
+    }
     out
 }
 
@@ -95,6 +111,20 @@ fn zwo_state() -> SdkState {
     SdkState::Loaded
 }
 
+/// The state of the ZWO filter wheel library (`libEFWFilter`, in the same package as `libASICamera2`).
+#[cfg(feature = "efw")]
+fn efw_state() -> SdkState {
+    match rustflare_filterwheel::efw::sdk_error() {
+        None => SdkState::Loaded,
+        Some(e) => SdkState::Failed(e),
+    }
+}
+
+#[cfg(not(feature = "efw"))]
+fn efw_state() -> SdkState {
+    SdkState::Loaded
+}
+
 /// Starts the thread that looks at the bus every 5 s and returns what it publishes.
 pub fn spawn() -> Arc<Mutex<Vec<SdkProblem>>> {
     let shared: Arc<Mutex<Vec<SdkProblem>>> = Arc::new(Mutex::new(vec![]));
@@ -102,7 +132,7 @@ pub fn spawn() -> Arc<Mutex<Vec<SdkProblem>>> {
     let _ = std::thread::Builder::new().name("sdkcheck".into()).spawn(move || loop {
         let dir = Path::new("/sys/bus/usb/devices");
         if dir.is_dir() {
-            let found = problems(&usb_devices(dir), &zwo_state());
+            let found = problems(&usb_devices(dir), &zwo_state(), &efw_state());
             if let Ok(mut g) = out.lock() {
                 if *g != found {
                     *g = found;
@@ -125,24 +155,44 @@ mod tests {
     #[test]
     fn a_zwo_camera_without_its_library_is_said_and_without_a_zwo_camera_nothing_is() {
         let missing = SdkState::Failed("ZWO ASI SDK (libASICamera2) not found. Install the package `libasi` ...".into());
-        let p = problems(&[dev(0x1d6b, "xHCI Host Controller"), dev(ZWO, "ASI715MC")], &missing);
+        let p = problems(&[dev(0x1d6b, "xHCI Host Controller"), dev(ZWO, "ASI715MC")], &missing, &SdkState::Loaded);
         assert_eq!(p.len(), 1);
         assert_eq!((p[0].driver.as_str(), p[0].kind.as_str(), p[0].product.as_str()), ("asi", "missing", "ASI715MC"));
         assert!(p[0].text.contains("ASI715MC") && p[0].detail.contains("multiverse") && p[0].detail.contains("non-free") && p[0].detail.contains("systemctl restart"), "{:?}", p[0]);
         // no ZWO device: a machine without a ZWO camera is not told about a library it does not need
-        assert!(problems(&[dev(0x1d6b, "hub")], &missing).is_empty());
+        assert!(problems(&[dev(0x1d6b, "hub")], &missing, &SdkState::Loaded).is_empty());
         // the library loaded: nothing to say
-        assert!(problems(&[dev(ZWO, "ASI715MC")], &SdkState::Loaded).is_empty());
+        assert!(problems(&[dev(ZWO, "ASI715MC")], &SdkState::Loaded, &SdkState::Loaded).is_empty());
     }
 
     #[test]
     fn a_library_that_is_there_but_would_not_load_says_why_and_two_cameras_are_one_message() {
         let bad = SdkState::Failed("libASICamera2.so: wrong ELF class: ELFCLASS32".into());
-        let p = problems(&[dev(ZWO, "ASI533MC Pro"), dev(ZWO, "ASI120MM Mini")], &bad);
+        let p = problems(&[dev(ZWO, "ASI533MC Pro"), dev(ZWO, "ASI120MM Mini")], &bad, &SdkState::Loaded);
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].kind, "cannot_load");
         assert_eq!(p[0].product, "ASI533MC Pro, ASI120MM Mini");
         assert!(p[0].detail.contains("wrong ELF class"));
+    }
+
+    #[test]
+    fn a_zwo_filter_wheel_without_libefwfilter_is_said_separately_from_the_camera_library() {
+        let missing = SdkState::Failed("ZWO's filter wheel library (libEFWFilter.so) was not found: install the package libasi (tried libEFWFilter.so: cannot open shared object file)".into());
+        // a wheel alone: one message, about the wheel; the camera library being fine says nothing
+        let p = problems(&[dev(ZWO, "EFW")], &SdkState::Loaded, &missing);
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].driver.as_str(), p[0].kind.as_str(), p[0].product.as_str()), ("efw", "missing", "EFW"));
+        assert!(p[0].text.contains("filter wheel") && p[0].detail.contains("libEFWFilter") && p[0].detail.contains("multiverse"), "{:?}", p[0]);
+        // a wheel and a camera, both libraries missing: two messages
+        let both = SdkState::Failed("ZWO ASI SDK (libASICamera2) not found".into());
+        let p = problems(&[dev(ZWO, "ASI533MC Pro"), dev(ZWO, "EFW")], &both, &missing);
+        assert_eq!(p.iter().map(|x| x.driver.as_str()).collect::<Vec<_>>(), vec!["asi", "efw"]);
+        assert_eq!(p[0].product, "ASI533MC Pro");
+        // a wheel that is not plugged in, or a library that loaded: nothing
+        assert!(problems(&[dev(ZWO, "ASI533MC Pro")], &SdkState::Loaded, &missing).is_empty());
+        assert!(problems(&[dev(ZWO, "EFW")], &SdkState::Loaded, &SdkState::Loaded).is_empty());
+        let bad = SdkState::Failed("libEFWFilter.so: wrong ELF class".into());
+        assert_eq!(problems(&[dev(ZWO, "EFW")], &SdkState::Loaded, &bad)[0].kind, "cannot_load");
     }
 
     #[test]
