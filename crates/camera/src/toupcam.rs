@@ -278,16 +278,20 @@ fn hr(c: c_int) -> std::result::Result<(), i32> {
     if c >= 0 { Ok(()) } else { Err(c) }
 }
 
+/// The library names to try, in order: the override (`RUSTFLARE_TOUPCAM_LIB`), then the system's names. The macOS name only on macOS: on Linux
+/// a `.dylib` can never load, and as the last name tried its error ("libtoupcam.dylib: cannot open shared object file") was the one reported.
+fn candidate_names(over: Option<String>) -> Vec<String> {
+    let mut names: Vec<String> = over.into_iter().filter(|p| !p.trim().is_empty()).collect();
+    let system: &[&str] = if cfg!(target_os = "macos") { &["libtoupcam.dylib"] } else { &["libtoupcam.so", "libtoupcam.so.60", "libtoupcam.so.57", "libtoupcam.so.1"] };
+    names.extend(system.iter().map(|n| n.to_string()));
+    names
+}
+
 impl RealSdk {
     fn load() -> std::result::Result<RealSdk, String> {
-        let mut names: Vec<String> = Vec::new();
-        if let Ok(p) = std::env::var("RUSTFLARE_TOUPCAM_LIB") {
-            names.push(p);
-        }
-        for n in ["libtoupcam.so", "libtoupcam.so.60", "libtoupcam.so.57", "libtoupcam.so.1", "libtoupcam.dylib"] {
-            names.push(n.into());
-        }
-        let mut last = String::new();
+        let names = candidate_names(std::env::var("RUSTFLARE_TOUPCAM_LIB").ok());
+        // the FIRST failure is the one said: the override, else libtoupcam.so (the later names are fallbacks, and their errors hid the real one)
+        let mut first = String::new();
         for n in &names {
             // SAFETY: loading a vendor shared library runs its initialisers; that is the point.
             match unsafe { Library::new(n) } {
@@ -296,10 +300,12 @@ impl RealSdk {
                     log::info!("ToupTek SDK {} loaded from {}", s.version.as_deref().unwrap_or("(version unknown)"), s.path);
                     return Ok(s);
                 }
-                Err(e) => last = e.to_string(),
+                Err(e) => {
+                    if first.is_empty() { first = e.to_string(); }
+                }
             }
         }
-        Err(format!("{INSTALL_HINT} ({last})"))
+        Err(format!("{INSTALL_HINT} ({first})"))
     }
 
     fn bind(lib: Library, name: &str) -> std::result::Result<RealSdk, String> {
@@ -881,6 +887,20 @@ impl rustflare_core::FilterWheel for ToupWheel {
         }
         // bit 8 clear: turn clockwise, as INDI does by default
         self.sdk.put_option(self.h, OPTION_FILTERWHEEL_POSITION, slot as i32).map_err(|c| err("filter wheel move", c))
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    #[test]
+    fn the_override_comes_first_and_linux_never_tries_the_macos_name() {
+        let n = super::candidate_names(Some("/opt/sdk/libtoupcam.so".into()));
+        assert_eq!(n[0], "/opt/sdk/libtoupcam.so");
+        if cfg!(target_os = "linux") {
+            assert_eq!(n[1], "libtoupcam.so");
+            assert!(!n.iter().any(|x| x.ends_with(".dylib")), "{n:?}");
+        }
+        assert_eq!(super::candidate_names(Some("  ".into()))[0], if cfg!(target_os = "macos") { "libtoupcam.dylib" } else { "libtoupcam.so" }, "a blank override is none");
     }
 }
 
