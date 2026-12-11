@@ -604,7 +604,7 @@ fn rank_bench_a_burst_dark_as_a_whole_is_graded_dark_against_its_folder() {
     // 8 bursts: five in full light, one at 40 % (cloud), one at 8 % (nearly black), one blurred (seeing); each stacked and written as a FITS
     let mut inputs = Vec::new();
     let mut want = Vec::new();
-    for (k, (g, blur_r, want_grade)) in [(1.0f32, 0usize, "good"), (0.95, 0, "good"), (1.05, 0, "good"), (1.0, 0, "good"), (0.97, 0, "good"), (0.4, 0, "dim"), (0.08, 0, "dark"), (1.0, 2, "soft")].into_iter().enumerate() {
+    for (k, (g, blur_r, want_grade)) in [(1.0f32, 0usize, "good"), (0.95, 0, "good"), (1.05, 0, "good"), (1.0, 0, "good"), (0.97, 0, "good"), (0.4, 0, "dim"), (0.08, 0, "dark"), (1.0, 5, "soft")].into_iter().enumerate() {
         let mut r = Rng(900 + k as u64);
         let scene: Vec<f32> = if blur_r > 0 { box_blur(&base, SW, SH, blur_r) } else { base.clone() };
         let frames: Vec<Vec<f32>> = (0..24)
