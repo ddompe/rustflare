@@ -255,9 +255,9 @@ impl<P: Port> Mount for Ioptron<P> {
         Ok(Some(MountSiteTime { latitude_deg: Some(latitude_deg), longitude_east_deg: Some(longitude_east_deg), unix_secs: Some(unix_secs), utc_offset_minutes: Some(utc_offset_minutes) }))
     }
 
-    /// `:SGsMMM#` time zone (minutes east of UTC), `:SDS0#` no daylight saving (the offset already includes it), `:SUT<ms since J2000>#`,
     fn can_set_site_time(&self) -> bool { true }
 
+    /// `:SGsMMM#` time zone (minutes east of UTC), `:SDS0#` no daylight saving (the offset already includes it), `:SUT<ms since J2000>#`,
     /// `:SLOsTTTTTTTT#` longitude (east positive), `:SLAsTTTTTTTT#` latitude, `:SHE0/1#` hemisphere.
     fn set_site_time(&mut self, st: &SiteTime) -> Result<()> {
         self.set(&format!(":SG{}{:03}#", if st.utc_offset_minutes < 0 { '-' } else { '+' }, st.utc_offset_minutes.abs()))?;
