@@ -319,7 +319,7 @@
   "path": "/api/mount/auto-site-time",
   "tag": "settings",
   "summary": "Sets whether the site and time are sent to the mount automatically after connecting.",
-  "description": "Mount: auto site time. Body: `{\"enabled\"}`: whether the Pi sends its site and time by itself once after connecting when they differ (default on; `status.mount.auto_sync_site_time`)"
+  "description": "Mount: auto site time. Body: `{\"enabled\"}`: whether the Pi sends its site and time by itself once after connecting when they differ, or always to a mount that can take them but cannot report them (a Sky-Watcher board) (default on; `status.mount.auto_sync_site_time`)"
  },
  {
   "method": "POST",

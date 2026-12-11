@@ -107,6 +107,8 @@ pub struct MountStatus {
     pub can_search_home: bool,
     /// The driver can sync the mount's pointing model to a known object (the Aim tab's Sync).
     pub can_sync: bool,
+    /// The driver can be sent the Pi's site and time (`POST /api/mount/sync-site-time`), whether or not it can report its own (`site_time`).
+    pub can_set_site_time: bool,
     /// The site and clock the mount itself holds against the Pi's (issue #104). `None` when the driver cannot read them or nothing was read yet.
     pub site_time: Option<crate::sitetime::SiteTimeStatus>,
     /// Where the mount says it points, read every few seconds (30 s on a mount with slow replies); `None` when the driver does not report it or nothing was read yet.

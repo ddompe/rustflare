@@ -38,7 +38,7 @@ export function clockSummary(st: MountSiteTime | null | undefined): string {
 export function sendReason(status: Status): string | null {
   const m = status.mount
   if (!m) return 'No mount is connected.'
-  if (!m.site_time) return 'This mount cannot report its site and time.'
+  if (!m.can_set_site_time) return 'This mount cannot be sent a site and time.'
   if (!status.site) return 'Save your site first: the Pi has nothing to send.'
   if (m.park === 'parked' || m.park === 'parking') return 'The mount is parked: unpark it first.'
   if (m.slewing || status.goto || status.flip) return 'The mount is moving: wait until it stops.'

@@ -82,7 +82,7 @@ Through the protocol: Go to (`:Sr`, `:Sd`, `:MS#`, with the controller's own ref
 
 ## Sky-Watcher mounts (beta)
 
-Driver name `skywatcher`: mounts that speak Sky-Watcher's motor controller protocol (the one EQMOD uses): EQ6, HEQ5, AZ-EQ6, EQ8 and the Wave, over a USB serial port, **German equatorial use only**. The motor boards only count steps, so the driver keeps a two-offset pointing model (start the mount at its home, counterweight down and the telescope at the pole, or press **Sync** once) and needs the site and time, which the app sends. Go to is refused below 5 degrees of altitude. Wi-Fi (UDP 11880) and alt-azimuth are not supported.
+Driver name `skywatcher`: mounts that speak Sky-Watcher's motor controller protocol (the one EQMOD uses): EQ6, HEQ5, AZ-EQ6, EQ8 and the Wave, over a USB serial port, **German equatorial use only**. The motor boards only count steps, so the driver keeps a two-offset pointing model (start the mount at its home, counterweight down and the telescope at the pole, or press **Sync** once) and needs the site and time, which the app sends: before each Go to and Sync, with **Send site and time to the mount**, and once after connecting (the board cannot report them, so they are sent without comparing while the automatic send is on). Go to is refused below 5 degrees of altitude. Wi-Fi (UDP 11880) and alt-azimuth are not supported.
 
 !!! note "Status: never tried on a real mount"
     Written from Sky-Watcher's *Motor Controller Command Set* and tested against a mock port. The direction of the RA counts, the baud rate and the brake point of a Go to are the first things to check ([hardware checklist](../project/hardware-checklist.md); research in [research-skywatcher.md](../project/research-skywatcher.md)).

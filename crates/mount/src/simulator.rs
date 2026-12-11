@@ -86,6 +86,8 @@ impl Mount for SimMount {
         Ok(MountState { tracking: Some(self.tracking), slewing: Some(self.goto_until.is_some_and(|t| std::time::Instant::now() < t)), at_home: Some(self.at_home && !self.goto_until.is_some_and(|t| std::time::Instant::now() < t)), park: Some(ParkState::Unparked), alt_az: Some(false) })
     }
 
+    fn can_set_site_time(&self) -> bool { true }
+
     fn set_site_time(&mut self, st: &SiteTime) -> Result<()> {
         self.take_hook();
         self.clock = SimClock { time_offset_s: st.unix_secs - now_unix(), latitude_deg: Some(st.latitude_deg), longitude_east_deg: Some(st.longitude_east_deg) };

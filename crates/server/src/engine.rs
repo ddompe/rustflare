@@ -741,6 +741,9 @@ pub struct Engine {
     pointing_read_ms: Option<u128>,
     /// What the mount said about its own site and clock, with the Pi's clock when it said it and when (Unix seconds) it was read. Compared with the Pi's saved site at publish time.
     mount_site_time: Option<(rustflare_core::MountSiteTime, f64, i64)>,
+    /// Whether the driver reports its own site and clock: `None` until a read has answered on this connection, `Some(false)` for one that cannot
+    /// (a Sky-Watcher board), which the automatic send then serves without comparing.
+    mount_reports_site_time: Option<bool>,
     last_site_time_read: Option<Instant>,
     /// The automatic site and time sync has been decided for this connection (sent, or not needed): it happens once per connection.
     auto_sync_done: bool,
@@ -1073,6 +1076,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_pointing_read: None,
         pointing_read_ms: None,
         mount_site_time: None,
+        mount_reports_site_time: None,
         last_site_time_read: None,
         auto_sync_done: false,
         auto_sync_pref: crate::config::read(storage.config_file()).get("auto_sync_site_time").and_then(|v| v.as_bool()).unwrap_or(true),
@@ -2512,7 +2516,7 @@ impl Engine {
         self.status.seq += 1;
         self.last_publish = Instant::now();
         let ms = self.mount_state;
-        self.status.mount = self.mount.as_ref().map(|m| MountStatus { auto_sync_site_time: self.auto_sync_pref, info: m.info(), tracking: self.mount_tracking, slewing: ms.slewing, at_home: ms.at_home, park: ms.park, alt_az: ms.alt_az, link: m.link().map(|l| l.kind), link_up: m.link().map_or(true, |l| l.up), rate: self.mount_rate, slew_speeds: m.slew_speeds(), can_search_home: m.can_search_home(), can_sync: m.can_sync(), site_time: self.mount_site_time.map(|(mst, pi_unix, read_at)| crate::sitetime::compare(mst, self.site.map(|s| (s.latitude, s.longitude)), pi_unix, local_offset_minutes(), read_at)), pointing: self.mount_pointing.map(|((ra, dec), at)| {
+        self.status.mount = self.mount.as_ref().map(|m| MountStatus { auto_sync_site_time: self.auto_sync_pref, info: m.info(), tracking: self.mount_tracking, slewing: ms.slewing, at_home: ms.at_home, park: ms.park, alt_az: ms.alt_az, link: m.link().map(|l| l.kind), link_up: m.link().map_or(true, |l| l.up), rate: self.mount_rate, slew_speeds: m.slew_speeds(), can_search_home: m.can_search_home(), can_sync: m.can_sync(), can_set_site_time: m.can_set_site_time(), site_time: self.mount_site_time.map(|(mst, pi_unix, read_at)| crate::sitetime::compare(mst, self.site.map(|s| (s.latitude, s.longitude)), pi_unix, local_offset_minutes(), read_at)), pointing: self.mount_pointing.map(|((ra, dec), at)| {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
             let sky = self.site.map(|s| {
                 let (alt, az) = rustflare_tracking::solar::alt_az(ra, dec, now, s.latitude, s.longitude);
@@ -4458,6 +4462,7 @@ impl Engine {
             self.mount_state = st;
         }
         self.mount_site_time = None;
+        self.mount_reports_site_time = None;
         self.last_site_time_read = None;
         self.auto_sync_done = false;
         self.read_mount_site_time();
@@ -4496,17 +4501,19 @@ impl Engine {
         if !self.auto_sync_pref {
             return;
         }
-        let (Some(site), Some((mst, _, at))) = (self.site, self.mount_site_time) else { return };
+        let Some(site) = self.site else { return };
+        let can_set = self.mount.as_ref().is_some_and(|m| m.can_set_site_time());
+        if self.mount_reports_site_time.is_none() || (self.mount_site_time.is_none() && !can_set) {
+            return; // nothing read yet (try again at the next read), or nothing that could be sent
+        }
         if self.ntp_sync != Some(true) || self.mount_state.slewing == Some(true) || self.goto.is_some() || self.flip.is_some() {
             return; // try again at the next read
         }
         self.auto_sync_done = true;
-        let c = crate::sitetime::compare(mst, Some((site.latitude, site.longitude)), unix_now_f64(), local_offset_minutes(), at);
-        if c.ok {
-            return;
-        }
+        let compared = self.mount_site_time.map(|(mst, _, at)| crate::sitetime::compare(mst, Some((site.latitude, site.longitude)), unix_now_f64(), local_offset_minutes(), at));
+        let Some(why) = auto_send_why(compared) else { return };
         match self.sync_site_time_now(true) {
-            Ok(()) => log::info!("mount: sent the Pi's site and time ({})", c.why),
+            Ok(()) => log::info!("mount: sent the Pi's site and time ({why})"),
             Err(e) => self.status.error = Some(format!("could not send the site and time to the mount: {e}")),
         }
     }
@@ -4520,8 +4527,12 @@ impl Engine {
             Some(Ok(Some(mst))) => {
                 let after = unix_now_f64();
                 self.mount_site_time = Some((mst, (before + after) / 2.0, after as i64));
+                self.mount_reports_site_time = Some(true);
             }
-            Some(Ok(None)) => self.mount_site_time = None,
+            Some(Ok(None)) => {
+                self.mount_site_time = None;
+                self.mount_reports_site_time = Some(false);
+            }
             Some(Err(e)) => log::warn!("reading the mount's site and time: {e}"),
             None => {}
         }
@@ -7852,6 +7863,32 @@ mod wrap_tests {
         assert!(wrap_unsafe(600.0, 700.0, 5.0, 3.0, 57.0));
         // nothing left at all
         assert!(wrap_unsafe(0.0, 10.0, 0.1, 1.0, 57.0));
+    }
+}
+
+/// Whether the automatic send after connecting sends the Pi's site and time, and why: a mount that reported its own (`compared`) gets them only
+/// when they differ; one that takes them but cannot report them (`None`: a Sky-Watcher board, which has no clock) always gets them.
+fn auto_send_why(compared: Option<crate::sitetime::SiteTimeStatus>) -> Option<String> {
+    match compared {
+        Some(c) if c.ok => None,
+        Some(c) => Some(c.why),
+        None => Some("this mount cannot report its own, so they are sent without comparing".into()),
+    }
+}
+
+#[cfg(test)]
+mod auto_send_tests {
+    use super::*;
+    use rustflare_core::MountSiteTime;
+
+    #[test]
+    fn a_mount_that_cannot_report_is_sent_the_site_and_time_and_one_that_reports_only_when_they_differ() {
+        assert!(auto_send_why(None).unwrap().contains("cannot report"));
+        let now = 1_800_000_000.0;
+        let same = MountSiteTime { latitude_deg: Some(30.0), longitude_east_deg: Some(10.0), unix_secs: Some(now as i64), utc_offset_minutes: Some(0) };
+        assert_eq!(auto_send_why(Some(crate::sitetime::compare(same, Some((30.0, 10.0)), now, 0, now as i64))), None);
+        let late = MountSiteTime { unix_secs: Some(now as i64 - 3600), ..same };
+        assert!(auto_send_why(Some(crate::sitetime::compare(late, Some((30.0, 10.0)), now, 0, now as i64))).is_some());
     }
 }
 

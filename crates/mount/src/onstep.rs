@@ -255,6 +255,8 @@ impl<P: Port> Mount for OnStep<P> {
         Ok(Some(MountSiteTime { latitude_deg: lat, longitude_east_deg: lon_west.map(|w| -w), unix_secs: unix, utc_offset_minutes: off.map(|o| -o) }))
     }
 
+    fn can_set_site_time(&self) -> bool { true }
+
     /// `:SG` the offset to add to local time to get UT, `:SC` the local date, `:SL` the local time, `:St` latitude and `:Sg` longitude (west positive).
     fn set_site_time(&mut self, st: &SiteTime) -> Result<()> {
         let off = -st.utc_offset_minutes;

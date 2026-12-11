@@ -108,6 +108,9 @@ pub trait Mount: Send {
     fn read_site_time(&mut self) -> Result<Option<MountSiteTime>> { Ok(None) }
     /// Tells the mount where and when it is (the official app does this on every connect).
     fn set_site_time(&mut self, _st: &SiteTime) -> Result<()> { Err(crate::Error::Unsupported("set site/time".into())) }
+    /// Whether [`Mount::set_site_time`] is implemented: the UI offers "Send site and time" on it, and a mount that takes them but cannot report them
+    /// (`read_site_time` gives `None`, a Sky-Watcher board) is sent them after connecting without comparing.
+    fn can_set_site_time(&self) -> bool { false }
     /// Starts a GoTo slew to equatorial coordinates of date (RA in hours, Dec in degrees). Moves the mount.
     fn goto_equatorial(&mut self, _ra_hours: f64, _dec_deg: f64) -> Result<()> { Err(crate::Error::Unsupported("goto".into())) }
     /// Tells the mount that where it points now is these equatorial coordinates of date (RA hours, Dec degrees): its pointing model is corrected there, so that later

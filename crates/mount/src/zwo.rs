@@ -184,6 +184,8 @@ impl<P: Read + Write + Send> Mount for Zwo<P> {
         Ok(Some(MountSiteTime { latitude_deg: place.0, longitude_east_deg: place.1, unix_secs: Some(unix_secs), utc_offset_minutes: Some(utc_offset_minutes) }))
     }
 
+    fn can_set_site_time(&self) -> bool { true }
+
     /// `:SMGE<lat>&<lon>#` and `:SMTI<MM/DD/YY>&<hh:mm:ss>&<offset>#`, as the official app sends them. Longitude is
     /// west-positive; the UTC offset is sent with the opposite sign (a site at UTC-6 as `+06:00`).
     fn set_site_time(&mut self, st: &SiteTime) -> Result<()> {
