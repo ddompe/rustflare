@@ -13,6 +13,17 @@ const openSim = async (page: Page) => {
   expect((await post(page, '/rotator/sync', { sky: 0 })).ok()).toBe(true)
 }
 const liveBox = async (page: Page) => (await page.locator('.live').boundingBox())!
+// the page settles for a moment after it loads (the first frame, the set-up strip): measure when two reads 300 ms apart agree
+const settledLiveBox = async (page: Page) => {
+  let last = await liveBox(page)
+  for (let i = 0; i < 20; i++) {
+    await page.waitForTimeout(300)
+    const now = await liveBox(page)
+    if (now.width === last.width && now.height === last.height) return now
+    last = now
+  }
+  return last
+}
 
 test.beforeEach(async ({ page }) => { await resetSimulators(page); await post(page, '/rotator/close') })
 test.afterEach(async ({ page }) => { await stopCapture(page); await post(page, '/rotator/close') })
@@ -23,7 +34,7 @@ test('the rail has no Rotator button until one is connected, the Camera tab conn
   await expect(railButton(page)).toHaveCount(0) // absent, not greyed
   await expect(page.getByRole('button', { name: 'Rotator', exact: true })).toHaveCount(0)
   await expect(page.getByRole('img', { name: 'live view' })).toBeVisible() // measured once the picture is there
-  const before = await liveBox(page)
+  const before = await settledLiveBox(page)
   const rail = (await page.locator('.rail').boundingBox())!
 
   await page.getByRole('tab', { name: /^Camera/ }).click()
@@ -35,7 +46,7 @@ test('the rail has no Rotator button until one is connected, the Camera tab conn
 
   // the rail button appears; the rail and the picture did not change size
   await expect(railButton(page)).toBeVisible()
-  const after = await liveBox(page)
+  const after = await settledLiveBox(page)
   expect([after.width, after.height]).toEqual([before.width, before.height])
   expect((await page.locator('.rail').boundingBox())!.width).toBe(rail.width)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
@@ -43,7 +54,7 @@ test('the rail has no Rotator button until one is connected, the Camera tab conn
   // disconnecting takes the button away again
   await page.getByRole('button', { name: 'Disconnect' }).click()
   await expect(railButton(page)).toHaveCount(0)
-  expect((await liveBox(page)).width).toBe(before.width)
+  expect((await settledLiveBox(page)).width).toBe(before.width)
 })
 
 test('the dial card turns the rotator by steps and to an angle, halts it, reverses it and sets the sky angle', async ({ page }) => {
