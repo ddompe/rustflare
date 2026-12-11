@@ -754,7 +754,7 @@ async fn datasheet(State(st): State<AppState>, axum::extract::Path(kind): axum::
     let (live, name, list) = match kind.as_str() {
         "camera" => {
             let Some(c) = &status.camera else { return (StatusCode::NOT_FOUND, Json(json!({ "error": "no camera open" }))).into_response() };
-            (json!({ "model": c.name, "width": c.width, "height": c.height, "bits": c.bits, "pixel_um": status.optics.pixel_size_um }), c.name.clone(), "cameras")
+            (json!({ "model": c.name, "width": c.width, "height": c.height, "bits": (c.bits > 0).then_some(c.bits), "pixel_um": status.optics.pixel_size_um }), c.name.clone(), "cameras")
         }
         "mount" => {
             let Some(m) = &status.mount else { return (StatusCode::NOT_FOUND, Json(json!({ "error": "no mount connected" }))).into_response() };
