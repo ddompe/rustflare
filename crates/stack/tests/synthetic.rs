@@ -631,3 +631,48 @@ fn rank_bench_a_burst_dark_as_a_whole_is_graded_dark_against_its_folder() {
     assert!(g[6].as_ref().unwrap().quality < g[5].as_ref().unwrap().quality && g[5].as_ref().unwrap().quality < g[0].as_ref().unwrap().quality);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ------------------------------------------------------------------------------------------------ mono stays as it was (ADR 0041)
+
+/// FNV-1a over the bit patterns of the pixels: any change to any pixel of a mono stack shows.
+fn fnv(d: &[f32]) -> u64 { d.iter().fold(0xcbf29ce484222325u64, |h, v| (h ^ v.to_bits() as u64).wrapping_mul(0x100000001b3)) }
+
+/// Digest of three configurations of the mono pipeline (multi-point, global with the second pass, global with sigma clipping), one thread
+/// so the float sums have a fixed order.
+fn mono_digest() -> Vec<(u64, f64, f64, usize)> {
+    let dir = std::env::temp_dir().join(format!("rf-stack-golden-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("burst.ser");
+    let (frames, _) = burst(40);
+    write_ser(&path, &frames);
+    let cal = Calibration::default();
+    let base = Options { threads: 1, ..Options::default() };
+    let out = [base.clone(), Options { multipoint: false, ..base.clone() }, Options { multipoint: false, clip: 2.5, keep: 0.5, ..base.clone() }]
+        .iter()
+        .map(|o| {
+            let s = stack_ser(&path, o, &cal).unwrap();
+            (fnv(&s.data), s.report.signal, s.report.shift_rms_px, s.report.kept_frames.iter().sum::<usize>())
+        })
+        .collect();
+    let _ = std::fs::remove_dir_all(&dir);
+    out
+}
+
+#[test]
+fn a_mono_recording_stacks_exactly_as_before_colour_was_added() {
+    let d = mono_digest();
+    println!("MONO_DIGEST {d:?}");
+    // The hashes are those of the code before colour stacking was added, taken on aarch64 (the Pi and a Mac: NEON kernels); another
+    // architecture rounds the vectorised sums differently, so there the numbers must only agree to six digits.
+    let golden: [(u64, f64, f64, usize); 3] = [
+        (236316021746975078, 0.09422064242261215, 1.588427955786159, 180),
+        (6632111851815484574, 0.10125467388189067, 1.722495592780548, 180),
+        (7656769098928054346, 0.08467832325902802, 1.7592281637394918, 370),
+    ];
+    for (got, want) in d.iter().zip(golden) {
+        assert_eq!(got.3, want.3, "the same frames are kept");
+        #[cfg(target_arch = "aarch64")]
+        assert_eq!(got.0, want.0, "the stack changed bit for bit");
+        assert!((got.1 - want.1).abs() <= 1e-6 * want.1.abs().max(1e-9) && (got.2 - want.2).abs() <= 1e-6 * want.2.abs().max(1e-9), "{got:?} vs {want:?}");
+    }
+}
