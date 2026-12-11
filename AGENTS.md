@@ -49,7 +49,7 @@ CI (`.github/workflows/ci.yml`) runs the unit tests, the two real-time eclipse s
 
 - **Frames over 8 MiB need `usbfs_memory_mb` raised:** Linux's default 16 MB of USB transfer memory holds two frames of 8 MiB at most, and the camera SDKs keep two in flight. Above it a Player One Uranus-C Pro delivered nothing and was reset in a loop (2026-12-10). ZWO's libasi rule raises it only for ZWO devices; `packaging/99-rustflare.rules` raises it for Player One and ToupTek ([device trial](docs/project/2026-12-10-device-trial.md)).
 
-- **Sky-Watcher Wave 150i (firmware 3.66, advanced `:X` set):** falling Dec counts tip the telescope east from home, so `DEC_SIGN` is -1 (with +1 every Go to aimed 12 h of hour angle off). 800x runs 2.24 times too fast on either command set and takes about 1.3 s to stop; 400x is right. The value sent is not the cause: GSS sends the same one ([trial report](docs/project/2026-12-10-skywatcher-wave-150i-trial.md)).
+- **Sky-Watcher Wave 150i (firmware 3.66, advanced `:X` set):** falling Dec counts tip the telescope east from home, so `DEC_SIGN` is -1 (with +1 every Go to aimed 12 h of hour angle off). 800x runs 2.24 times too fast on either command set and takes about 1.3 s to stop; 400x is right, so the driver offers the pad up to 400x on that board (mount type 0x45, `top_speed`). The value sent is not the cause: GSS sends the same one ([trial report](docs/project/2026-12-10-skywatcher-wave-150i-trial.md)).
 
 ## Debugging a real system
 

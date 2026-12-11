@@ -27,6 +27,7 @@
 //!
 //! **On the Wave 150i, 800x runs 2.24 times too fast** on either command set (the value sent is twice the 400x one, which is right; GSS sends the
 //! same), and the board then takes about 1.3 s to stop. The cause is in the board, above a rate between 400x and 800x that has not been measured.
+//! So the pad stops at 400x on that board (mount type 0x45, [`top_speed`]); other boards keep 800x.
 
 use crate::ioptron::Port;
 use rustflare_core::{Axis, Error, LinkInfo, Mount, MountState, ParkState, RadPerSec, Result, SiteTime, SlewSpeed, TrackingRate, SIDEREAL_RATE};
@@ -53,6 +54,16 @@ const MIN_ALTITUDE_DEG: f64 = 5.0;
 const SIDEREAL_DAY_S: f64 = 86_164.090_65;
 /// Manual slew speeds offered, as multiples of sidereal. The mount's top speed is not assumed.
 const SPEEDS: [f64; 8] = [1.0, 2.0, 8.0, 16.0, 64.0, 128.0, 400.0, 800.0];
+
+/// The mount type code (the last byte of the `:e1` answer) of the Wave 150i tried on 2026-12-09 and 10.
+const WAVE_150I_TYPE: u8 = 0x45;
+
+/// The fastest pad speed offered for a board, from its `:e1` answer: 400x on the Wave 150i, whose board runs 800x 2.24 times too fast and takes
+/// about 1.3 s to stop (the trial report); 800x elsewhere.
+fn top_speed(version: &str) -> f64 {
+    let code = version.get(4..6).and_then(|c| u8::from_str_radix(c, 16).ok());
+    if code == Some(WAVE_150I_TYPE) { 400.0 } else { 800.0 }
+}
 /// Go to moves shorter than this many counts run in the low speed Go to mode (INDI's EQMod `lowspeedmargin`).
 const LOW_SPEED_MARGIN: u64 = 20_000;
 /// The timer presets of a Go to: the fastest the boards take in high speed mode (INDI's `minperiods`, 6 for the Sky-Watcher boards) and INDI's
@@ -81,6 +92,8 @@ pub struct SkyWatcher<P: Port> {
     device: String,
     /// "Sky-Watcher EQ6" style: the model from the board's version answer.
     model: String,
+    /// The fastest pad speed offered for this board ([`top_speed`]).
+    top: f64,
     /// Counts per revolution of each axis.
     cpr: [f64; 2],
     /// The timer's input clock (counts per second).
@@ -308,7 +321,8 @@ impl<P: Port> SkyWatcher<P> {
             return Err(Error::Mount(format!("the board gave {cpr:?} counts per revolution: more than the 24-bit position counter can hold for half a turn either side of home; this driver cannot point such a mount yet (please report it)")));
         }
         let adv = if takes_advanced(&v) { Some(Self::line_up(&mut port, cpr)?) } else { None };
-        let mut m = SkyWatcher { port, device: device.into(), model, cpr, timer_hz, ratio, ha0_hours: HOME_HA_HOURS, dec0_deg: 90.0, site: None, clock: None, tracking: false, rate: TrackingRate::Sidereal, guide_ra: 0.0, guide_dec: false, pad: [false; 2], adv };
+        let top = top_speed(&v);
+        let mut m = SkyWatcher { port, device: device.into(), model, top, cpr, timer_hz, ratio, ha0_hours: HOME_HA_HOURS, dec0_deg: 90.0, site: None, clock: None, tracking: false, rate: TrackingRate::Sidereal, guide_ra: 0.0, guide_dec: false, pad: [false; 2], adv };
         for ch in [1u8, 2] {
             let s = m.status(ch)?;
             if !s.initialised {
@@ -499,16 +513,21 @@ impl<P: Port> Drop for SkyWatcher<P> {
     }
 }
 
+impl<P: Port> SkyWatcher<P> {
+    /// The pad speeds this board is offered: [`SPEEDS`] up to its [`top_speed`].
+    fn speeds(&self) -> Vec<f64> { SPEEDS.iter().copied().filter(|s| *s <= self.top).collect() }
+}
+
 impl<P: Port> Mount for SkyWatcher<P> {
     fn link(&self) -> Option<LinkInfo> { Some(LinkInfo { kind: "usb", up: true }) }
 
     fn info(&self) -> String { format!("{} on {} ({} command set, beta)", self.model, self.device, if self.adv.is_some() { "advanced" } else { "classic" }) }
 
-    fn slew_speeds(&self) -> Vec<f64> { SPEEDS.to_vec() }
+    fn slew_speeds(&self) -> Vec<f64> { self.speeds() }
 
     fn slewing_speed_supported(&self, speed: RadPerSec) -> bool {
         let m = (speed.0 / SIDEREAL_RATE.0).abs();
-        SPEEDS.iter().any(|s| (m / s - 1.0).abs() <= 0.01)
+        self.speeds().iter().any(|s| (m / s - 1.0).abs() <= 0.01)
     }
 
     /// Both axes' status and counts. Whether the mount tracks is what this driver last asked (the board's status cannot tell a slow pad move from
@@ -623,8 +642,8 @@ impl<P: Port> Mount for SkyWatcher<P> {
             }
             return self.stop_axis(ch);
         }
-        let mult = match speed { SlewSpeed::Max(_) => *SPEEDS.last().unwrap(), SlewSpeed::Specific(s) => (s.0 / SIDEREAL_RATE.0).abs() };
-        if !SPEEDS.iter().any(|s| (mult / s - 1.0).abs() <= 0.01) { return Err(Error::Unsupported("slewing speed".into())); }
+        let mult = match speed { SlewSpeed::Max(_) => self.top, SlewSpeed::Specific(s) => (s.0 / SIDEREAL_RATE.0).abs() };
+        if !self.speeds().iter().any(|s| (mult / s - 1.0).abs() <= 0.01) { return Err(Error::Unsupported("slewing speed".into())); }
         let deg_s = mult * 360.0 / SIDEREAL_DAY_S;
         let counts_sign = if ch == 1 {
             // east is against the tracking direction of the counts
@@ -949,11 +968,16 @@ mod tests {
         // the advanced position reading, scaled and shifted, gives the classic counts
         m.port.replies = format!("={}\r", hex32((5_000 + 123_456) * 4)).bytes().collect();
         assert_eq!(m.counts(1).unwrap(), 5_000);
-        // 800x east: one velocity command, against the tracking, no high speed mode and no :g
+        // the pad stops at 400x on this board (800x runs 2.24 times too fast on it): 800x is neither offered nor taken, and nothing is sent
+        assert_eq!(m.slew_speeds().last(), Some(&400.0));
+        assert!(!m.slewing_speed_supported(RadPerSec(800.0 * SIDEREAL_RATE.0)));
         m.port.written.clear();
+        assert!(m.slew(Axis::Primary, SlewSpeed::Specific(RadPerSec(800.0 * SIDEREAL_RATE.0))).is_err());
+        assert_eq!(m.port.written, "");
+        // 400x east: one velocity command, against the tracking, no high speed mode and no :g
         m.port.replies = "=\r".bytes().collect();
-        m.slew(Axis::Primary, SlewSpeed::Specific(RadPerSec(800.0 * SIDEREAL_RATE.0))).unwrap();
-        let v = (800.0 * 360.0 / SIDEREAL_DAY_S * 1024.0 * 3_878_400.0 / 360.0_f64).round() as i64 * 4;
+        m.slew(Axis::Primary, SlewSpeed::Specific(RadPerSec(400.0 * SIDEREAL_RATE.0))).unwrap();
+        let v = (400.0 * 360.0 / SIDEREAL_DAY_S * 1024.0 * 3_878_400.0 / 360.0_f64).round() as i64 * 4;
         assert_eq!(m.port.written, format!(":X102{}\r", hex64(-v)));
         assert!(hex64(-v).starts_with("FFFFFFFF"), "{}", hex64(-v));
         // release with tracking off: the advanced stop, waited for

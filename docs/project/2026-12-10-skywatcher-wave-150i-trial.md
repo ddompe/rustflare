@@ -59,7 +59,7 @@ The velocity sent for 800x is exactly twice the 400x one, and the board runs it 
 
 ## Open
 
-- **The 800x excess.** Find where it starts, with pad speeds between 400x and 800x. Then cap the pad at the highest right speed for this board, or scale the value sent.
+- **The 800x excess.** Since 2026-12-11 the pad stops at 400x on this board (mount type `45`), as the project asked: 800x is no longer offered. Still open: where the excess starts, with speeds between 400x and 800x, which would let the pad go up to the highest right speed.
 - **The RA lag after a Go to.** The last refinement comes 8 s before the tracking starts, which leaves RA 2 arcmin behind. The driver could aim where the target will be on arrival, or start tracking sooner.
 - **N at the pole.** A press takes its direction when it starts, so a press that starts at the pole carries on through it. Should N stop at the pole instead?
 - **Not yet tried:** the classic set on a real board (the owner will try an HEQ5), guide pulses, Sync, a loaded mount, and a night sky.
