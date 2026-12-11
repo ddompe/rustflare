@@ -1192,8 +1192,6 @@ progress.buf { height: .5rem; }
 
 /* plate solving: a button and a card on the picture, outside the panels */
 .solve-card { position: absolute; right: .5rem; bottom: .5rem; z-index: 7; width: min(26rem, calc(100% - 1rem)); max-height: calc(100% - 1rem); overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem; box-shadow: 0 8px 28px #000a; }
-.solve-head { display: flex; align-items: center; justify-content: space-between; }
-.solve-card { padding-top: 0; } .solve-head { position: sticky; top: 0; z-index: 1; background: var(--surface); padding: .5rem 0; } .solve-x { min-height: 44px; padding: 0 .9rem; flex: none; }
 .sub-h { margin: .6rem 0 .25rem; font-size: .8rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .solve-fail { color: var(--bad); font-weight: 600; margin: .5rem 0; }
 .solve-result p { margin: .3rem 0; }
@@ -1210,7 +1208,6 @@ progress.buf { height: .5rem; }
 .longexp { margin: .5rem 0; }
 
 /* cards and chips on the picture: the slew pad (left) and the Go to card (right, where the plate solve card is) */
-.solve-card.pcard-left { right: auto; left: .5rem; width: min(17rem, calc(100% - 1rem)); }
 .pcard-left .pad { max-width: 100%; gap: .35rem; }
 .pcard-left .pad > * { min-height: 48px; }
 .pcard-left .pad-foot { margin: .5rem 0 .1rem; max-width: 100%; }
@@ -1245,7 +1242,7 @@ button.rec-stop { cursor: pointer; }
 .mode-seg button { min-height: 44px; }
 .rec-stop { width: 48px; height: 48px; min-height: 48px; }
 .rec-stop .rec-glyph { width: 44px; height: 44px; }
-@media (max-height: 460px) { .pcard-left .pad > * { min-height: 38px; } .pcard-left .pad-foot { margin: .3rem 0 0; } .pcard-left .pad-foot select { min-height: 38px; } .pcard-left .hint-text { display: none; } .solve-head { padding: .2rem 0; } .solve-x { min-height: 38px; } }
+@media (max-height: 460px) { .pcard-left .pad > * { min-height: 38px; } .pcard-left .pad-foot { margin: .3rem 0 0; } .pcard-left .pad-foot select { min-height: 38px; } .pcard-left .hint-text { display: none; } }
 .quick-rec .qr-main { font-size: .85rem; line-height: 1.1; }
 .quick-rec .qr-keep { font-size: .72rem; line-height: 1.1; }
 .quick-rec .muted { margin-left: .2rem; }
@@ -1272,23 +1269,29 @@ button.rec-stop { cursor: pointer; }
 .rail-note { position: absolute; left: calc(100% + .4rem); top: 0; width: 13rem; z-index: 9; padding: .5rem .6rem; background: var(--surface); border: 1.5px solid var(--control-line); border-radius: var(--radius); font-size: .85rem; box-shadow: 0 8px 24px #0009; }
 .stage { position: absolute; inset: 0; pointer-events: none; z-index: 7; }
 .stage > * { pointer-events: auto; }
-.stage .solve-card { position: absolute; max-height: calc(100% - .5rem); }
-.stage .solve-card.pcard-left { left: .25rem; right: auto; bottom: .25rem; }
-.stage .solve-card.pcard-right { right: .25rem; bottom: .25rem; }
-.solve-head { cursor: grab; touch-action: none; gap: .4rem; } .solve-head:active { cursor: grabbing; }
-.solve-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.grip { color: var(--muted); letter-spacing: -.15em; font-size: .9rem; }
-.solve-fold { min-width: 40px; min-height: 40px; padding: 0; flex: none; }
 .solve-stop { min-height: 40px; padding: 0 .7rem; flex: none; }
-.solve-card.collapsed { width: auto; max-width: calc(100% - .5rem); padding-bottom: 0; }
-.solve-card.compact { padding: 0 .5rem .5rem; width: min(15rem, calc(100% - .5rem)); }
-.solve-card.compact.pcard-right { width: min(18rem, calc(100% - .5rem)); }
+/* a card floats over the whole page (ADR 0046): a fixed layer in front of the stage and the panels, behind the dialogs and the tour. PictureCard sets left, top,
+   --card-max-h (the room it has) and --card-max-w. The 40 px strip at its left edge holds Close and the title and is the drag handle; the content scrolls inside. */
+.card-layer { position: fixed; inset: 0; z-index: 25; pointer-events: none; }
+.card-layer > * { pointer-events: auto; }
+.card-layer .solve-card { position: fixed; display: flex; flex-direction: row; align-items: stretch; padding: 0; overflow: hidden; z-index: auto; right: auto; bottom: auto; width: min(calc(17rem + 40px), var(--card-max-w, 100vw)); max-height: var(--card-max-h, 100dvh); }
+.card-layer .solve-card.pcard-right { width: min(calc(18.5rem + 40px), var(--card-max-w, 100vw)); }
+.card-layer .solve-card[hidden] { display: none; }
+.card-strip { flex: none; width: 40px; display: flex; flex-direction: column; align-items: stretch; border-right: 1px solid var(--line-soft); touch-action: none; cursor: grab; -webkit-user-select: none; user-select: none; }
+.card-strip:active { cursor: grabbing; }
+.card-x { flex: none; width: 40px; height: 40px; min-height: 40px; min-width: 40px; padding: 0; border: 0; border-radius: var(--radius) 0 0 0; background: none; font-size: 1.1rem; line-height: 1; cursor: pointer; }
+.card-x:hover { background: var(--raised); }
+.card-handle { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: .35rem; padding: .3rem 0 .5rem; outline-offset: -3px; overflow: hidden; }
+.card-handle:focus-visible { outline: 3px solid var(--accent); }
+.card-handle b { min-height: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; writing-mode: vertical-rl; transform: rotate(180deg); font-size: .95rem; letter-spacing: .02em; }
+.grip { color: var(--muted); font-size: .8rem; line-height: .6; letter-spacing: -.15em; writing-mode: vertical-rl; }
+.card-body { flex: 1; min-width: 0; padding: .5rem .6rem .6rem; overflow-y: auto; overscroll-behavior: contain; max-height: var(--card-max-h, 100dvh); }
+.solve-card.compact .card-body { padding: .3rem .5rem .4rem; }
 .solve-card.compact .hint-text:not(.gate-why) { display: none; }
 .solve-card.compact .pad > * { min-height: 44px; }
 .solve-card.compact .pad { gap: .3rem; }
 .solve-card.compact .pad-foot { margin: .35rem 0 0; }
 .solve-card.compact .goto-rows { margin: .2rem 0 .4rem; font-size: .85rem; }
-.solve-card.compact .solve-head { padding: .25rem 0; }
 .focus-pos { display: block; margin: .3rem 0; }
 /* The rotator card: a dial beside the angle, six step buttons, a Go to row. Compact (a phone) shrinks the dial and keeps every touch target 44 px high. */
 .rot-top { display: flex; align-items: center; gap: .6rem; margin: .3rem 0; }
@@ -1304,7 +1307,8 @@ button.rec-stop { cursor: pointer; }
 .rot-sub { font-size: .8rem; }
 .rot-steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: .25rem; margin: .4rem 0; }
 .rot-steps button { min-height: 44px; padding: 0; font-variant-numeric: tabular-nums; }
-.rot-go { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .25rem .4rem; align-items: end; margin: .4rem 0; }
+.rot-go { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem .4rem; align-items: end; margin: .4rem 0; }
+.rot-go input { grid-column: 1 / -1; }
 .rot-go label { grid-column: 1 / -1; color: var(--muted); font-size: .85rem; font-weight: 600; }
 .rot-go input, .rot-sync input { min-width: 0; width: 100%; min-height: 44px; }
 .rot-go button { min-height: 44px; }
@@ -1321,13 +1325,13 @@ button.rec-stop { cursor: pointer; }
 
 /* the stage: widgets and cards share one transparency (--hud-a, set on the stage) */
 .stage > .hud-layer { pointer-events: none; }
-.stage .solve-card { background: color-mix(in srgb, var(--surface) calc(var(--hud-a, .85) * 100%), transparent); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
-.stage .tools-sheet, .stage .tools-sheet[role] { position: static; width: auto; max-width: none; max-height: none; padding: 0; border: 0; box-shadow: none; background: none; overflow: visible; }
-.stage .tools-card-grid { display: block; }
+:is(.stage, .card-layer) .solve-card { background: color-mix(in srgb, var(--surface) calc(var(--hud-a, .85) * 100%), transparent); -webkit-backdrop-filter: blur(5px); backdrop-filter: blur(5px); }
+:is(.stage, .card-layer) .tools-sheet, :is(.stage, .card-layer) .tools-sheet[role] { position: static; width: auto; max-width: none; max-height: none; padding: 0; border: 0; box-shadow: none; background: none; overflow: visible; }
+:is(.stage, .card-layer) .tools-card-grid { display: block; }
 .exp-progress-body { display: grid; gap: .25rem; min-width: 11rem; }
-.stage .solve-card .tools-sheet { grid-template-columns: 1fr 1fr; }
-.stage .solve-card .ctl { margin-top: .5rem; }
-.stage .hud-menu-body .hud-toggles { margin-bottom: .4rem; }
+:is(.stage, .card-layer) .solve-card .tools-sheet { grid-template-columns: 1fr 1fr; }
+:is(.stage, .card-layer) .solve-card .ctl { margin-top: .5rem; }
+:is(.stage, .card-layer) .hud-menu-body .hud-toggles { margin-bottom: .4rem; }
 .solve-card.compact .tools-sheet { gap: .25rem; }
 
 /* Hide controls: the tab panel is gone, so the cards and widgets float over the whole screen above the status line (the rail keeps its column) */
