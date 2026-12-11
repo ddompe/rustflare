@@ -1,0 +1,70 @@
+# 0043. Bundle ZWO's SDK libraries in the package
+
+- Status: Accepted (loader, package and fetch tooling tested without hardware; the ASI462MM ran with SDK 1.42 on a Pi 5 on 2026-12-11)
+- Date: 2026-12-11
+
+## Context
+
+ZWO's camera library (`libASICamera2`) came from the distribution's `libasi` package: in Debian *non-free* and Ubuntu *multiverse*,
+off by default, so a new user of an x86-64 computer had to find the section, enable it and install the package by hand (a source of
+install pain, [ADR 0014](0014-zwo-asi-cameras.md)). Worse, the distribution's copy is old: `libasi` 1.27 (December 2022) **does not know the
+ASI462MM** (USB `03c3:462c`): its `libASICamera2` lists the USB device and skips it, 0 cameras. ZWO's current SDK 1.42 lists 1 camera and the
+camera runs in the app (8-bit, 64 fps full frame, 127 fps half region, 143 fps quarter region at 7 ms on a Pi 5, USB 3).
+
+## Decision
+
+- The `.deb` ships ZWO's libraries, **arm64 and amd64 only**: `libASICamera2.so` (SDK 1.42), `libEFWFilter.so` (1.8.6), `libEAFFocuser.so` (1.8.5), unmodified,
+  in `/opt/rustflare/lib/`: a private folder, not in the system library path, no `ldconfig`, so they never clash with a distribution's
+  `libasi`. ZWO's licence (MIT, "Copyright (c) 2015, ZWO Company"; the three SDKs carry the identical text) allows redistribution if the notice
+  is kept: it is installed as `/usr/share/doc/rustflare/LICENSE-ZWO-SDK.txt`.
+- Only what the app uses: no static libraries, no other CPU architectures, no macOS builds, and not the Bluetooth helpers (`libsdbus-c++`,
+  `libWrapperSdbus`) that ZWO's x64 EAF folder adds (the app drives the EAF over USB).
+- **Search order** (`rustflare_core::vendorlib`, used by the ASI, EFW and EAF loaders): the environment override (`RUSTFLARE_ASI_LIB`,
+  `RUSTFLARE_EFW_LIB`, `RUSTFLARE_EAF_LIB`: a full path, always first), then the bundled copy (`lib/` next to the running binary, then the
+  fixed `/opt/rustflare/lib`), then the plain names left to the system loader. A build without the files (a developer build, another
+  architecture) falls through to the system and, failing that, says to install `libasi`. The log and `rustflare-server --diag-cameras` say which
+  file was loaded, its version and whether it is the bundled copy.
+- The package depends on `libusb-1.0-0`, `libudev1`, `libstdc++6` and `libgcc-s1` (what the libraries need, found with `readelf`/`objdump -p`);
+  `libasi` is no longer *Recommends*, and the postinst no longer prints the multiverse/non-free steps. The udev rules and the usbfs setting stay.
+- The EFW declarations in `crates/filterwheel/src/efw.rs` were compared with the vendored `EFW_filter.h` (`struct EFW_INFO {int ID; char Name[64]; int slotNum;}`
+  and the function signatures): they match.
+
+## Where the binaries live: a release, not the repository
+
+The libraries are about 11 MB in all. They are **not committed** (not to Git, not to Git LFS: its free bandwidth would be used up by about twelve
+checkouts per CI run). The repository keeps the licence texts, the headers and `vendor/sdk-manifest.json`: per file the vendor, SDK version,
+architecture, installed name, asset name, size, sha256, source (where the vendor publishes it) and licence. The files are assets of ONE GitHub
+pre-release of `ddompe/rustflare` named in the manifest (`release_tag`, now `vendor-sdks-2026-12`; one asset per library and architecture, such as
+`zwo-arm64-libASICamera2.so`).
+
+- `scripts/fetch-vendor-sdks.sh [--arch arm64|amd64|all]` downloads the assets (curl, or `gh` as a fallback; a public repository needs no login)
+  into `vendor/.cache/<tag>/<arch>/`, verifies every sha256 and fails loudly on a mismatch (exit 1); exit 3 means the release or an asset does not
+  exist. It skips what is already verified. `RUSTFLARE_VENDOR_DIR` takes the assets from a local folder instead.
+- `scripts/build-deb.sh` calls it and stages the files for `cargo deb`. CI caches `vendor/.cache` keyed on the manifest's hash.
+- **Opt-out for a pull request only.** While the release does not exist (the pull request that adds it), the package jobs set
+  `RUSTFLARE_VENDOR_OPTIONAL=1` on `pull_request` events: the package is then built without the libraries (with a `NOT-BUNDLED.txt` in the folder), the checks
+  that need the libraries are skipped with a CI warning, and everything else runs. On `main` and on tags the flag is not set: a missing or damaged
+  vendor file fails the build. Once the release exists the opt-out is never taken.
+- **Updating:** download the vendors' SDKs, run `scripts/update-vendor-sdks.sh --asi ... --efw ... --eaf ... [--poa-fw ...]` (it picks out the
+  arm64 and amd64 libraries, rewrites the manifest and the licence/headers, collects the assets and **prints** the `gh release create vendor-sdks-YYYY-MM ...`
+  command; it uploads nothing). The owner reviews the diff, runs the command, and the pull request that carries the new manifest builds against the new release.
+  Then update the version table in `vendor/zwo/README.md` and `docs/reference/hardware.md`, and compare the declarations in the drivers with the headers in `vendor/zwo/include/`.
+
+## Other vendors (checked 2026-12-11)
+
+- **Player One** (camera SDK 3.11.0, filter wheel SDK 1.2.3): both `license.txt` say "You can use our company's products and this SDK to develop any
+  products without any restrictions" and "The above copyright notice and this permission notice shall be included in all copies": redistribution is
+  allowed. The camera library already ships in the package through the `playerone-sdk-sys` crate (SDK 3.7.0, [ADR 0006](0006-playerone-via-vendor-sdk.md));
+  moving it to the manifest and to 3.11.0 is a separate step. The filter wheel library (`libPlayerOnePW` 1.2.3, arm64 and amd64, 140 KB) is in the manifest
+  (`"packaged": false`) for a future driver, not installed.
+- **ToupTek** (`toupcamsdk`): the SDK has **no licence or terms text** (no `license` file, none in the header or the manual), and the library is 50 to 68 MB
+  per architecture. Without a grant we do not redistribute it: the missing-library message says what to install (INDI's `libtoupcam` package, or
+  ToupTek's SDK with `RUSTFLARE_TOUPCAM_LIB` set to its `libtoupcam.so`). If ToupTek answers in writing that redistribution is allowed it can join the manifest.
+
+## Consequences
+
+- No install step for ZWO cameras, the EFW or the EAF on a Pi or an x86-64 computer; cameras newer than the distribution's `libasi` work.
+- The package grows by about 11 MB (about 4 MB compressed). ZWO's libraries are closed source; we ship the files byte for byte.
+- A computer with another architecture gets no ZWO libraries; the app says so and points to `libasi`.
+- The EFW and EAF libraries are newer (1.8.6, 1.8.5) than the distribution's: a check on the real wheel and focuser is on the hardware checklist.
+- A real release must exist before a tag can be built (`release.yml` does not set the opt-out).

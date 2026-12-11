@@ -85,6 +85,9 @@ export interface Status {
   last_flip?: unknown
   guide_params?: { window_s: number; deadband_px: number; gain: number; speed: number; fast_speed: number; fast_above_px: number; pause_while_recording?: boolean }
   coronagraph?: { enabled: boolean; scale: number }
+  /** The filter wheel, when one is open. Slots count from 0; the screen shows them from 1. */
+  filter_wheel?: { driver: string; id: string; name: string; identity: string | null; slots: number; slot_choices: number[]; position: number | null; target: number | null; moving: boolean; stuck: boolean; filters: string[]; filter: string | null } | null
+  flat_cover?: { driver: string; id: string; name: string; cap: 'closed' | 'open' | 'moving' | 'stuck' | 'unknown'; target_open: boolean | null; has_light: boolean; light_on: boolean; brightness: number | null; brightness_max: number } | null
   /** The focuser, when one is open. */
   focuser?: { driver: string; id: string; name: string; firmware: string | null; position: number; target: number | null; moving: boolean; hand_control: boolean; temperature_c: number | null; max_step: number; hardware_max_step: number; backlash: number; reverse: boolean; beep: boolean; setup: string | null; setup_position: number | null; autofocus: Autofocus | null } | null
   focus?: { enabled: boolean; live: number | null; lucky: number | null; lucky_err: number | null; best: number | null; best_err: number | null; best_age_s: number | null; history: [number, number, number][]; note: string | null }
@@ -114,6 +117,8 @@ export interface Status {
   notices?: Notice[]
   /** USB trouble that was seen (never predicted): absent until a camera drop or a lost drive happened. */
   usb_trouble?: UsbTrouble | null
+  /** The camera opened but gave no picture several times in a row, so the app stopped reconnecting it; absent until then, cleared by opening the camera again by hand. */
+  camera_gave_up?: { last_error: string; tries: number; at: number } | null
   /** A camera on the USB bus that cannot be used because the maker's library is missing or would not load, with what to do. */
   camera_sdk?: { driver: string; vendor: string; product: string; kind: 'missing' | 'cannot_load'; text: string; detail: string }[]
   error: string | null

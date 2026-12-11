@@ -43,6 +43,76 @@
  },
  {
   "method": "GET",
+  "path": "/api/filter-wheels",
+  "tag": "read",
+  "summary": "Lists the filter wheels found (a ToupTek EFW, the simulator).",
+  "description": "Lists the filter wheels found (a ToupTek EFW, the simulator)."
+ },
+ {
+  "method": "POST",
+  "path": "/api/filter-wheel/open",
+  "tag": "session",
+  "summary": "Connects a filter wheel: {driver, id}.",
+  "description": "Connects a filter wheel: {driver, id}. A ToupTek EFW is reset when it connects (it turns to find its reference)."
+ },
+ {
+  "method": "POST",
+  "path": "/api/filter-wheel/close",
+  "tag": "session",
+  "summary": "Disconnects the filter wheel.",
+  "description": "Disconnects the filter wheel."
+ },
+ {
+  "method": "POST",
+  "path": "/api/filter-wheel/select",
+  "tag": "moves",
+  "summary": "Turns the filter wheel to a slot {slot} (from 0) or to a filter by name {name}; refused while a recording runs.",
+  "description": "Turns the filter wheel to a slot `{\"slot\"}` (from 0) or to the filter of that name `{\"name\"}` (case ignored); it returns at once and `status.filter_wheel` follows the turn. Refused while a recording runs."
+ },
+ {
+  "method": "PUT",
+  "path": "/api/filter-wheel/settings",
+  "tag": "settings",
+  "summary": "Filter names by slot {names} and the slot count {slots} of a wheel that takes it.",
+  "description": "Filter names by slot `{\"names\": [\"L\", \"R\", ...]}` (from slot 0; up to 16 names of 24 characters) and, for a wheel that cannot tell, its slot count `{\"slots\"}` (a ToupTek EFW: 5, 7 or 8). Saved in the settings file."
+ },
+ {
+  "method": "GET",
+  "path": "/api/flat-covers",
+  "tag": "read",
+  "summary": "Lists the flat covers found (a Gemini flip-flat, the simulator).",
+  "description": "Lists the flat covers found: the serial ports that could be a Gemini flip-flat (every CH340 port, by its place on the bus when two share a name; only connecting tells which is one) and the simulator. Nothing is opened."
+ },
+ {
+  "method": "POST",
+  "path": "/api/flat-cover/connect",
+  "tag": "session",
+  "summary": "Connects a flat cover: {driver, id}.",
+  "description": "Connects a flat cover `{\"driver\", \"id\"}`. Opening a Gemini's serial port restarts its board (it beeps); the driver then only asks what it is and its state. The cap does not move."
+ },
+ {
+  "method": "POST",
+  "path": "/api/flat-cover/disconnect",
+  "tag": "session",
+  "summary": "Disconnects the flat cover.",
+  "description": "Disconnects the flat cover; it is not reconnected by itself after this."
+ },
+ {
+  "method": "POST",
+  "path": "/api/flat-cover/cap",
+  "tag": "moves",
+  "summary": "Opens {open: true} or closes {open: false} the flat cover's cap; refused while a recording runs.",
+  "description": "Opens `{\"open\": true}` or closes `{\"open\": false}` the flat cover's cap; it returns at once and `status.flat_cover.cap` follows the move (`moving`, then `open` or `closed`; `stuck` when the device gave up). Refused while a recording runs."
+ },
+ {
+  "method": "POST",
+  "path": "/api/flat-cover/light",
+  "tag": "session",
+  "summary": "The flat light {on} and/or its brightness {brightness}; refused while a recording runs.",
+  "description": "Switches the flat light `{\"on\": true|false}` and/or sets its brightness `{\"brightness\"}` (0 to `status.flat_cover.brightness_max`, 255 on a Gemini). Refused while a recording runs and on a cover without a light."
+ },
+ {
+  "method": "GET",
   "path": "/api/focusers",
   "tag": "read",
   "summary": "Lists the focusers found (a ZWO EAF, the Gemini focuser, the simulator).",
@@ -410,21 +480,21 @@
   "path": "/api/capture/sequence",
   "tag": "session",
   "summary": "Capture: sequence",
-  "description": "Capture: sequence. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"format\"?}` (`format`: `ser` or `png`; at least one limit)"
+  "description": "Capture: sequence. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"format\"?,\"filter\"?}` (`format`: `ser` or `png`; at least one limit; `filter`: a filter of the open wheel, turned to and read back before the first frame)"
  },
  {
   "method": "POST",
   "path": "/api/capture/bursts",
   "tag": "session",
   "summary": "Capture: bursts",
-  "description": "Capture: bursts. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"interval_s\",\"bursts\"?,\"format\"?}`: a burst every `interval_s` (start to start); `bursts` omitted = until stopped"
+  "description": "Capture: bursts. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"interval_s\",\"bursts\"?,\"format\"?,\"filter\"?}`: a burst every `interval_s` (start to start); `bursts` omitted = until stopped"
  },
  {
   "method": "POST",
   "path": "/api/capture/lanes",
   "tag": "session",
   "summary": "Capture: lanes",
-  "description": "Capture: lanes. Body: `{\"name\"?,\"kind\"?:\"hdr\"|\"prominence\",\"cycle_interval_s\"?,\"cycles\"?,\"format\"?,\"on_full\"?,\"home_when_done\"?,\"lanes\":[{\"name\",\"exposure_us\",\"gain\"?,\"frames\"?,\"seconds\"?,\"mask_disc\"?}]}`: HDR or prominence lanes, see [Capture formats](capture-formats.md#hdr-bracketing-lanes). `mask_disc` saves the disc position with every frame of that lane (the frames stay raw)"
+  "description": "Capture: lanes. Body: `{\"name\"?,\"kind\"?:\"hdr\"|\"prominence\",\"cycle_interval_s\"?,\"cycles\"?,\"format\"?,\"on_full\"?,\"home_when_done\"?,\"lanes\":[{\"name\",\"exposure_us\",\"gain\"?,\"frames\"?,\"seconds\"?,\"mask_disc\"?,\"filter\"?}]}`: HDR or prominence lanes, see [Capture formats](capture-formats.md#hdr-bracketing-lanes). `mask_disc` saves the disc position with every frame of that lane (the frames stay raw)"
  },
  {
   "method": "PUT",

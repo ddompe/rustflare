@@ -70,6 +70,9 @@ pub fn cards(s: &Source) -> Vec<Extra> {
         if let Some(s) = &k.setup {
             c.push(text("SETUP", s, "optical setup"));
         }
+        if let Some(f) = &k.filter {
+            c.push(text("FILTER", f, "the filter in the light path (a flat belongs to its filter)"));
+        }
     }
     if let Some(f) = s.flat_for {
         c.push(text("FLATFOR", f, "a flat dark: the flat this dark belongs to"));
@@ -314,7 +317,7 @@ mod tests {
     }
 
     fn key() -> CalKey {
-        CalKey { camera: "Test Cam".into(), roi: Some([0, 0, 8, 6]), exposure_us: Some(5000.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(10.0), setup: Some("scope".into()), binning: Some(1) }
+        CalKey { camera: "Test Cam".into(), roi: Some([0, 0, 8, 6]), exposure_us: Some(5000.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(10.0), setup: Some("scope".into()), binning: Some(1), filter: None }
     }
 
     /// A library entry: `n` frames of 8x6 in `calibration/cam/<sub>/<name>.ser` with a note.

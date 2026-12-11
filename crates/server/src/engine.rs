@@ -23,6 +23,8 @@ use tokio::sync::{oneshot, watch};
 pub type Reply = Result<Value, String>;
 
 mod solve;
+mod wheel;
+mod cover;
 
 /// What to reconnect at startup. Saved in the settings file under `startup`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -32,10 +34,15 @@ pub struct Startup {
     pub camera: Option<(String, String)>,         // (driver, id)
     pub mount: Option<(String, Option<String>)>,  // (driver, serial device)
     pub focuser: Option<(String, String)>,        // (driver, id)
+    pub filter_wheel: Option<(String, String)>,   // (driver, id)
+    /// The identity (serial number) of that wheel, when it has one: the id the SDK gives changes when the wheel is plugged in again (a ZWO
+    /// EFW was 0, then 1), so the wheel is found again by this (`engine/wheel.rs`, `find_wheel`).
+    pub filter_wheel_identity: Option<String>,
+    pub flat_cover: Option<(String, String)>,     // (driver, id)
 }
 
 impl Default for Startup {
-    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None } }
+    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None, filter_wheel: None, filter_wheel_identity: None, flat_cover: None } }
 }
 
 /// Observer site, saved in the settings file under `site`. Longitude is east-positive.
@@ -48,7 +55,7 @@ pub struct Site {
 /// What was recording, to start it again after an automatic meridian flip paused it.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ResumeSpec {
-    Bursts { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, interval_s: Option<f64>, bursts: Option<u32>, format: Option<String>, on_full: Option<String>, home_when_done: bool },
+    Bursts { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, interval_s: Option<f64>, bursts: Option<u32>, format: Option<String>, on_full: Option<String>, home_when_done: bool, #[serde(default)] filter: Option<String> },
     Lanes { name: Option<String>, kind: Option<String>, cycle_interval_s: Option<f64>, lanes: Vec<LaneSpec>, cycles: Option<u32>, format: Option<String>, on_full: Option<String>, home_when_done: bool },
 }
 
@@ -97,6 +104,8 @@ struct FlipState {
 }
 
 /// The target out of view this long after the slew and the flip stops waiting for it.
+/// A camera that opened and failed without one picture this many times in a row is not reconnected any more (issue #329).
+const MAX_EMPTY_OPENS: u32 = 3;
 const FLIP_NOT_IN_VIEW_S: u64 = 20;
 /// An automatic flip that did not turn the mount over tries again this much later, up to `FLIP_ATTEMPTS` times in all.
 const FLIP_RETRY_S: u64 = 120;
@@ -162,6 +171,20 @@ impl Default for OpticsSettings {
 
 pub enum Command {
     ListCameras,
+    ListFilterWheels,
+    OpenFilterWheel { driver: String, id: String },
+    CloseFilterWheel,
+    /// Turn the filter wheel to a slot (from 0) or to the filter of that name.
+    FilterWheelSelect { slot: Option<u32>, name: Option<String> },
+    /// Filter names by slot and, for a wheel that takes it, its slot count.
+    FilterWheelSettings { names: Option<Vec<String>>, slots: Option<u32> },
+    ListFlatCovers,
+    OpenFlatCover { driver: String, id: String },
+    CloseFlatCover,
+    /// Open (`true`) or close the flat cover's cap.
+    FlatCoverCap { open: bool },
+    /// The flat light on or off, and/or its brightness.
+    FlatCoverLight { on: Option<bool>, brightness: Option<u32> },
     ListFocusers,
     OpenFocuser { driver: String, id: String },
     CloseFocuser,
@@ -230,6 +253,8 @@ pub enum Command {
     /// Test hook, simulator only: what the simulated mount holds as its site and clock.
     /// Test hook, simulated camera only: the camera drops as if unplugged.
     SimCameraDrop,
+    /// Test hook (no route): while on, the engine does not read frames from the simulated camera, so it opens and gives no picture.
+    SimCameraSilent { on: bool },
     /// Resume an interrupted sequence by itself: the switch and the window (minutes) a plan may wait (issue #299).
     SetSequenceResume { enabled: Option<bool>, window_min: Option<u32> },
     /// Cancels a resume that is pending ("Resuming in N s"): the plan is forgotten.
@@ -303,7 +328,7 @@ pub enum Command {
     /// `frames` / `seconds`: when a burst ends. `interval_s`: start-to-start spacing. `bursts`: None = until stopped.
     /// HDR bracketing: cycle through lanes (own exposure, own directory); `cycles` None = until stopped.
     CaptureLanes { name: Option<String>, kind: Option<String>, cycle_interval_s: Option<f64>, lanes: Vec<LaneSpec>, cycles: Option<u32>, format: Option<String>, on_full: Option<String>, home_when_done: bool },
-    CaptureBursts { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, interval_s: Option<f64>, bursts: Option<u32>, format: Option<String>, on_full: Option<String>, home_when_done: bool },
+    CaptureBursts { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, interval_s: Option<f64>, bursts: Option<u32>, format: Option<String>, on_full: Option<String>, home_when_done: bool, filter: Option<String> },
     SetBuffer { mb: u64 },
     SetAfterBurst { patch: Value },
     /// Write recordings with O_DIRECT (skipping the page cache) instead of through it; see `rustflare_capture::set_direct_io`.
@@ -383,6 +408,10 @@ pub struct LaneSpec {
     /// Coronagraph: black out the Sun's disc in the recorded frames of this lane (otherwise frames are raw).
     #[serde(default)]
     pub mask_disc: bool,
+    /// The filter of this lane (its name on the filter wheel): the wheel turns to it before the lane's first frame, and only when it is not there
+    /// already. `None`: the wheel is left where it is (ADR 0042).
+    #[serde(default)]
+    pub filter: Option<String>,
 }
 
 /// Lane cycling state of a capture job: lanes are visited in order, each burst goes to the next lane.
@@ -433,6 +462,16 @@ struct CaptureJob {
     burst_time_sum: f64,
     /// This run carries on an earlier one (`camera_drop`, `restart`, `pause`) and the gap before it: written into each burst's note.
     resumed: Option<(&'static str, f64)>,
+    /// The filter of a burst or sequence recording (a lane has its own in its spec); the wheel is turned to it before every burst.
+    filter: Option<String>,
+    /// Since when the next burst has been waiting for the filter wheel to arrive (`None`: it is not turning for this recording), and the
+    /// seconds the last turn took (written into the burst's note; the burst's own timing starts after it).
+    turn_began: Option<Instant>,
+    turn_s: Option<f64>,
+    /// Since when the next burst has been waiting for a wheel that is not connected.
+    wheel_wait: Option<Instant>,
+    /// Frames to throw away after a turn (the ones that were exposed while the wheel moved), like a lane's `skip` after an exposure change.
+    turn_skip: u32,
 }
 
 enum FlatPhase {
@@ -697,6 +736,15 @@ pub struct Engine {
     drivers: Vec<Box<dyn CameraDriver>>,
     focuser_drivers: Vec<Box<dyn rustflare_core::FocuserDriver>>,
     focuser: Option<OpenFocuser>,
+    wheel_drivers: Vec<Box<dyn rustflare_core::FilterWheelDriver>>,
+    wheel: Option<wheel::OpenWheel>,
+    wheel_settings: wheel::WheelSettings,
+    last_wheel_poll: Instant,
+    last_wheel_try: Instant,
+    cover_drivers: Vec<Box<dyn rustflare_core::FlatCoverDriver>>,
+    cover: Option<cover::OpenCover>,
+    last_cover_poll: Instant,
+    last_cover_try: Instant,
     occluder: crate::occluder::OccluderModel,
     last_focuser_poll: Instant,
     /// The detector's latest location of the target: when, whether it was a partial disc, its radius, and whether the occluder model has counted it yet.
@@ -998,6 +1046,12 @@ pub struct Engine {
     drive_link: Option<(Instant, Option<u32>)>,
     /// USB trouble seen (unix seconds, `camera` or `drive`): the status carries the counts, the last hour apart.
     usb_events: Vec<(u64, &'static str)>,
+    /// Issue #329: the camera now open has delivered a frame; openings in a row that failed without one; the reconnecting was given up (until a manual Open).
+    frame_since_open: bool,
+    empty_opens: u32,
+    camera_gave_up: bool,
+    /// Test hook: no frame is read.
+    sim_silent: bool,
     corona: preview::SharedCorona,
     /// Auto-stretch to the brightest part of the frame instead of the 99.8th percentile (the planet profile: a planet covers well under 0.2 % of the frame).
     peak_stretch: Arc<std::sync::atomic::AtomicBool>,
@@ -1049,6 +1103,15 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         drivers: cams::drivers(sky.clone()),
         focuser_drivers: rustflare_focuser::drivers(),
         focuser: None,
+        wheel_drivers: rustflare_filterwheel::drivers(),
+        wheel: None,
+        wheel_settings: wheel::WheelSettings::default(), // loaded per wheel when it opens
+        last_wheel_poll: Instant::now(),
+        last_wheel_try: Instant::now(),
+        cover_drivers: rustflare_cover::drivers(),
+        cover: None,
+        last_cover_poll: Instant::now(),
+        last_cover_try: Instant::now(),
         occluder: Default::default(),
         last_focuser_poll: Instant::now(),
         last_detect: None,
@@ -1254,6 +1317,10 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         catalog_pending: Default::default(),
         drive_link: None,
         usb_events: Vec::new(),
+        frame_since_open: false,
+        empty_opens: 0,
+        camera_gave_up: false,
+        sim_silent: false,
         corona,
         colour,
         demand,
@@ -1372,6 +1439,8 @@ impl Engine {
             self.auto_connect_tick();
             self.poll_mount();
             self.poll_focuser();
+            self.poll_wheel();
+            self.poll_cover();
             self.step_autofocus();
             self.step_rehearsal();
             self.step_power_off();
@@ -1419,10 +1488,20 @@ impl Engine {
             // the camera only counts as failed when no frame has come for twice the exposure and ten seconds. The slice must stay well above the time a
             // frame takes to come over the cable: the Player One SDK answers "operation failed" when a wait ends in the middle of a transfer (seen with
             // 250 ms on a USB 2 port, where a full frame takes about 200 ms), which is why it is not shorter.
+            if self.sim_silent && self.status.camera.as_ref().is_some_and(|c| c.driver == "simulator") {
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(r) => self.dispatch(r),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return self.shutdown(),
+                }
+                continue;
+            }
             match self.camera.as_mut().unwrap().capture(Duration::from_millis(1000)) {
                 Err(Error::Timeout) if self.frame_wait.elapsed() < Duration::from_secs_f64((self.exposure() / 1e6) * 2.0 + 10.0) => {}
                 Ok(mut frame) => {
                     self.frame_wait = Instant::now();
+                    self.frame_since_open = true;
+                    self.empty_opens = 0; // a camera that gives pictures between its drops is reconnected as long as it comes back
                     let was_manual = self.expose_pending;
                     frame.bayer = self.camera.as_ref().and_then(|c| c.bayer());
                     if let Some(c) = self.status.camera.as_mut() {
@@ -1697,7 +1776,7 @@ impl Engine {
             Some(format!("{base}{suffix}"))
         };
         match spec {
-            ResumeSpec::Bursts { name, frames, seconds, interval_s, bursts, format, on_full, home_when_done } => Command::CaptureBursts { name: more(name), frames, seconds, interval_s, bursts, format, on_full, home_when_done },
+            ResumeSpec::Bursts { name, frames, seconds, interval_s, bursts, format, on_full, home_when_done, filter } => Command::CaptureBursts { name: more(name), frames, seconds, interval_s, bursts, format, on_full, home_when_done, filter },
             ResumeSpec::Lanes { name, kind, cycle_interval_s, lanes, cycles, format, on_full, home_when_done } => Command::CaptureLanes { name: more(name), kind, cycle_interval_s, lanes, cycles, format, on_full, home_when_done },
         }
     }
@@ -2552,6 +2631,16 @@ impl Engine {
                 }
                 Ok(json!(list))
             }
+            Command::ListFilterWheels => self.cmd_list_filter_wheels(),
+            Command::OpenFilterWheel { driver, id } => self.cmd_open_filter_wheel(driver, id),
+            Command::CloseFilterWheel => self.cmd_close_filter_wheel(),
+            Command::FilterWheelSelect { slot, name } => self.cmd_filter_wheel_select(slot, name),
+            Command::FilterWheelSettings { names, slots } => self.cmd_filter_wheel_settings(names, slots),
+            Command::ListFlatCovers => self.cmd_list_flat_covers(),
+            Command::OpenFlatCover { driver, id } => self.cmd_open_flat_cover(driver, id),
+            Command::CloseFlatCover => self.cmd_close_flat_cover(),
+            Command::FlatCoverCap { open } => self.cmd_flat_cover_cap(open),
+            Command::FlatCoverLight { on, brightness } => self.cmd_flat_cover_light(on, brightness),
             Command::ListFocusers => {
                 let mut list = vec![];
                 for d in &self.focuser_drivers {
@@ -2746,7 +2835,8 @@ impl Engine {
                 if self.autofocus.is_some() { self.finish_autofocus("stopped", "Stopped; the focuser stays where it is."); }
                 let f = self.focuser.as_mut().ok_or("no focuser open")?;
                 f.dev.halt().map_err(s)?;
-                f.target = None;
+                let (target, near) = (f.target.take(), f.state.position);
+                self.event("focuser_halt", json!({ "target": target, "position": near }));
                 self.last_focuser_poll = Instant::now() - Duration::from_secs(10);
                 Ok(json!({}))
             }
@@ -2775,6 +2865,10 @@ impl Engine {
             Command::OpenCamera { driver, id } => {
                 self.require_idle()?;
                 self.open_camera(&driver, &id)?;
+                // opened by hand: the count of empty openings starts again, and reconnecting by itself is allowed again
+                self.empty_opens = 0;
+                self.camera_gave_up = false;
+                self.status.camera_gave_up = None;
                 if driver != "simulator" {
                     self.startup.camera = Some((driver, id));
                     self.save_startup();
@@ -3417,6 +3511,10 @@ impl Engine {
                 self.camera_failed(Error::Camera("simulated drop".into()));
                 Ok(json!({}))
             }
+            Command::SimCameraSilent { on } => {
+                self.sim_silent = on;
+                Ok(json!({}))
+            }
             Command::SimMountClock { time_offset_s, latitude_deg, longitude_east_deg } => {
                 if self.mount.as_ref().map(|m| m.info()).as_deref() != Some("Simulated mount") {
                     return Err("this hook is for the simulated mount only".into());
@@ -3690,11 +3788,13 @@ impl Engine {
                 self.set_capture("single", "waiting for frame", None);
                 Ok(json!({}))
             }
-            Command::CaptureBursts { name, frames, seconds, interval_s, bursts, format, on_full, home_when_done } => {
+            Command::CaptureBursts { name, frames, seconds, interval_s, bursts, format, on_full, home_when_done, filter } => {
                 let start = self.resume_start.take();
-                let rs = ResumeSpec::Bursts { name: name.clone(), frames, seconds, interval_s, bursts, format: format.clone(), on_full: on_full.clone(), home_when_done };
+                let filter = filter.map(|f| self.canonical_filter(&f)).filter(|f| !f.is_empty());
+                let rs = ResumeSpec::Bursts { name: name.clone(), frames, seconds, interval_s, bursts, format: format.clone(), on_full: on_full.clone(), home_when_done, filter: filter.clone() };
                 self.require_capture_ready()?;
                 self.require_after_burst_ready()?;
+                self.check_filters(&[filter.as_deref()], start.is_some())?;
                 if frames.is_none() && seconds.is_none() {
                     return Err("give a frame count and/or a duration per burst".into());
                 }
@@ -3756,6 +3856,11 @@ impl Engine {
                     bursts_done: 0,
                     burst_time_sum: 0.0,
                     resumed: start.as_ref().map(|r| (r.after, r.gap_s)),
+                    filter: filter.clone(),
+                    turn_began: None,
+                    turn_s: None,
+                    wheel_wait: None,
+                    turn_skip: 0,
                 }));
                 self.status.capture.dropped = 0;
                 self.reset_pulse_counts();
@@ -3766,6 +3871,10 @@ impl Engine {
             }
             Command::CaptureLanes { name, kind, cycle_interval_s, lanes, cycles, format, on_full, home_when_done } => {
                 let start = self.resume_start.take();
+                let mut lanes = lanes;
+                for l in lanes.iter_mut() {
+                    l.filter = l.filter.take().map(|f| self.canonical_filter(&f)).filter(|f| !f.is_empty());
+                }
                 let rs = ResumeSpec::Lanes { name: name.clone(), kind: kind.clone(), cycle_interval_s, lanes: lanes.clone(), cycles, format: format.clone(), on_full: on_full.clone(), home_when_done };
                 if cycle_interval_s.is_some_and(|i| i < 1.0) {
                     return Err("the time between cycles must be at least 1 s".into());
@@ -3780,6 +3889,8 @@ impl Engine {
                 if !(2..=6).contains(&lanes.len()) {
                     return Err("give 2 to 6 lanes".into());
                 }
+                let wanted: Vec<Option<&str>> = lanes.iter().map(|l| l.filter.as_deref()).collect();
+                self.check_filters(&wanted, start.is_some())?;
                 let mut seen = std::collections::HashSet::new();
                 for l in &lanes {
                     if sanitize(&l.name).is_empty() || !seen.insert(sanitize(&l.name)) {
@@ -3816,7 +3927,7 @@ impl Engine {
                 // a resumed run writes into the folder it was writing into (when that is still there), and keeps its manifest
                 let dir = start.as_ref().and_then(|r| r.lanes_dir.clone()).filter(|d| d.is_dir()).unwrap_or_else(|| self.new_stem(kind_label, name.as_deref()));
                 let _ = std::fs::create_dir_all(&dir);
-                let manifest = self.sidecar("lane-session", json!({ "kind": kind_label, "cycles": cycles, "lanes": lanes.iter().map(|l| json!({ "name": l.name, "exposure_us": l.exposure_us, "gain": l.gain, "frames": l.frames, "seconds": l.seconds, "mask_disc": l.mask_disc })).collect::<Vec<_>>() }));
+                let manifest = self.sidecar("lane-session", json!({ "kind": kind_label, "cycles": cycles, "lanes": lanes.iter().map(|l| json!({ "name": l.name, "exposure_us": l.exposure_us, "gain": l.gain, "frames": l.frames, "seconds": l.seconds, "mask_disc": l.mask_disc, "filter": l.filter })).collect::<Vec<_>>() }));
                 if !dir.join("session.json").exists() {
                     let _ = std::fs::write(dir.join("session.json"), serde_json::to_vec_pretty(&manifest).unwrap_or_default());
                 }
@@ -3850,6 +3961,11 @@ impl Engine {
                     bursts_done: 0,
                     burst_time_sum: 0.0,
                     resumed: start.as_ref().map(|r| (r.after, r.gap_s)),
+                    filter: None,
+                    turn_began: None,
+                    turn_s: None,
+                    wheel_wait: None,
+                    turn_skip: 0,
                 }));
                 self.status.capture.dropped = 0;
                 self.reset_pulse_counts();
@@ -4427,6 +4543,7 @@ impl Engine {
         if let Some(c) = self.status.camera.as_mut() {
             c.usb = usb.map(|speed_mbps| crate::status::UsbLinkStatus { speed_mbps, slow: crate::storage::usb_link_is_slow(&c.name, speed_mbps) });
         }
+        self.frame_since_open = false;
         self.manual_exposure = false;
         self.expose_pending = false;
         self.measured_scale = None; // another camera, another pixel: what a plate solve measured is not carried over
@@ -4578,7 +4695,7 @@ impl Engine {
         }
         self.last_auto_try = Instant::now();
         let mut changed = false;
-        if self.camera.is_none() {
+        if self.camera.is_none() && !self.camera_gave_up {
             if let Some((driver, id)) = self.startup.camera.clone() {
                 match self.open_camera(&driver, &id) {
                     Ok(()) => { log::info!("reconnected camera {driver}/{id}"); changed = true; }
@@ -4622,7 +4739,7 @@ impl Engine {
                 }
             }
         }
-        let done = (self.camera.is_some() || self.startup.camera.is_none()) && (self.mount.is_some() || self.startup.mount.is_none()) && self.pending_mount.is_none();
+        let done = (self.camera.is_some() || self.startup.camera.is_none() || self.camera_gave_up) && (self.mount.is_some() || self.startup.mount.is_none()) && self.pending_mount.is_none();
         if done {
             self.auto_until = None;
         }
@@ -5219,6 +5336,28 @@ impl Engine {
         self.status.usb_trouble = Some(t);
     }
 
+    /// The camera opened and sent nothing `MAX_EMPTY_OPENS` times in a row (issue #329): it stays closed and ONE notice says why. A sequence that was
+    /// waiting for the camera is given up with its own notice (nothing starts into a closed camera, and nothing loops); tracking is not resumed either.
+    fn camera_given_up(&mut self, e: Error, stopped: &[&str]) {
+        let tries = self.empty_opens;
+        self.note_usb_trouble("camera", &format!("{e}"));
+        self.seq_after_drop();
+        self.abort_job("camera error");
+        self.close_camera();
+        self.resume_after_drop = None;
+        self.camera_gave_up = true;
+        self.auto_until = None;
+        self.status.camera_gave_up = Some(crate::status::CameraGaveUpStatus { last_error: format!("{e}"), tries, at: unix_now() });
+        self.event("camera_gave_up", json!({ "tries": tries, "last_error": format!("{e}") }));
+        self.seq_give_up("error", "the camera opened but sent no picture, so it was not reconnected".into());
+        self.status.error = Some(format!("camera error: {e}"));
+        self.notice("error", format!(
+            "The camera opened {tries} times in a row but sent no picture ({e}), so it is not reconnected any more.{} Check the USB cable, the port and any hub; on Linux a frame over 8 MiB also needs usbfs_memory_mb raised. The kernel log (dmesg) says what the USB link did. Open the camera again (Camera tab) to try again.",
+            if stopped.is_empty() { String::new() } else { format!(" Stopped with it: {}.", stopped.join(", ")) },
+        ));
+        self.publish();
+    }
+
     fn camera_failed(&mut self, e: Error) {
         log::error!("camera failed: {e}");
         // say what the drop took with it before it is gone: the recording, the tracker and the guiding all stop, and the Sun is no longer held
@@ -5228,12 +5367,17 @@ impl Engine {
             matches!(self.guide, GuideState::Guiding(_) | GuideState::Calibrating(_)).then_some("guiding"),
         ];
         let stopped: Vec<&str> = was.into_iter().flatten().collect();
-        let reconnect = self.startup.enabled && self.startup.camera.is_some();
+        // Issue #329: a camera that opens and never gives a picture is not reopened for ever. Openings in a row that failed without a frame are
+        // counted (a frame resets the count, and so does opening the camera by hand); the third one stops the reconnecting.
+        if !self.frame_since_open { self.empty_opens += 1; }
+        let give_up = self.startup.enabled && self.startup.camera.is_some() && self.empty_opens >= MAX_EMPTY_OPENS;
+        let reconnect = self.startup.enabled && self.startup.camera.is_some() && !give_up;
         // tracking (not an anchor, which needs a place) and guiding come back by themselves once the picture is back and the target is found
         let resume = self.status.tracking.as_ref().filter(|t| t.mode != "anchor").map(|t| {
             ResumeAfterDrop { since: Instant::now(), mode: t.mode, radius: t.radius, guide: self.guide_was_centred(), last_try: Instant::now() }
         });
         let seq_note = if matches!(self.job, Job::Capture(_)) && self.plan.is_some() && self.seq_on { " The sequence starts again by itself (the next burst, the numbering carried on) once the camera is back." } else { "" };
+        if give_up { return self.camera_given_up(e, &stopped); }
         let text = format!(
             "The camera stopped answering ({e}).{}{seq_note} {}",
             if stopped.is_empty() { String::new() } else { format!(" Stopped with it: {}.", stopped.join(", ")) },
@@ -5385,7 +5529,7 @@ impl Engine {
             let drift = self.drift_model.drift();
             if let GuideState::Guiding(g) = &mut self.guide { g.set_sparse(sparse); g.set_drift(drift); }
             let analyse = match &self.job {
-                Job::Capture(j) => j.lanes.as_ref().map_or(true, |l| l.skip == 0 && l.current == reference_lane(&l.specs)),
+                Job::Capture(j) => j.turn_began.is_none() && j.turn_skip == 0 && j.lanes.as_ref().map_or(true, |l| l.skip == 0 && l.current == reference_lane(&l.specs)),
                 _ => true,
             };
             if !analyse {
@@ -6370,6 +6514,11 @@ impl Engine {
     /// Where a new recording or calibration frame goes (ADR 0024): a recording in `<date>/<target>_<camera>_<setup>/`, a dark or flat in the
     /// camera's library `calibration/<camera>/darks|flats/` with the settings in its name. The path is without extension.
     fn new_stem(&self, kind: &str, name: Option<&str>) -> PathBuf {
+        self.new_stem_f(kind, name, None)
+    }
+
+    /// `new_stem` for a recording through a chosen filter: the filter is in the file name after the time (ADR 0042).
+    fn new_stem_f(&self, kind: &str, name: Option<&str>, filter: Option<&str>) -> PathBuf {
         let (date, time) = crate::layout::local_stamp_now(); // local time, no Z (ADR 0031)
         let suffix = name.map(sanitize).filter(|n| !n.is_empty()).map(|n| format!("_{n}")).unwrap_or_default();
         let cam_tag = self.status.camera.as_ref().map(|c| self.tag("camera", &c.name, &crate::layout::camera_tag_base(&c.name)));
@@ -6389,8 +6538,8 @@ impl Engine {
         }
         let folder = crate::layout::session_folder(&self.target_slug(), cam_tag.as_deref().unwrap_or("camera"), setup_tag.as_deref());
         let dir = self.data_dir().join(date).join(folder);
-        let time = crate::layout::free_time(&dir, &time, |t| format!("{kind}_{t}{suffix}"));
-        dir.join(format!("{kind}_{time}{suffix}"))
+        let time = crate::layout::free_time(&dir, &time, |t| crate::layout::recording_stem(kind, t, filter, &suffix));
+        dir.join(crate::layout::recording_stem(kind, &time, filter, &suffix))
     }
 
     fn set_capture(&mut self, state: &'static str, phase: &str, total: Option<u32>) {
@@ -6498,6 +6647,8 @@ impl Engine {
             "kind": kind,
             "written_utc": chrono::Utc::now().to_rfc3339(),
             "calibration_key": self.cal_key(),
+            "filter": self.current_filter(),
+            "filter_wheel": self.wheel.as_ref().map(|w| json!({ "name": w.dev.name(), "slot": w.position, "slots": w.dev.slots() })),
             "camera": cam.map(|c| &c.name),
             "controls": cam.map(|c| c.controls.iter().map(|c| (c.id.clone(), c.value)).collect::<std::collections::BTreeMap<_, _>>()),
             "mount": self.mount.as_ref().map(|m| m.info()),
@@ -6530,7 +6681,7 @@ impl Engine {
             Job::Single { stem, fits } => {
                 let path = stem.with_extension(if fits { "fits" } else { "png" });
                 let ctl = |id: &str| self.status.camera.as_ref().and_then(|c| c.controls.iter().find(|c| c.id == id)).map(|c| c.value);
-                let meta = rustflare_capture::FitsMeta { instrument: self.status.camera.as_ref().map(|c| c.name.clone()), exposure_us: ctl(CTRL_EXPOSURE_US), gain: ctl("gain"), object: crate::status::profile_object(self.status.profile), sensor_temp_c: self.sensor_temps().0, set_temp_c: self.sensor_temps().1, comments: self.astrometry_comments(&frame), wcs: self.astrometry_wcs(&frame) };
+                let meta = rustflare_capture::FitsMeta { instrument: self.status.camera.as_ref().map(|c| c.name.clone()), exposure_us: ctl(CTRL_EXPOSURE_US), gain: ctl("gain"), object: crate::status::profile_object(self.status.profile), filter: self.current_filter(), sensor_temp_c: self.sensor_temps().0, set_temp_c: self.sensor_temps().1, comments: self.astrometry_comments(&frame), wcs: self.astrometry_wcs(&frame) };
                 let gains = { let c = self.colour.lock().unwrap(); match c.mode { "off" => [1.0; 3], "manual" => [c.r, 1.0, c.b], _ => frame.bayer.map(|p| rustflare_capture::debayer::auto_white_balance(&frame, p)).unwrap_or([1.0; 3]) } };
                 let r = std::fs::create_dir_all(path.parent().unwrap()).map_err(s).and_then(|_| {
                     if fits {
@@ -6576,6 +6727,32 @@ impl Engine {
                 self.status.capture.phase = format!("waiting {:.0} s for burst {}{total_txt}", (next_at - now).as_secs_f64().ceil(), job.burst_no + 1);
                 return Job::Capture(job);
             }
+            // the filter first: the wheel turns while the burst waits (no frame is kept, nothing of the burst's timing runs), and is read back
+            let want = match job.lanes.as_ref() {
+                Some(l) => l.specs[(job.burst_no % l.specs.len() as u32) as usize].filter.clone(),
+                None => job.filter.clone(),
+            };
+            if let Some(f) = want {
+                match self.wheel_for_recording(&f, &mut job.wheel_wait) {
+                    Ok(false) => {
+                        let began = *job.turn_began.get_or_insert(now);
+                        self.status.capture.next_in_s = None;
+                        self.status.capture.phase = format!("turning the filter wheel to {f} ({:.0} s)", began.elapsed().as_secs_f64());
+                        return Job::Capture(job);
+                    }
+                    Ok(true) => {
+                        job.turn_s = job.turn_began.take().map(|t| t.elapsed().as_secs_f64());
+                        if job.turn_s.is_some() { job.turn_skip = 2; }
+                    }
+                    Err(why) => {
+                        self.event("filter_wheel_recording_failed", json!({ "filter": f, "why": why }));
+                        self.notice("error", format!("The recording stopped before its next burst: {why}"));
+                        return self.fail_capture(job, why);
+                    }
+                }
+            } else {
+                job.turn_s = None;
+            }
             job.burst_no += 1;
             let mut lane_label = None;
             let mut stem = if let Some(l) = job.lanes.as_mut() {
@@ -6597,9 +6774,10 @@ impl Engine {
                 self.event("lane", json!({ "name": spec.name, "exposure_us": spec.exposure_us, "gain": spec.gain, "cycle": cycle, "mask_disc": spec.mask_disc }));
                 lane_label = Some(spec.name.clone());
                 let l = job.lanes.as_ref().unwrap();
-                l.dir.join(format!("lane-{}", sanitize(&spec.name))).join(format!("{}_c{cycle:03}", sanitize(&spec.name)))
+                let ftag = spec.filter.as_deref().and_then(crate::layout::filter_tag).map(|f| format!("_{f}")).unwrap_or_default();
+                l.dir.join(format!("lane-{}", sanitize(&spec.name))).join(format!("{}{ftag}_c{cycle:03}", sanitize(&spec.name)))
             } else {
-                self.new_stem(job.kind, Some(&job.name))
+                self.new_stem_f(job.kind, Some(&job.name), job.filter.as_deref())
             };
             if job.kind == "burst" {
                 stem = stem.with_file_name(format!("{}_b{:03}", stem.file_name().unwrap().to_string_lossy(), job.burst_no));
@@ -6611,6 +6789,7 @@ impl Engine {
                 exposure_us: ctl(CTRL_EXPOSURE_US),
                 gain: ctl("gain"),
                 object: crate::status::profile_object(self.status.profile),
+                filter: self.current_filter(),
                 sensor_temp_c: self.sensor_temps().0,
                 set_temp_c: self.sensor_temps().1,
                 comments: vec![format!("flat applied to preview only: {}", if self.status.flats.applied { "yes" } else { "no" }), "frames are raw".into()],
@@ -6640,6 +6819,10 @@ impl Engine {
                 l.skip -= 1; // frames already in flight carry the previous lane's exposure
                 return Job::Capture(job);
             }
+        }
+        if job.turn_skip > 0 {
+            job.turn_skip -= 1; // exposed while the wheel was still settling
+            return Job::Capture(job);
         }
         // coronagraph lane: the frame is saved raw; remember where the model puts the disc in it (blacked out after stacking)
         let frame_bytes = frame.data.len() as u64;
@@ -6704,6 +6887,8 @@ impl Engine {
                     "dropped_frames": job.sink.dropped(),
                     "duration_s": started.elapsed().as_secs_f64(), "stopped_early": stop,
                     "resumed_after": job.resumed.map(|r| r.0), "gap_s": job.resumed.map(|r| r.1),
+                    "filter": self.current_filter(), "filter_turn_s": job.turn_s,
+                    "lane": job.lanes.as_ref().map(|l| l.specs[l.current].name.clone()),
                     "disc_track": if job.disc_track.is_empty() { Value::Null } else { json!(job.disc_track) } }),
         );
         self.write_sidecar(&stem, &sc);
@@ -7208,6 +7393,7 @@ impl Engine {
             temp_c: self.sensor_temps().0,
             setup: self.status.optics.setup.active.clone(),
             binning: self.camera.as_ref().map(|c| c.binning()),
+            filter: self.current_filter(),
         })
     }
 
@@ -8062,7 +8248,7 @@ mod roi_tests {
         h.call(Command::SetRoi { fraction: Some(1.0), region: None }).await.unwrap();
         assert!(wait_size(&h, 1280, 960).await);
         // not while a capture runs
-        h.call(Command::CaptureBursts { name: None, frames: Some(2000), seconds: None, interval_s: None, bursts: Some(1), format: None, on_full: None, home_when_done: false }).await.ok();
+        h.call(Command::CaptureBursts { name: None, frames: Some(2000), seconds: None, interval_s: None, bursts: Some(1), format: None, on_full: None, home_when_done: false, filter: None }).await.ok();
         let err = h.call(Command::SetRoi { fraction: None, region: r(0, 0, 640, 480) }).await.unwrap_err();
         assert!(err.contains("capture is running"), "{err}");
         let _ = std::fs::remove_dir_all(dir);
@@ -8220,7 +8406,8 @@ mod focuser_tests {
     async fn the_simulated_focuser_opens_moves_stops_and_keeps_its_settings() {
         let (h, dir) = engine("sim");
         let list = h.call(Command::ListFocusers).await.unwrap();
-        assert_eq!(list[0]["id"], "sim_eaf");
+        // a real CH340 port on the machine running the tests is listed too (as the Gemini driver's candidate): look for the simulator
+        assert!(list.as_array().unwrap().iter().any(|f| f["id"] == "sim_eaf"), "{list}");
         assert!(h.call(Command::FocuserMove { to: Some(100), by: None }).await.unwrap_err().contains("no focuser open"));
         h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
         let f = status(&h).await;
@@ -8319,7 +8506,7 @@ mod poweroff_tests {
     }
 
     fn short_recording() -> Command {
-        Command::CaptureBursts { name: Some("poweroff".into()), frames: Some(5), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: None, home_when_done: false }
+        Command::CaptureBursts { name: Some("poweroff".into()), frames: Some(5), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: None, home_when_done: false, filter: None }
     }
 
     /// One test, because the power-off is counted in one place: it happens after a recording that finishes by itself, and never after a stop, with the
@@ -8340,7 +8527,7 @@ mod poweroff_tests {
 
         // stopped by the owner: not powered off, and not armed any more
         h.call(Command::SetPowerOff { enabled: true }).await.unwrap();
-        h.call(Command::CaptureBursts { name: Some("stopme".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false }).await.unwrap();
+        h.call(Command::CaptureBursts { name: Some("stopme".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false, filter: None }).await.unwrap();
         tokio::time::sleep(Duration::from_secs(1)).await;
         h.call(Command::CaptureStop).await.unwrap();
         until(&h, 10.0, "the recording is stopped", |s| s.capture.state == "idle").await;
@@ -8385,7 +8572,7 @@ mod poweroff_tests {
         h.call(off(18.0)).await.unwrap();
         until(&h, 10.0, "the cooler is on", |s| s.camera.as_ref().is_some_and(|c| c.cooler.on)).await;
         h.call(Command::SetCoolerOffWhenDone { enabled: true }).await.unwrap();
-        h.call(Command::CaptureBursts { name: Some("stopcool".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false }).await.unwrap();
+        h.call(Command::CaptureBursts { name: Some("stopcool".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false, filter: None }).await.unwrap();
         tokio::time::sleep(Duration::from_secs(1)).await;
         h.call(Command::CaptureStop).await.unwrap();
         until(&h, 10.0, "stopped", |s| s.capture.state == "idle").await;
@@ -8504,7 +8691,7 @@ mod sequence_resume_tests {
 
     /// A burst of 1 s every 3 s, 100 of them, 40 frames at most.
     fn bursts(name: &str) -> Command {
-        Command::CaptureBursts { name: Some(name.into()), frames: None, seconds: Some(1.0), interval_s: Some(3.0), bursts: Some(100), format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false }
+        Command::CaptureBursts { name: Some(name.into()), frames: None, seconds: Some(1.0), interval_s: Some(3.0), bursts: Some(100), format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false, filter: None }
     }
 
     async fn start(h: &Handle, cmd: impl Fn() -> Command) {
@@ -8542,9 +8729,134 @@ mod sequence_resume_tests {
         let now = unix_now();
         crate::seqplan::Plan {
             version: crate::seqplan::new_version(),
-            spec: ResumeSpec::Bursts { name: Some("restartrun".into()), frames: None, seconds: Some(1.0), interval_s: Some(3.0), bursts: Some(100), format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false },
+            spec: ResumeSpec::Bursts { name: Some("restartrun".into()), frames: None, seconds: Some(1.0), interval_s: Some(3.0), bursts: Some(100), format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false, filter: None },
             lanes_dir: None, burst_no, bursts_total: Some(100), started_unix: now - 600, last_burst_unix: now - alive_ago_s, alive_unix: now - alive_ago_s, resumes,
         }
+    }
+
+    async fn open_wheel_named(h: &Handle) {
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "0".into() }).await.unwrap();
+        h.call(Command::FilterWheelSettings { names: Some(vec!["L".into(), "Ha".into(), "OIII".into(), "SII".into(), "R".into()]), slots: None }).await.unwrap();
+    }
+
+    async fn wheel_status(h: &Handle) -> crate::status::FilterWheelStatus { h.status.borrow().filter_wheel.clone().unwrap() }
+
+    fn saved_wheels(dir: &std::path::Path) -> Value { crate::config::read(&dir.join("cfg.json")).get("filter_wheel").cloned().unwrap() }
+
+    #[tokio::test]
+    async fn two_wheels_keep_their_own_names_and_slot_counts_and_a_wheel_gets_them_back() {
+        let (h, dir) = engine_in("wheel-two", |_| {});
+        let names = |v: &[&str]| Some(v.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "0".into() }).await.unwrap();
+        assert_eq!(wheel_status(&h).await.identity.as_deref(), Some("simulator-0"));
+        h.call(Command::FilterWheelSettings { names: names(&["L", "R", "G", "B", "Ha"]), slots: Some(7) }).await.unwrap();
+        // a second wheel starts with nothing: not the first one's names, not its slot count
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "1".into() }).await.unwrap();
+        let w = wheel_status(&h).await;
+        assert_eq!((w.identity.as_deref(), w.slots, w.filters[0].as_str()), (Some("simulator-1"), 5, "Slot 1"));
+        h.call(Command::FilterWheelSettings { names: names(&["Lum", "Red"]), slots: None }).await.unwrap();
+        // back to the first: its own names and its 7 slots
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "0".into() }).await.unwrap();
+        let w = wheel_status(&h).await;
+        assert_eq!((w.slots, w.filters[..5].join(",")), (7, "L,R,G,B,Ha".to_string()));
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "1".into() }).await.unwrap();
+        let w = wheel_status(&h).await;
+        assert_eq!((w.slots, w.filters[..2].join(",")), (5, "Lum,Red".to_string()));
+        // closed and opened again, and after a restart of the app: still there
+        h.call(Command::CloseFilterWheel).await.unwrap();
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "1".into() }).await.unwrap();
+        assert_eq!(wheel_status(&h).await.filters[0], "Lum");
+        let saved = saved_wheels(&dir);
+        assert_eq!(saved["simulator-0"]["names"][0], "L");
+        assert_eq!(saved["simulator-0"]["slots"], 7);
+        assert_eq!(saved["simulator-1"]["names"][1], "Red");
+        assert!(saved.get("names").is_none(), "the new layout is a map by wheel");
+    }
+
+    #[tokio::test]
+    async fn the_names_saved_in_the_old_layout_go_to_the_first_wheel_opened_and_are_saved_in_the_new_layout() {
+        let (h, dir) = engine_in("wheel-migrate", |d| {
+            crate::config::set(&d.join("cfg.json"), "filter_wheel", json!({ "names": ["L", "Ha", "OIII"], "slots": 7 })).unwrap();
+        });
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "0".into() }).await.unwrap();
+        let w = wheel_status(&h).await;
+        assert_eq!((w.slots, w.filters[..3].join(",")), (7, "L,Ha,OIII".to_string()));
+        let saved = saved_wheels(&dir);
+        assert_eq!(saved["simulator-0"]["names"][1], "Ha", "migrated at once: {saved}");
+        assert!(saved.get("names").is_none() && saved.get("slots").is_none());
+        // a wheel opened after that does not get them
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "1".into() }).await.unwrap();
+        let w = wheel_status(&h).await;
+        assert_eq!((w.slots, w.filters[0].as_str()), (5, "Slot 1"));
+    }
+
+    fn lane(name: &str, filter: Option<&str>) -> LaneSpec {
+        LaneSpec { name: name.into(), exposure_us: 2000.0, gain: None, frames: Some(3), seconds: None, mask_disc: false, filter: filter.map(String::from) }
+    }
+
+    fn all_notes(dir: &std::path::Path) -> Vec<Value> {
+        notes(dir).into_iter().map(|(_, v)| v).collect()
+    }
+
+    #[tokio::test]
+    async fn a_recording_through_a_filter_is_refused_without_a_wheel_or_with_a_filter_it_does_not_have() {
+        let (h, _dir) = engine_in("filter-refuse", |_| {});
+        open(&h).await;
+        let go = |f: &str| Command::CaptureBursts { name: None, frames: Some(3), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false, filter: Some(f.into()) };
+        let e = h.call(go("Ha")).await.unwrap_err();
+        assert!(e.contains("no filter wheel is connected"), "{e}");
+        open_wheel_named(&h).await;
+        let e = h.call(go("Luminance")).await.unwrap_err();
+        assert!(e.contains("no filter called Luminance") && e.contains("OIII"), "{e}");
+        assert_eq!(h.status.borrow().capture.state, "idle", "nothing started");
+    }
+
+    #[tokio::test]
+    async fn a_sequence_turns_the_wheel_before_its_first_frame_and_says_so_in_the_note_and_the_name() {
+        let (h, dir) = engine_in("filter-seq", |_| {});
+        open(&h).await;
+        open_wheel_named(&h).await;
+        // the wheel is at slot 1 (L); the recording asks for OIII, two slots away (0.8 s on the simulated wheel)
+        start(&h, || Command::CaptureBursts { name: Some("moonrun".into()), frames: Some(3), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false, filter: Some("oiii".into()) }).await;
+        until(&h, 30.0, "done", |s| s.capture.state == "idle" && s.capture.last_file.is_some() || s.capture.state == "idle" && s.capture.phase.contains("captured")).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let n = all_notes(&dir);
+        assert_eq!(n.len(), 1, "{n:?}");
+        assert_eq!(n[0]["filter"], json!("OIII"), "{:?}", n[0]);
+        assert!(n[0]["filter_turn_s"].as_f64().unwrap() >= 0.7, "the turn was waited for: {:?}", n[0]["filter_turn_s"]);
+        assert!(n[0]["duration_s"].as_f64().unwrap() < 5.0, "its timing does not hold the turn");
+        assert_eq!(h.status.borrow().filter_wheel.as_ref().unwrap().position, Some(2));
+        let named: Vec<String> = notes(&dir).into_iter().map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+        assert!(named[0].contains("_OIII_moonrun"), "the filter is in the name: {named:?}");
+        let note: Value = serde_json::from_slice(&std::fs::read(notes(&dir)[0].0.clone()).unwrap()).unwrap();
+        assert_eq!(note["calibration_key"]["filter"], json!("OIII"));
+    }
+
+    #[tokio::test]
+    async fn each_lane_has_its_own_filter_and_the_wheel_turns_only_when_they_differ() {
+        let (h, dir) = engine_in("filter-lanes", |_| {});
+        open(&h).await;
+        open_wheel_named(&h).await;
+        // lane order: Ha, Ha (same filter: no turn), OIII (turn), with no filter on the last (it stays where it was)
+        let cmd = || Command::CaptureLanes { name: None, kind: None, cycle_interval_s: None, lanes: vec![lane("a", Some("Ha")), lane("b", Some("Ha")), lane("c", Some("OIII")), lane("d", None)], cycles: Some(1), format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false };
+        start(&h, cmd).await;
+        until(&h, 60.0, "done", |s| s.capture.state == "idle").await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let n = all_notes(&dir);
+        assert_eq!(n.len(), 4, "{n:?}");
+        let f = |lane: &str| n.iter().find(|v| v["lane"] == json!(lane)).unwrap().clone();
+        assert_eq!(f("a")["filter"], json!("Ha"));
+        assert!(f("a")["filter_turn_s"].as_f64().is_some(), "the first lane turned the wheel from L");
+        assert_eq!(f("b")["filter"], json!("Ha"));
+        assert!(f("b")["filter_turn_s"].is_null(), "same filter as the lane before: no turn");
+        assert_eq!(f("c")["filter"], json!("OIII"));
+        assert!(f("c")["filter_turn_s"].as_f64().is_some());
+        assert_eq!(f("d")["filter"], json!("OIII"), "no filter chosen: the wheel stays");
+        assert!(f("d")["filter_turn_s"].is_null());
+        let names: Vec<String> = notes(&dir).into_iter().map(|(p, _)| p.file_name().unwrap().to_string_lossy().to_string()).collect();
+        assert!(names.iter().any(|x| x.starts_with("a_Ha_c001")) && names.iter().any(|x| x.starts_with("c_OIII_c001")) && names.iter().any(|x| x.starts_with("d_c001")), "{names:?}");
+        let manifest: Value = serde_json::from_slice(&std::fs::read(notes(&dir)[0].0.parent().unwrap().parent().unwrap().join("session.json")).unwrap()).unwrap();
+        assert_eq!(manifest["details"]["lanes"][2]["filter"], json!("OIII"));
     }
 
     #[tokio::test]
@@ -8699,6 +9011,100 @@ mod sequence_resume_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Issue #329: an engine that remembers the simulated camera (so it reconnects it by itself after a drop).
+    fn engine_remembering_camera(name: &str) -> (Handle, PathBuf) {
+        engine_in(name, |d| {
+            crate::config::set(&d.join("cfg.json"), "startup", json!({ "enabled": true, "camera": ["simulator", "sim_cooled"] })).unwrap();
+        })
+    }
+
+    fn gave_up_notices(h: &Handle) -> usize {
+        h.status.borrow().notices.iter().filter(|n| n.text.contains("not reconnected any more")).count()
+    }
+
+    /// The camera is open and has delivered a picture.
+    fn has_picture(s: &Status) -> bool { s.camera.as_ref().is_some_and(|c| c.width > 0) }
+
+    #[tokio::test]
+    async fn three_openings_without_a_picture_stop_the_reconnecting_and_a_manual_open_starts_the_count_again() {
+        let (h, dir) = engine_remembering_camera("gaveup");
+        h.call(Command::SimCameraSilent { on: true }).await.unwrap();
+        open(&h).await;
+        for i in 1..=2 {
+            h.call(Command::SimCameraDrop).await.unwrap();
+            assert!(h.status.borrow().camera.is_none(), "drop {i}");
+            until(&h, 20.0, "the camera is reconnected by itself", |s| s.camera.is_some()).await;
+        }
+        assert_eq!(gave_up_notices(&h), 0);
+        h.call(Command::SimCameraDrop).await.unwrap();
+        {
+            let st = h.status.borrow();
+            let g = st.camera_gave_up.as_ref().expect("the status says it gave up");
+            assert_eq!((g.tries, g.last_error.contains("simulated drop")), (3, true));
+            assert!(st.camera.is_none());
+        }
+        assert_eq!(gave_up_notices(&h), 1);
+        let text = h.status.borrow().notices.iter().find(|n| n.text.contains("not reconnected any more")).unwrap().text.clone();
+        assert!(text.contains("usbfs_memory_mb") && text.contains("dmesg") && text.contains("simulated drop"), "{text}");
+        // it stays closed (the reconnecting looks every 5 s at first)
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        assert!(h.status.borrow().camera.is_none(), "no reconnecting after it gave up");
+        assert_eq!(gave_up_notices(&h), 1, "one notice, not one per try");
+        // by hand: the count starts again, so two more empty openings are still reconnected
+        open(&h).await;
+        assert!(h.status.borrow().camera_gave_up.is_none());
+        for _ in 0..2 {
+            h.call(Command::SimCameraDrop).await.unwrap();
+            until(&h, 20.0, "reconnected", |s| s.camera.is_some()).await;
+        }
+        assert!(h.status.borrow().camera_gave_up.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_camera_that_gives_pictures_between_its_drops_keeps_being_reconnected() {
+        let (h, dir) = engine_remembering_camera("frames");
+        open(&h).await;
+        for i in 1..=4 {
+            until(&h, 20.0, "a picture", has_picture).await;
+            h.call(Command::SimCameraDrop).await.unwrap();
+            until(&h, 20.0, &format!("reconnected after drop {i}"), |s| s.camera.is_some()).await;
+        }
+        assert!(h.status.borrow().camera_gave_up.is_none());
+        assert_eq!(gave_up_notices(&h), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_sequence_is_not_resumed_into_a_camera_that_was_given_up() {
+        let (h, dir) = engine_remembering_camera("gaveupseq");
+        open(&h).await;
+        start(&h, || bursts("gaveup")).await;
+        until(&h, 30.0, "a burst", |s| s.capture.burst.unwrap_or(0) >= 1).await;
+        h.call(Command::SimCameraSilent { on: true }).await.unwrap();
+        h.call(Command::SimCameraDrop).await.unwrap(); // this camera had pictures: not counted
+        assert!(h.status.borrow().capture.resume_pending.is_some());
+        for _ in 0..2 {
+            until(&h, 20.0, "reconnected", |s| s.camera.is_some()).await;
+            h.call(Command::SimCameraDrop).await.unwrap();
+        }
+        until(&h, 20.0, "reconnected", |s| s.camera.is_some()).await;
+        assert!(h.status.borrow().camera_gave_up.is_none());
+        h.call(Command::SimCameraDrop).await.unwrap();
+        {
+            let st = h.status.borrow();
+            assert!(st.camera_gave_up.is_some() && st.camera.is_none());
+            assert!(st.capture.resume_pending.is_none(), "nothing waits to resume");
+            assert!(st.notices.iter().any(|n| n.text.contains("was not started again") && n.text.contains("sent no picture")), "{:?}", st.notices.iter().map(|n| &n.text).collect::<Vec<_>>());
+        }
+        assert!(plan_on_file(&dir).is_none(), "the plan is forgotten");
+        h.call(Command::SimCameraSilent { on: false }).await.unwrap();
+        open(&h).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(h.status.borrow().capture.state, "idle", "a manual open does not start the sequence again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The old pause and resume: the same name (no `-resumed`), the numbering carried on after the burst that was cut off.
     #[tokio::test]
     async fn pause_and_resume_keep_the_name_and_the_counter() {
@@ -8806,7 +9212,7 @@ mod power_tests {
         h.call(Command::OpenCamera { driver: "simulator".into(), id: "sim0".into() }).await.unwrap();
         let t0 = Instant::now();
         loop {
-            match h.call(Command::CaptureBursts { name: Some("power".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: None, home_when_done: false }).await {
+            match h.call(Command::CaptureBursts { name: Some("power".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: None, home_when_done: false, filter: None }).await {
                 Ok(_) => return,
                 Err(e) if e.contains("no frame received yet") && t0.elapsed().as_secs() < 15 => tokio::time::sleep(Duration::from_millis(200)).await,
                 Err(e) => panic!("starting the recording: {e}"),
@@ -9030,7 +9436,7 @@ mod calibration_return_tests {
 
         // a recording runs: the session log still gets its line a second, with the tracker's position
         let n0 = session_lines(&dir).len();
-        h.call(Command::CaptureBursts { name: Some("slog".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false }).await.unwrap();
+        h.call(Command::CaptureBursts { name: Some("slog".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false, filter: None }).await.unwrap();
         tokio::time::sleep(Duration::from_secs(6)).await;
         assert_ne!(h.status.borrow().capture.state, "idle");
         h.call(Command::SetSessionLog { enabled: false, frame_every_s: None }).await.unwrap(); // flushes
@@ -9074,7 +9480,7 @@ mod calibration_return_tests {
         h.call(Command::SetSessionLog { enabled: true, frame_every_s: None }).await.unwrap();
         h.call(Command::StartGuiding { center: false }).await.unwrap();
         // a push off the target now and then makes the guider work; bursts of 3 s every 12 s
-        h.call(Command::CaptureBursts { name: Some("pause".into()), frames: None, seconds: Some(3.0), interval_s: Some(12.0), bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false }).await.unwrap();
+        h.call(Command::CaptureBursts { name: Some("pause".into()), frames: None, seconds: Some(3.0), interval_s: Some(12.0), bursts: None, format: Some("ser".into()), on_full: Some("drop".into()), home_when_done: false, filter: None }).await.unwrap();
         // push the Sun 25 px off the target every 6 s (at any moment of a burst or a gap) until a correction has been sent between bursts
         let t0 = Instant::now();
         let mut n = 0u32;
@@ -9192,7 +9598,7 @@ mod calibration_load_and_stop_tests {
         assert!(h.call(Command::CaptureStop).await.unwrap_err().contains("nothing is being captured"));
         let t0 = Instant::now();
         loop {
-            match h.call(Command::CaptureBursts { name: Some("stopdrain".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: None, home_when_done: false }).await {
+            match h.call(Command::CaptureBursts { name: Some("stopdrain".into()), frames: Some(100_000), seconds: None, interval_s: None, bursts: None, format: Some("ser".into()), on_full: None, home_when_done: false, filter: None }).await {
                 Ok(_) => break,
                 Err(e) if e.contains("no frame received yet") && t0.elapsed().as_secs() < 15 => tokio::time::sleep(Duration::from_millis(200)).await,
                 Err(e) => panic!("{e}"),

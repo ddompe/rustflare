@@ -47,6 +47,17 @@ pub struct CameraStatus {
     pub usb: Option<UsbLinkStatus>,
 }
 
+/// The engine stopped reconnecting a camera that opened but never gave a picture (issue #329). Present until the camera is opened again by hand.
+#[derive(Clone, Serialize, PartialEq, schemars::JsonSchema)]
+pub struct CameraGaveUpStatus {
+    /// The last error the camera gave.
+    pub last_error: String,
+    /// How many openings in a row gave no picture.
+    pub tries: u32,
+    /// Unix seconds when the engine stopped.
+    pub at: u64,
+}
+
 /// USB trouble that was seen (never predicted): counted per session, with the last hour apart.
 #[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct UsbTroubleStatus {
@@ -417,6 +428,46 @@ pub struct EclipseStatus {
     pub carried_s: Option<f64>,
     /// Something that does not add up (the picture shows the Moon across the Sun and the ephemeris says there is no eclipse).
     pub warning: Option<String>,
+}
+
+/// An open filter wheel: where it is and what is in it. Slots count from 0; the screen shows them from 1.
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct FilterWheelStatus {
+    pub driver: String,
+    pub id: String,
+    pub name: String,
+    /// The wheel's own serial number (what its filter names are saved under); `None` when it has none.
+    pub identity: Option<String>,
+    pub slots: u32,
+    /// The slot counts it can be set to (empty: it knows by itself).
+    pub slot_choices: Vec<u32>,
+    /// The slot in the light path; `None` while it turns.
+    pub position: Option<u32>,
+    /// Where it was last sent, until it is there.
+    pub target: Option<u32>,
+    pub moving: bool,
+    /// Still turning after 15 s: the wheel may never say it arrived; disconnecting and connecting it again clears it.
+    pub stuck: bool,
+    /// The filter names by slot ("Slot N" where none was given).
+    pub filters: Vec<String>,
+    /// The filter in the light path now.
+    pub filter: Option<String>,
+}
+
+/// An open flat cover (a motorised cap, with a flat light behind it or not).
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct FlatCoverStatus {
+    pub driver: String,
+    pub id: String,
+    pub name: String,
+    /// `closed`, `open`, `moving`, `stuck` (the device gave up on a move) or `unknown`.
+    pub cap: rustflare_core::CapState,
+    /// Where it was last sent (`true` open), until it is there.
+    pub target_open: Option<bool>,
+    pub has_light: bool,
+    pub light_on: bool,
+    pub brightness: Option<u32>,
+    pub brightness_max: u32,
 }
 
 /// An open focuser: where it is, what it is doing and what it keeps in itself.
@@ -801,6 +852,10 @@ pub struct Status {
     pub mount: Option<MountStatus>,
     /// The focuser, when one is open.
     pub focuser: Option<FocuserStatus>,
+    /// The filter wheel, when one is open.
+    pub filter_wheel: Option<FilterWheelStatus>,
+    /// The flat cover, when one is open.
+    pub flat_cover: Option<FlatCoverStatus>,
     /// In an eclipse: the Moon's disc against the Sun (fitted from the bite while some of the Sun is lit, carried on at its speed in totality).
     pub occluder: Option<OccluderStatus>,
     /// What we believe about an eclipse and why (the ephemeris, the picture): see [`EclipseStatus`].
@@ -814,6 +869,8 @@ pub struct Status {
     pub notices: Vec<Notice>,
     /// USB trouble that was actually seen this session (a camera that stopped answering, a capture drive that vanished or failed a write): None until it happens.
     pub usb_trouble: Option<UsbTroubleStatus>,
+    /// Set when the camera opened but gave no picture several times in a row and the app stopped reconnecting it (issue #329); cleared by opening the camera by hand.
+    pub camera_gave_up: Option<CameraGaveUpStatus>,
     /// Cameras that are plugged in but cannot be used because the maker's library is not installed (or would not load), with what to do about it: said in the status bar instead of a camera that is silently not listed.
     pub camera_sdk: Vec<crate::sdkcheck::SdkProblem>,
     /// Last asynchronous error, shown by the UI until a new action succeeds.
@@ -859,6 +916,8 @@ impl Default for Status {
             sun: None,
             mount: None,
             focuser: None,
+            filter_wheel: None,
+            flat_cover: None,
             occluder: None,
             eclipse: None,
             tracking: None,
@@ -868,6 +927,7 @@ impl Default for Status {
             memory: Default::default(),
             notices: Vec::new(),
             usb_trouble: None,
+            camera_gave_up: None,
             camera_sdk: vec![],
             error: None,
             seq: 0,

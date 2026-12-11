@@ -45,7 +45,7 @@ export function messagesFor(status: Status | null, storage: StorageInfo | null, 
   const cam = status.camera
   if (status.error && !(lost && /^tracking lost/i.test(status.error))) out.push({ id: 'error', sig: status.error, severity: 'bad', text: explainStatus(status.error) })
   // a camera that is plugged in and cannot be listed for want of its library: the worst kind of silent failure, so it is first
-  for (const p of status.camera_sdk ?? []) out.push({ id: `sdk.${p.driver}`, sig: `${p.kind}|${p.product}`, severity: 'bad', text: p.kind === 'missing' ? `${p.vendor} camera found: its SDK is not installed` : `${p.vendor} camera found: its SDK would not load`, detail: p.detail, action: { label: 'Camera', go: 'camera' } })
+  for (const p of status.camera_sdk ?? []) out.push({ id: `sdk.${p.driver}`, sig: `${p.kind}|${p.product}`, severity: 'bad', text: p.kind === 'missing' ? `${p.vendor} ${p.driver === 'efw' ? 'filter wheel' : 'camera'} found: its SDK is not installed` : `${p.vendor} ${p.driver === 'efw' ? 'filter wheel' : 'camera'} found: its SDK would not load`, detail: p.detail, action: { label: 'Camera', go: 'camera' } })
   if (status.auto_flip?.message && (status.auto_flip.stage === 'flipping' || status.auto_flip.stage === 'done')) out.push({ id: 'flip', sig: status.auto_flip.stage, severity: 'warn', text: status.auto_flip.message }) // an active flip explains everything else
   if (c.stopped_early) out.push({ id: 'recording.early', sig: c.stopped_early, severity: 'bad', text: c.stopped_early })
   if (c.frames_lost) out.push({ id: 'frames.lost', sig: c.frames_lost, severity: 'bad', text: c.frames_lost })
@@ -62,6 +62,9 @@ export function messagesFor(status: Status | null, storage: StorageInfo | null, 
     if (storage.max_file_bytes != null) out.push({ id: 'drive.fat32', recordOnly: true, sig: storage.label, severity: 'info', text: 'Drive is FAT32: files split at 4 GB', detail: 'A single file cannot exceed 4 GB on this drive, so a long recording is split into several files. Reformat it to exFAT or ext4 for long captures.', action: { label: 'Change', go: 'storage' } })
     if (storage.internal) out.push({ id: 'drive.sdcard', recordOnly: true, sig: storage.label, severity: 'info', text: 'Saving to the SD card: short bursts only', detail: 'The SD card writes at roughly 30 to 90 MB/s, so a full-rate recording fills the RAM buffer in seconds and then drops frames (or slows the camera, if you chose to wait for the disk). It suits a short, fast event up to the buffer size, and the stack-only and best-frames modes. The system keeps a reserve free: a recording stops before it would use it.', action: { label: 'Change', go: 'storage' } })
   }
+  const gu = status.camera_gave_up
+  if (gu) out.push({ id: 'camera.gave_up', sig: String(gu.at), severity: 'bad', text: 'Camera sends no picture: not reconnected',
+    detail: `The camera opened ${gu.tries} times in a row but sent no picture (last error: ${gu.last_error}), so it is left closed. Check the USB cable, the port and any hub. On Linux, a frame over 8 MiB also needs usbfs_memory_mb raised. The kernel log (dmesg) says what the USB link did. Open the camera again to try once more.`, action: { label: 'Camera', go: 'camera' } })
   const ut = status.usb_trouble
   if (ut && Date.now() / 1000 - ut.last_at < 3600 && (ut.camera_drops_hour > 0 || ut.drive_losses_hour > 0)) {
     const parts = [

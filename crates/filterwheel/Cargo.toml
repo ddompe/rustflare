@@ -1,0 +1,18 @@
+[package]
+name = "rustflare-filterwheel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# ToupTek EFW: the wheel is driven through libtoupcam, which the camera crate loads at run time.
+toupcam = ["rustflare-camera/toupcam"]
+# ZWO EFW: libEFWFilter (shipped with the libasi package) is dlopen-ed at run time.
+efw = ["dep:libloading", "dep:log"]
+
+[dependencies]
+rustflare-core.workspace = true
+rustflare-camera.workspace = true
+libloading = { version = "0.8", optional = true }
+log = { workspace = true, optional = true }

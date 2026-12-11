@@ -100,6 +100,16 @@
     "short": "A frame of an evenly lit surface. It records vignetting and dust shadows so they can be divided out."
   },
   {
+    "id": "filter-wheel",
+    "term": "Filter wheel",
+    "short": "A motorised wheel of filters in front of the camera. A recording or each HDR lane can name its filter: the wheel turns to it before the first frame, and a flat is taken, and used, per filter."
+  },
+  {
+    "id": "flat-cover",
+    "term": "Flat cover",
+    "short": "A motorised cap over the front of the telescope, often with a flat light behind it (a flip-flat). Closed with the light on, it gives the evenly lit surface for flats."
+  },
+  {
     "id": "bayer",
     "term": "Colour (Bayer) camera",
     "short": "A one-shot-colour camera puts a red, green or blue filter over each pixel. Raw recordings keep that mosaic and colour is built later. The stacker makes a colour stack from it: three planes, not white balanced."

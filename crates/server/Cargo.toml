@@ -10,7 +10,11 @@ description = "Headless web-controlled solar and planetary imaging server"
 default = []
 playerone = ["rustflare-camera/playerone"]
 asi = ["rustflare-camera/asi"]
+# ToupTek cameras and EFW filter wheels: libtoupcam (INDI package) is loaded at run time
+toupcam = ["rustflare-camera/toupcam", "rustflare-filterwheel/toupcam"]
 eaf = ["rustflare-focuser/eaf"]
+# ZWO EFW filter wheels: libEFWFilter (libasi package) is loaded at run time
+efw = ["rustflare-filterwheel/efw"]
 ble = ["rustflare-mount/ble"]
 
 [dependencies]
@@ -18,6 +22,8 @@ rustflare-core.workspace = true
 rustflare-camera.workspace = true
 rustflare-mount.workspace = true
 rustflare-focuser.workspace = true
+rustflare-filterwheel.workspace = true
+rustflare-cover.workspace = true
 rustflare-tracking.workspace = true
 rustflare-capture.workspace = true
 rustflare-stack.workspace = true
@@ -54,15 +60,17 @@ license-file = ["../../LICENSE", "0"]
 extended-description = "Headless web-controlled solar and planetary imaging for a Raspberry Pi or an x86-64 Linux computer: Player One and ZWO cameras, ZWO, iOptron, OnStep and Sky-Watcher mounts, tracking, guiding, flats."
 section = "science"
 priority = "optional"
-depends = "libc6 (>= 2.35), libusb-1.0-0, usbutils, python3, curl, ca-certificates"
-# usbutils (lsusb: the first thing a camera that is not found needs) and pciutils (lspci: which USB controller) are read by rustflare-diag; libasi (ZWO cameras and the EAF) is in Debian non-free and Ubuntu multiverse; bluez is for a Bluetooth mount; avahi-daemon gives the <name>.local address; astrometry.net is the plate solver (its index files are downloaded from More, Plate solving)
-recommends = "libasi, bluez, avahi-daemon, astrometry.net, pciutils"
+depends = "libc6 (>= 2.35), libstdc++6, libgcc-s1, libusb-1.0-0, libudev1, usbutils, python3, curl, ca-certificates"
+# usbutils (lsusb: the first thing a camera that is not found needs) and pciutils (lspci: which USB controller) are read by rustflare-diag; ZWO's libraries (camera, filter wheel, EAF) ship in the package under /opt/rustflare/lib (ADR 0043), so libasi is no longer wanted; libstdc++6 and libudev1 are what those libraries need; bluez is for a Bluetooth mount; avahi-daemon gives the <name>.local address; astrometry.net is the plate solver (its index files are downloaded from More, Plate solving)
+recommends = "bluez, avahi-daemon, astrometry.net, pciutils"
 maintainer-scripts = "../../packaging/"
 conf-files = ["/etc/default/rustflare"]
 assets = [
   ["../../packaging/10-cpu-pinning.conf.example", "usr/share/rustflare/", "644"],
   ["target/release/rustflare-server", "opt/rustflare/", "755"],
   ["target/release/libPlayerOneCamera.so.3", "opt/rustflare/", "755"],
+  # ZWO's libraries for the architecture being built, staged here by scripts/build-deb.sh from vendor/zwo/<arch>/ (a private folder, not in the system library path)
+  ["target/release/vendor-lib/*", "opt/rustflare/lib/", "755"],
   ["../../web/dist/**/*", "opt/rustflare/web/", "644"],
   ["../../packaging/rustflare.service", "lib/systemd/system/", "644"],
   ["../../packaging/rustflare-stack.service", "lib/systemd/system/", "644"],
@@ -83,4 +91,6 @@ assets = [
   ["../../NOTICE.md", "usr/share/doc/rustflare/", "644"],
   ["../../LICENSE.vidoxide", "usr/share/doc/rustflare/", "644"],
   ["../../packaging/licenses/PlayerOne-SDK-LICENSE.txt", "usr/share/doc/rustflare/", "644"],
+  ["../../vendor/zwo/LICENSE-ZWO-SDK.txt", "usr/share/doc/rustflare/", "644"],
+  ["../../vendor/zwo/README.md", "usr/share/doc/rustflare/vendor-zwo-README.md", "644"],
 ]

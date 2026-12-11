@@ -240,6 +240,33 @@
         ],
         "type": "object"
       },
+      "CameraGaveUpStatus": {
+        "description": "The engine stopped reconnecting a camera that opened but never gave a picture (issue #329). Present until the camera is opened again by hand.",
+        "properties": {
+          "at": {
+            "description": "Unix seconds when the engine stopped.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "last_error": {
+            "description": "The last error the camera gave.",
+            "type": "string"
+          },
+          "tries": {
+            "description": "How many openings in a row gave no picture.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "last_error",
+          "tries"
+        ],
+        "type": "object"
+      },
       "CameraStatus": {
         "properties": {
           "bayer": {
@@ -415,6 +442,27 @@
           "width"
         ],
         "type": "object"
+      },
+      "CapState": {
+        "description": "Where the cap is.",
+        "oneOf": [
+          {
+            "enum": [
+              "closed",
+              "open",
+              "moving",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          {
+            "description": "The device gave up on a move (a Gemini reports a time-out when the cap did not reach its end).",
+            "enum": [
+              "stuck"
+            ],
+            "type": "string"
+          }
+        ]
       },
       "CaptureStatus": {
         "properties": {
@@ -1062,6 +1110,149 @@
         },
         "required": [
           "error"
+        ],
+        "type": "object"
+      },
+      "FilterWheelStatus": {
+        "description": "An open filter wheel: where it is and what is in it. Slots count from 0; the screen shows them from 1.",
+        "properties": {
+          "driver": {
+            "type": "string"
+          },
+          "filter": {
+            "description": "The filter in the light path now.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "filters": {
+            "description": "The filter names by slot (\"Slot N\" where none was given).",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "id": {
+            "type": "string"
+          },
+          "identity": {
+            "description": "The wheel's own serial number (what its filter names are saved under); `None` when it has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "moving": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "position": {
+            "description": "The slot in the light path; `None` while it turns.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "slot_choices": {
+            "description": "The slot counts it can be set to (empty: it knows by itself).",
+            "items": {
+              "format": "uint32",
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "slots": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "stuck": {
+            "description": "Still turning after 15 s: the wheel may never say it arrived; disconnecting and connecting it again clears it.",
+            "type": "boolean"
+          },
+          "target": {
+            "description": "Where it was last sent, until it is there.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "driver",
+          "filters",
+          "id",
+          "moving",
+          "name",
+          "slot_choices",
+          "slots",
+          "stuck"
+        ],
+        "type": "object"
+      },
+      "FlatCoverStatus": {
+        "description": "An open flat cover (a motorised cap, with a flat light behind it or not).",
+        "properties": {
+          "brightness": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "brightness_max": {
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "cap": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CapState"
+              }
+            ],
+            "description": "`closed`, `open`, `moving`, `stuck` (the device gave up on a move) or `unknown`."
+          },
+          "driver": {
+            "type": "string"
+          },
+          "has_light": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "light_on": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "target_open": {
+            "description": "Where it was last sent (`true` open), until it is there.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "brightness_max",
+          "cap",
+          "driver",
+          "has_light",
+          "id",
+          "light_on",
+          "name"
         ],
         "type": "object"
       },
@@ -3128,6 +3319,17 @@
               }
             ]
           },
+          "camera_gave_up": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CameraGaveUpStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the camera opened but gave no picture several times in a row and the app stopped reconnecting it (issue #329); cleared by opening the camera by hand."
+          },
           "camera_sdk": {
             "description": "Cameras that are plugged in but cannot be used because the maker's library is not installed (or would not load), with what to do about it: said in the status bar instead of a camera that is silently not listed.",
             "items": {
@@ -3179,6 +3381,28 @@
               "string",
               "null"
             ]
+          },
+          "filter_wheel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FilterWheelStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The filter wheel, when one is open."
+          },
+          "flat_cover": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FlatCoverStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The flat cover, when one is open."
           },
           "flats": {
             "$ref": "#/components/schemas/FlatsStatus"
@@ -4302,7 +4526,7 @@
     },
     "/api/capture/bursts": {
       "post": {
-        "description": "Capture: bursts. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"interval_s\",\"bursts\"?,\"format\"?}`: a burst every `interval_s` (start to start); `bursts` omitted = until stopped",
+        "description": "Capture: bursts. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"interval_s\",\"bursts\"?,\"format\"?,\"filter\"?}`: a burst every `interval_s` (start to start); `bursts` omitted = until stopped",
         "operationId": "post_api_capture_bursts",
         "requestBody": {
           "content": {
@@ -4512,7 +4736,7 @@
     },
     "/api/capture/lanes": {
       "post": {
-        "description": "Capture: lanes. Body: `{\"name\"?,\"kind\"?:\"hdr\"|\"prominence\",\"cycle_interval_s\"?,\"cycles\"?,\"format\"?,\"on_full\"?,\"home_when_done\"?,\"lanes\":[{\"name\",\"exposure_us\",\"gain\"?,\"frames\"?,\"seconds\"?,\"mask_disc\"?}]}`: HDR or prominence lanes, see [Capture formats](capture-formats.md#hdr-bracketing-lanes). `mask_disc` saves the disc position with every frame of that lane (the frames stay raw)",
+        "description": "Capture: lanes. Body: `{\"name\"?,\"kind\"?:\"hdr\"|\"prominence\",\"cycle_interval_s\"?,\"cycles\"?,\"format\"?,\"on_full\"?,\"home_when_done\"?,\"lanes\":[{\"name\",\"exposure_us\",\"gain\"?,\"frames\"?,\"seconds\"?,\"mask_disc\"?,\"filter\"?}]}`: HDR or prominence lanes, see [Capture formats](capture-formats.md#hdr-bracketing-lanes). `mask_disc` saves the disc position with every frame of that lane (the frames stay raw)",
         "operationId": "post_api_capture_lanes",
         "requestBody": {
           "content": {
@@ -4764,7 +4988,7 @@
     },
     "/api/capture/sequence": {
       "post": {
-        "description": "Capture: sequence. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"format\"?}` (`format`: `ser` or `png`; at least one limit)",
+        "description": "Capture: sequence. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"format\"?,\"filter\"?}` (`format`: `ser` or `png`; at least one limit; `filter`: a filter of the open wheel, turned to and read back before the first frame)",
         "operationId": "post_api_capture_sequence",
         "requestBody": {
           "content": {
@@ -6160,6 +6384,404 @@
           }
         },
         "summary": "SER header, measured fps and duration, sampled brightness, mostly_dark, complete",
+        "tags": [
+          "read"
+        ],
+        "x-safety": "read"
+      }
+    },
+    "/api/filter-wheel/close": {
+      "post": {
+        "description": "Disconnects the filter wheel.",
+        "operationId": "post_api_filter_wheel_close",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Disconnects the filter wheel.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/filter-wheel/open": {
+      "post": {
+        "description": "Connects a filter wheel: {driver, id}. A ToupTek EFW is reset when it connects (it turns to find its reference).",
+        "operationId": "post_api_filter_wheel_open",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Connects a filter wheel: {driver, id}.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/filter-wheel/select": {
+      "post": {
+        "description": "Turns the filter wheel to a slot `{\"slot\"}` (from 0) or to the filter of that name `{\"name\"}` (case ignored); it returns at once and `status.filter_wheel` follows the turn. Refused while a recording runs.",
+        "operationId": "post_api_filter_wheel_select",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Turns the filter wheel to a slot {slot} (from 0) or to a filter by name {name}; refused while a recording runs.",
+        "tags": [
+          "moves"
+        ],
+        "x-safety": "moves"
+      }
+    },
+    "/api/filter-wheel/settings": {
+      "put": {
+        "description": "Filter names by slot `{\"names\": [\"L\", \"R\", ...]}` (from slot 0; up to 16 names of 24 characters) and, for a wheel that cannot tell, its slot count `{\"slots\"}` (a ToupTek EFW: 5, 7 or 8). Saved in the settings file.",
+        "operationId": "put_api_filter_wheel_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Filter names by slot {names} and the slot count {slots} of a wheel that takes it.",
+        "tags": [
+          "settings"
+        ],
+        "x-safety": "settings"
+      }
+    },
+    "/api/filter-wheels": {
+      "get": {
+        "description": "Lists the filter wheels found (a ToupTek EFW, the simulator).",
+        "operationId": "get_api_filter_wheels",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Lists the filter wheels found (a ToupTek EFW, the simulator).",
+        "tags": [
+          "read"
+        ],
+        "x-safety": "read"
+      }
+    },
+    "/api/flat-cover/cap": {
+      "post": {
+        "description": "Opens `{\"open\": true}` or closes `{\"open\": false}` the flat cover's cap; it returns at once and `status.flat_cover.cap` follows the move (`moving`, then `open` or `closed`; `stuck` when the device gave up). Refused while a recording runs.",
+        "operationId": "post_api_flat_cover_cap",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Opens {open: true} or closes {open: false} the flat cover's cap; refused while a recording runs.",
+        "tags": [
+          "moves"
+        ],
+        "x-safety": "moves"
+      }
+    },
+    "/api/flat-cover/connect": {
+      "post": {
+        "description": "Connects a flat cover `{\"driver\", \"id\"}`. Opening a Gemini's serial port restarts its board (it beeps); the driver then only asks what it is and its state. The cap does not move.",
+        "operationId": "post_api_flat_cover_connect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Connects a flat cover: {driver, id}.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/flat-cover/disconnect": {
+      "post": {
+        "description": "Disconnects the flat cover; it is not reconnected by itself after this.",
+        "operationId": "post_api_flat_cover_disconnect",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Disconnects the flat cover.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/flat-cover/light": {
+      "post": {
+        "description": "Switches the flat light `{\"on\": true|false}` and/or sets its brightness `{\"brightness\"}` (0 to `status.flat_cover.brightness_max`, 255 on a Gemini). Refused while a recording runs and on a cover without a light.",
+        "operationId": "post_api_flat_cover_light",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "The flat light {on} and/or its brightness {brightness}; refused while a recording runs.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/flat-covers": {
+      "get": {
+        "description": "Lists the flat covers found: the serial ports that could be a Gemini flip-flat (every CH340 port, by its place on the bus when two share a name; only connecting tells which is one) and the simulator. Nothing is opened.",
+        "operationId": "get_api_flat_covers",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Lists the flat covers found (a Gemini flip-flat, the simulator).",
         "tags": [
           "read"
         ],

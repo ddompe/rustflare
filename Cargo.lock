@@ -1577,6 +1577,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustflare-cover"
+version = "0.21.0"
+dependencies = [
+ "rustflare-core",
+ "rustflare-focuser",
+ "serialport",
+]
+
+[[package]]
+name = "rustflare-filterwheel"
+version = "0.21.0"
+dependencies = [
+ "libloading",
+ "log",
+ "rustflare-camera",
+ "rustflare-core",
+]
+
+[[package]]
 name = "rustflare-focuser"
 version = "0.21.0"
 dependencies = [
@@ -1622,6 +1641,8 @@ dependencies = [
  "rustflare-camera",
  "rustflare-capture",
  "rustflare-core",
+ "rustflare-cover",
+ "rustflare-filterwheel",
  "rustflare-focuser",
  "rustflare-mount",
  "rustflare-ring",

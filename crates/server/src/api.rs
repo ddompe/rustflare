@@ -36,6 +36,16 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/ws", get(ws))
         .route("/api/cameras", get(|s: State<AppState>| run(s, Command::ListCameras)))
         .route("/api/camera/open", post(camera_open))
+        .route("/api/filter-wheels", get(|s: State<AppState>| run(s, Command::ListFilterWheels)))
+        .route("/api/filter-wheel/open", post(filter_wheel_open))
+        .route("/api/filter-wheel/close", post(|s| run(s, Command::CloseFilterWheel)))
+        .route("/api/filter-wheel/select", post(filter_wheel_select))
+        .route("/api/filter-wheel/settings", put(filter_wheel_settings))
+        .route("/api/flat-covers", get(|s: State<AppState>| run(s, Command::ListFlatCovers)))
+        .route("/api/flat-cover/connect", post(flat_cover_connect))
+        .route("/api/flat-cover/disconnect", post(|s| run(s, Command::CloseFlatCover)))
+        .route("/api/flat-cover/cap", post(flat_cover_cap))
+        .route("/api/flat-cover/light", post(flat_cover_light))
         .route("/api/focusers", get(|s: State<AppState>| run(s, Command::ListFocusers)))
         .route("/api/focuser/open", post(focuser_open))
         .route("/api/focuser/close", post(|s| run(s, Command::CloseFocuser)))
@@ -162,7 +172,28 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/ui", get(ui_get).put(ui_put))
         .route("/api/preview", get(preview_get).put(preview_put))
         .fallback_service(spa)
+        .layer(axum::middleware::from_fn(no_stale_pages))
         .with_state(state)
+}
+
+/// The page itself (index.html and anything that is not a hashed file under /assets/, an API route or a file download) is never served from
+/// a browser's cache or answered 304: every file of a package carries the same fixed date, so a browser that kept yesterday's index.html
+/// (Brave did, 2026-12-10) got 304 for today's, found its script gone (404) and showed a black page until a hard reload. The conditional
+/// request headers are dropped and no validator is sent, so the page is always read again; hashed files keep their normal caching.
+async fn no_stale_pages(mut req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let path = req.uri().path();
+    let page = !(path.starts_with("/api/") || path.starts_with("/files/") || path.starts_with("/assets/"));
+    if page {
+        req.headers_mut().remove(header::IF_MODIFIED_SINCE);
+        req.headers_mut().remove(header::IF_NONE_MATCH);
+    }
+    let mut res = next.run(req).await;
+    if page {
+        res.headers_mut().remove(header::LAST_MODIFIED);
+        res.headers_mut().remove(header::ETAG);
+        res.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-cache, no-store, must-revalidate"));
+    }
+    res
 }
 
 type Res = Response;
@@ -201,6 +232,44 @@ async fn ws_loop(mut sock: WebSocket, mut rx: tokio::sync::watch::Receiver<crate
 struct OpenCamera { driver: String, id: String }
 async fn camera_open(s: State<AppState>, Json(b): Json<OpenCamera>) -> Res {
     run(s, Command::OpenCamera { driver: b.driver, id: b.id }).await
+}
+
+#[derive(Deserialize)]
+struct OpenWheelBody { driver: String, id: String }
+async fn filter_wheel_open(s: State<AppState>, Json(b): Json<OpenWheelBody>) -> Res {
+    run(s, Command::OpenFilterWheel { driver: b.driver, id: b.id }).await
+}
+
+#[derive(Deserialize)]
+struct WheelSelectBody { slot: Option<u32>, name: Option<String> }
+/// Turns the filter wheel to a slot (from 0) or to a filter by name; it returns at once and the status follows the turn.
+async fn filter_wheel_select(s: State<AppState>, Json(b): Json<WheelSelectBody>) -> Res {
+    run(s, Command::FilterWheelSelect { slot: b.slot, name: b.name }).await
+}
+
+#[derive(Deserialize)]
+struct OpenCoverBody { driver: String, id: String }
+async fn flat_cover_connect(s: State<AppState>, Json(b): Json<OpenCoverBody>) -> Res {
+    run(s, Command::OpenFlatCover { driver: b.driver, id: b.id }).await
+}
+
+#[derive(Deserialize)]
+struct CoverCapBody { open: bool }
+/// Opens or closes the flat cover's cap; it returns at once and the status follows the move.
+async fn flat_cover_cap(s: State<AppState>, Json(b): Json<CoverCapBody>) -> Res {
+    run(s, Command::FlatCoverCap { open: b.open }).await
+}
+
+#[derive(Deserialize)]
+struct CoverLightBody { on: Option<bool>, brightness: Option<u32> }
+async fn flat_cover_light(s: State<AppState>, Json(b): Json<CoverLightBody>) -> Res {
+    run(s, Command::FlatCoverLight { on: b.on, brightness: b.brightness }).await
+}
+
+#[derive(Deserialize)]
+struct WheelSettingsBody { names: Option<Vec<String>>, slots: Option<u32> }
+async fn filter_wheel_settings(s: State<AppState>, Json(b): Json<WheelSettingsBody>) -> Res {
+    run(s, Command::FilterWheelSettings { names: b.names, slots: b.slots }).await
 }
 
 #[derive(Deserialize)]
@@ -399,9 +468,9 @@ async fn capture_single(s: State<AppState>, Json(b): Json<Single>) -> Res {
 }
 
 #[derive(Deserialize)]
-struct Sequence { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, format: Option<String>, on_full: Option<String>, #[serde(default)] home_when_done: bool }
+struct Sequence { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, format: Option<String>, on_full: Option<String>, #[serde(default)] home_when_done: bool, filter: Option<String> }
 async fn capture_sequence(s: State<AppState>, Json(b): Json<Sequence>) -> Res {
-    run(s, Command::CaptureBursts { name: b.name, frames: b.frames, seconds: b.seconds, interval_s: None, bursts: None, format: b.format, on_full: b.on_full, home_when_done: b.home_when_done }).await
+    run(s, Command::CaptureBursts { name: b.name, frames: b.frames, seconds: b.seconds, interval_s: None, bursts: None, format: b.format, on_full: b.on_full, home_when_done: b.home_when_done, filter: b.filter }).await
 }
 
 #[derive(Deserialize)]
@@ -412,9 +481,9 @@ async fn capture_lanes(s: State<AppState>, Json(b): Json<LanesBody>) -> Res {
 }
 
 #[derive(Deserialize)]
-struct Bursts { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, interval_s: f64, bursts: Option<u32>, format: Option<String>, on_full: Option<String>, #[serde(default)] home_when_done: bool }
+struct Bursts { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, interval_s: f64, bursts: Option<u32>, format: Option<String>, on_full: Option<String>, #[serde(default)] home_when_done: bool, filter: Option<String> }
 async fn capture_bursts(s: State<AppState>, Json(b): Json<Bursts>) -> Res {
-    run(s, Command::CaptureBursts { name: b.name, frames: b.frames, seconds: b.seconds, interval_s: Some(b.interval_s), bursts: b.bursts, format: b.format, on_full: b.on_full, home_when_done: b.home_when_done }).await
+    run(s, Command::CaptureBursts { name: b.name, frames: b.frames, seconds: b.seconds, interval_s: Some(b.interval_s), bursts: b.bursts, format: b.format, on_full: b.on_full, home_when_done: b.home_when_done, filter: b.filter }).await
 }
 
 async fn capture_after_burst(s: State<AppState>, Json(b): Json<serde_json::Value>) -> Res {
@@ -1222,8 +1291,53 @@ mod catalog_tests {
 
     #[test]
     fn zwo_cameras_with_a_verified_switch_point_have_it() {
-        for (name, gain) in [("ZWO ASI294MC Pro", 120), ("ZWO ASI662MC", 200), ("ZWO ASI2600MC Pro", 100), ("ZWO ASI664MC", 180)] {
+        for (name, gain) in [("ZWO ASI294MC Pro", 120), ("ZWO ASI662MC", 200), ("ZWO ASI2600MC Pro", 100), ("ZWO ASI2600MM Pro", 100), ("ZWO ASI664MC", 180), ("ZWO ASI462MM", 80)] {
             assert_eq!(entry_for(name)["hcg_gain"], gain, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_asi2600_mono_and_colour_and_the_asi462_pick_their_own_entry() {
+        assert_eq!(entry_for("ZWO ASI2600MM Pro")["model"], "ASI2600MM Pro");
+        assert_eq!(entry_for("ZWO ASI2600MC Pro")["model"], "ASI2600MC Pro");
+        assert_eq!(entry_for("ZWO ASI462MM")["model"], "ASI462MM");
+        assert_eq!(entry_for("ZWO ASI2600MM Pro")["qe_peak_pct"], 91);
+    }
+
+    fn mount_for(info: &str) -> Value {
+        let cat: Value = serde_json::from_str(CATALOG).unwrap();
+        let l = info.to_lowercase();
+        cat["mounts"].as_array().unwrap().iter()
+            .filter(|e| e["match"].as_str().is_some_and(|m| l.contains(&m.to_lowercase())))
+            .max_by_key(|e| e["match"].as_str().map_or(0, str::len)).cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn the_zwo_mounts_pick_their_own_entry() {
+        for (info, model) in [
+            ("ZWO AM5 on /dev/ttyACM0", "AM5 / AM5N"), ("ZWO AM5N on /dev/serial/by-id/usb-ZWO", "AM5 / AM5N"), ("ZWO AM5 over Bluetooth", "AM5 / AM5N"),
+            ("ZWO AM7 on /dev/ttyACM0", "AM7"), ("ZWO AM3 on /dev/ttyACM0", "AM3"), ("ZWO AM3N on /dev/ttyACM0", "AM3"),
+        ] {
+            assert_eq!(mount_for(info)["model"], model, "{info}");
+        }
+        let am5 = mount_for("ZWO AM5 on /dev/ttyACM0");
+        assert_eq!(am5["image"], "zwo-am5.webp");
+        assert!(am5["sources"].as_array().is_some_and(|s| !s.is_empty()));
+        assert!(am5["notes"].as_str().unwrap().contains("0.25x to 1440x"));
+        assert!(mount_for("ZWO AM7 on /dev/ttyACM0")["notes"].as_str().unwrap().contains("Not verified"));
+    }
+
+    #[test]
+    fn every_picture_named_in_the_catalog_exists() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/public/devices");
+        let cat: Value = serde_json::from_str(CATALOG).unwrap();
+        for list in ["cameras", "mounts"] {
+            for e in cat[list].as_array().unwrap() {
+                if let Some(img) = e["image"].as_str() {
+                    assert!(dir.join(img).is_file(), "{} names {img}, which is not in web/public/devices", e["match"]);
+                    assert!(e["image_source"].as_str().is_some_and(|s| s.starts_with("https://")), "{} has a picture but no image_source", e["match"]);
+                }
+            }
         }
     }
 }
@@ -1250,5 +1364,32 @@ mod cooler_body_tests {
     fn the_retired_immediate_field_is_ignored() {
         let b: CoolerBody = serde_json::from_value(json!({ "on": false, "immediate": true })).unwrap();
         assert_eq!(b.on, Some(false));
+    }
+}
+
+#[cfg(test)]
+mod page_cache_tests {
+    use super::*;
+    use tower_http::services::ServeDir;
+
+    #[tokio::test]
+    async fn the_page_is_never_answered_304_or_cached_but_hashed_files_keep_their_caching() {
+        let d = std::env::temp_dir().join(format!("rf-pagecache-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("assets")).unwrap();
+        std::fs::write(d.join("index.html"), "<html>new</html>").unwrap();
+        std::fs::write(d.join("assets/index-abc.js"), "x").unwrap();
+        let app = || Router::new().fallback_service(ServeDir::new(&d)).layer(axum::middleware::from_fn(no_stale_pages));
+        // what a browser sends when it kept yesterday's page: the date of the file itself
+        let lm = ServeDir::new(&d).oneshot(axum::http::Request::get("/index.html").body(Body::empty()).unwrap()).await.unwrap().headers().get(header::LAST_MODIFIED).cloned().unwrap();
+        let get = |p: &str| axum::http::Request::get(p).header(header::IF_MODIFIED_SINCE, lm.clone()).body(Body::empty()).unwrap();
+        for p in ["/", "/index.html"] {
+            let r = app().oneshot(get(p)).await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK, "{p} must be read again, not 304");
+            assert!(r.headers().get(header::LAST_MODIFIED).is_none() && r.headers().get(header::ETAG).is_none());
+            assert!(r.headers()[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"));
+        }
+        let r = app().oneshot(get("/assets/index-abc.js")).await.unwrap();
+        assert_eq!(r.status(), StatusCode::NOT_MODIFIED, "a hashed file keeps its conditional caching");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

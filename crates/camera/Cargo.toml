@@ -13,6 +13,9 @@ playerone = ["dep:playerone-sdk"]
 # ZWO ASI cameras: the vendor library (libASICamera2, Debian package libasi) is dlopen-ed at run time.
 asi = ["dep:libloading", "dep:log"]
 
+# ToupTek cameras (and the filter wheels on the same SDK): libtoupcam (INDI package libtoupcam) is dlopen-ed at run time.
+toupcam = ["dep:libloading", "dep:log"]
+
 [dependencies]
 rustflare-core.workspace = true
 libloading = { version = "0.8", optional = true }
