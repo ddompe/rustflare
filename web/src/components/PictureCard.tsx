@@ -6,6 +6,7 @@ const KEY = 'rf.card.'
 type Pos = { x: number; y: number }
 const load = (id: string): Pos | null => { try { const v = JSON.parse(localStorage.getItem(KEY + id) ?? 'null'); return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? v : null } catch { return null } }
 const GAP = 4 // px kept between a card and the edge of its room
+const MIN_PART = 150 // px: the least a card gets of the room beside the Start strip before it covers the strip instead
 const STEP = 16 // px one arrow key moves a card (Shift: four times as far)
 
 /** The one layer the cards float in: the whole page, fixed, in front of the stage and the panels, behind the dialogs and the tour. */
@@ -38,8 +39,8 @@ function room() {
  * - The title and the Close button sit in a vertical strip at the card's LEFT edge (40 px wide), so the content has the card's full height. The strip is
  *   the drag handle: a mouse or a finger drags it; with the handle focused the arrow keys move the card (Shift: further); a double tap or double click
  *   puts the card back where it opens; Escape or Close closes it.
- * - The card opens beside the rail (`home`), over the picture. When the picture is too short for it, it opens below the Start strip (the picture and the
- *   Start button stay in view) or, if that does not fit either, as high as the room allows.
+ * - The card opens beside the rail (`home`), over the picture. When the picture is too short for it, it opens below the Start strip (or above it, where
+ *   there is more room), as tall as that part and scrolling inside, so the picture and the Start button stay in view; drag it and it gets the whole room.
  * - It can be dragged anywhere over the page, but never off the screen and never over the header, the tab bar or the status line. Its content area is
  *   as tall as the room allows and scrolls inside the card when it is taller. The page itself never scrolls.
  * - Its place is remembered per card (localStorage `rf.card.<id>`) and re-fitted when the window, the rail or the card's size changes (rotating the phone).
@@ -71,16 +72,23 @@ export function PictureCard({ id, title, label, testId, onClose, children, home 
     const s = stage?.getBoundingClientRect()
     el.style.setProperty('--card-max-h', `${R.b - R.t - 2 * GAP}px`)
     el.style.setProperty('--card-max-w', `${Math.min(R.r - R.l, s && s.width > 0 ? s.width : R.r - R.l) - 2 * GAP}px`)
-    const c = el.getBoundingClientRect()
+    let c = el.getBoundingClientRect()
     const fit = (x: number, y: number) => ({ x: Math.round(Math.min(Math.max(R.l + GAP, x), R.r - GAP - c.width)), y: Math.round(Math.min(Math.max(R.t + GAP, y), R.b - GAP - c.height)) })
     let p: Pos
     if (user.current) p = fit(user.current.x, user.current.y)
     else {
       const x = s ? (home === 'left' ? s.left + GAP : s.right - GAP - c.width) : R.r - GAP - c.width
       let y = s ? s.bottom - GAP - c.height : R.b - GAP - c.height
-      if (s && y < s.top) { // too tall for the picture: below the Start strip, so the picture and the Start button stay in view
-        const strip = rectOf('.strip')
-        if (strip && strip.top >= s.bottom - 80 && strip.bottom + GAP + c.height <= R.b - GAP) y = strip.bottom + GAP
+      const strip = s ? rectOf('.strip') : null
+      if (s && y < s.top && strip && strip.top >= s.bottom - 80) {
+        // too tall for the picture: put it where the Start strip stays in view, in the larger free part of the room (below the strip, else above it),
+        // as tall as that part and scrolling inside; with no such part of a useful size, over the strip (it can be dragged away)
+        const below = { t: strip.bottom + GAP, h: R.b - GAP - (strip.bottom + GAP) }, above = { t: R.t + GAP, h: strip.top - GAP - (R.t + GAP) }
+        const part = below.h >= c.height ? below : above.h >= c.height ? above : below.h >= above.h ? below : above
+        if (part.h >= MIN_PART) {
+          if (c.height > part.h) { el.style.setProperty('--card-max-h', `${part.h}px`); c = el.getBoundingClientRect() }
+          y = part.t
+        }
       }
       p = fit(x, y)
     }
