@@ -33,6 +33,7 @@ test('the rail has no Rotator button until one is connected, the Camera tab conn
   await expect(page.locator('.rail')).toBeVisible()
   await expect(railButton(page)).toHaveCount(0) // absent, not greyed
   await expect(page.getByRole('button', { name: 'Rotator', exact: true })).toHaveCount(0)
+  await page.getByRole('tab', { name: /^Camera/ }).click() // the tab the picture is measured on (which tab opens first depends on the set-up state earlier tests left)
   await expect(page.getByRole('img', { name: 'live view' })).toBeVisible() // measured once the picture is there
   const before = await settledLiveBox(page)
   const rail = (await page.locator('.rail').boundingBox())!

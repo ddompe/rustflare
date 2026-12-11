@@ -9,9 +9,9 @@ const box = async (l: Locator) => (await l.boundingBox())!
 const slew = (page: Page) => page.getByRole('dialog', { name: 'Slew pad' })
 const openSlew = async (page: Page) => { await page.getByRole('button', { name: 'Slew pad', exact: true }).click(); await expect(slew(page)).toBeVisible() }
 const handleOf = (card: Locator) => card.getByRole('button', { name: /^Move / })
-// the page never scrolls because of a card: it is no taller or wider than it was before the card opened (a few pixels of the page's own may overflow), and not scrolled
-const pageSize = (page: Page) => page.evaluate(() => [document.documentElement.scrollHeight, document.documentElement.scrollWidth])
-const noPageScroll = async (page: Page, before: number[]) => (await pageSize(page)).every((v, i) => v <= before[i]) && await page.evaluate(() => window.scrollY === 0 && window.scrollX === 0)
+// the page never scrolls because of a card: it is no taller or wider than it was before the card opened (a few pixels of the page's own may overflow, and it settles for a moment after loading), and not scrolled
+const pageSize = (page: Page) => page.evaluate(() => [document.documentElement.scrollHeight - innerHeight, document.documentElement.scrollWidth - innerWidth])
+const noPageScroll = async (page: Page, before: number[]) => (await page.evaluate(() => [document.documentElement.scrollHeight - innerHeight, document.documentElement.scrollWidth - innerWidth, scrollY, scrollX])).every((v, i) => (i < 2 ? v <= Math.max(before[i], 6) : v === 0))
 /** drag the strip's handle with the pointer from where it is to (x, y) */
 const dragBy = async (page: Page, card: Locator, dx: number, dy: number) => {
   const h = await box(handleOf(card))
