@@ -1,7 +1,7 @@
 //! The filter wheel in the engine: open, turn to a slot, name the filters, and keep the screen told where it is. Like the focuser, a wheel
 //! that stops answering is dropped with a notice and the remembered one is tried again every few seconds. The wheel never turns while a
 //! recording runs (a frame half through a filter change is spoiled). Filter names and the slot count the owner chose are saved in the
-//! settings file under `filter_wheel`, PER WHEEL (ADR 0043): a map from the wheel's identity (its serial number) to its names and slots, so two
+//! settings file under `filter_wheel`, PER WHEEL (ADR 0044): a map from the wheel's identity (its serial number) to its names and slots, so two
 //! wheels do not share names and one keeps them when it is unplugged or moved to another port.
 
 use super::*;
@@ -335,7 +335,7 @@ impl Engine {
         let mut store = WheelStore::read(&self.storage);
         let (settings, migrated) = store.take_for(&key);
         if migrated {
-            // the names typed before wheels were told apart now belong to this wheel (ADR 0043)
+            // the names typed before wheels were told apart now belong to this wheel (ADR 0044)
             log::info!("filter wheel {key}: takes over the filter names saved before wheels were told apart");
             if let Err(e) = store.save(&self.storage) { log::warn!("filter wheel settings: {e}"); }
         }

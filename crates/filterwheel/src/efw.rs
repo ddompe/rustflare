@@ -16,7 +16,7 @@ use std::os::raw::{c_char, c_int};
 use std::sync::{Arc, Mutex, OnceLock};
 
 const DRIVER: &str = "efw";
-const INSTALL_HINT: &str = "ZWO's filter wheel library (libEFWFilter.so) was not found: install the package libasi (Ubuntu: multiverse, Debian: non-free), or set RUSTFLARE_EFW_LIB to its path, then restart the app";
+const INSTALL_HINT: &str = "ZWO's filter wheel library (libEFWFilter.so) was not found: the copy that ships with RustFlare (/opt/rustflare/lib) is missing, so this build has none for this computer (a developer build, or an architecture ZWO's SDK does not cover). Install the package libasi (Ubuntu: multiverse, Debian: non-free) or set RUSTFLARE_EFW_LIB to the library's path, then restart the app";
 
 #[repr(C)]
 struct EfwInfo {
@@ -87,12 +87,14 @@ fn guard<T>(f: impl FnOnce() -> Result<T>) -> Result<T> {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|p| Err(Error::Camera(format!("ZWO EFW SDK: {}", panic_text(p.as_ref())))))
 }
 
-/// The library file names to try: the override, then the Linux names (the macOS one only on macOS).
+/// The library file names to try: the override, the copy that ships with RustFlare, then the Linux names (the macOS one only on macOS).
 fn candidate_names(over: Option<String>) -> Vec<String> {
-    let mut names: Vec<String> = over.into_iter().collect();
-    let std: &[&str] = if cfg!(target_os = "macos") { &["libEFWFilter.dylib", "libEFWFilter.so", "libEFWFilter.so.1"] } else { &["libEFWFilter.so", "libEFWFilter.so.1"] };
-    names.extend(std.iter().map(|n| n.to_string()));
-    names
+    candidates_in(over, &rustflare_core::vendorlib::bundled_dirs())
+}
+
+fn candidates_in(over: Option<String>, dirs: &[std::path::PathBuf]) -> Vec<String> {
+    let system: &[&str] = if cfg!(target_os = "macos") { &["libEFWFilter.dylib", "libEFWFilter.so", "libEFWFilter.so.1"] } else { &["libEFWFilter.so", "libEFWFilter.so.1"] };
+    rustflare_core::vendorlib::candidates(over, dirs, &["libEFWFilter.so"], system)
 }
 
 /// True when the loader's words say that the file itself does not exist (as opposed to one that exists and cannot be loaded).
@@ -110,7 +112,7 @@ fn load_error(tried: &[(String, String)]) -> String {
     } else {
         format!(
             "ZWO's filter wheel library (libEFWFilter) was found but could not be loaded: {all}. This usually means the file is for another architecture, \
-             needs a library that is not installed, or is too old: install the current libasi package and remove an old copy"
+             needs a library that is not installed (libstdc++, libudev), or is too old: if it is not the copy bundled with RustFlare, remove it or unset RUSTFLARE_EFW_LIB"
         )
     }
 }
@@ -132,7 +134,10 @@ impl Sdk {
         for n in names {
             // SAFETY: loading a vendor shared library runs its initialisers; that is the point.
             match unsafe { Library::new(n) } {
-                Ok(l) => return Self::bind(l, udev),
+                Ok(l) => {
+                    log::info!("ZWO filter wheel library loaded from {n}{}", rustflare_core::vendorlib::origin_note(n));
+                    return Self::bind(l, udev);
+                }
                 Err(e) => tried.push((n.clone(), e.to_string())),
             }
         }
@@ -504,6 +509,18 @@ mod tests {
         let c = candidate_names(Some("/x/libEFWFilter.so".into()));
         assert_eq!(c[0], "/x/libEFWFilter.so");
         assert!(c.iter().any(|n| n == "libEFWFilter.so"));
+    }
+
+    #[test]
+    fn the_search_order_is_override_then_bundled_then_system() {
+        let d = std::env::temp_dir().join(format!("rf-efw-bundled-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("libEFWFilter.so"), b"x").unwrap();
+        let c = candidates_in(Some("/x/over.so".into()), &[d.clone()]);
+        assert_eq!(c[0], "/x/over.so");
+        assert_eq!(c[1], d.join("libEFWFilter.so").to_string_lossy());
+        assert_eq!(c[2], if cfg!(target_os = "macos") { "libEFWFilter.dylib" } else { "libEFWFilter.so" });
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

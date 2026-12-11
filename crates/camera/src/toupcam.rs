@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 const DRIVER: &str = "toupcam";
 const INSTALL_HINT: &str =
-    "ToupTek SDK (libtoupcam) not found; install the libtoupcam package of the INDI drivers (on Ubuntu: sudo add-apt-repository ppa:mutlaqja/ppa && sudo apt install libtoupcam)";
+    "ToupTek SDK (libtoupcam) not found. RustFlare does not ship it (ToupTek's SDK has no licence text that lets us pass it on): install the libtoupcam package of the INDI drivers (on Ubuntu: sudo add-apt-repository ppa:mutlaqja/ppa && sudo apt install libtoupcam), or download ToupTek's SDK (toupcamsdk, linux/x64 or linux/arm64/glibc) and set RUSTFLARE_TOUPCAM_LIB to the full path of its libtoupcam.so, then restart the app: sudo systemctl restart rustflare";
 
 pub(crate) const TOUPCAM_MAX: usize = 128;
 // TOUPCAM_FLAG_xxx (toupcam.h)

@@ -19,7 +19,7 @@ pub trait FilterWheel: Send {
     fn name(&self) -> String;
     /// What tells THIS wheel from another one and stays the same when it is unplugged, plugged into another port or its USB index changes (the
     /// serial number the maker put in it); `None` when the wheel has none. The filter names the owner chose are kept under it. A wheel
-    /// without one falls back to the key `driver/name` (`engine/wheel.rs`, ADR 0043).
+    /// without one falls back to the key `driver/name` (`engine/wheel.rs`, ADR 0044).
     fn identity(&self) -> Option<String> { None }
     /// How many slots it has.
     fn slots(&self) -> u32;

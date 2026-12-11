@@ -1,4 +1,4 @@
-# 0043. Filter names and the slot count belong to the wheel, not to the app
+# 0044. Filter names and the slot count belong to the wheel, not to the app
 
 - Status: Accepted (simulated wheels and mock libraries only; not yet run with real wheels)
 - Date: 2026-12-11

@@ -140,7 +140,7 @@ Status: tested on the simulator; the score has not yet been tuned on real solar 
 
 ## Focuser (ZWO EAF, Gemini EAF)
 
-**Two focusers are supported.** The **ZWO EAF** (a USB HID device; needs ZWO's library from the libasi package) and the **Gemini Astro focuser** (Gemini EAF, about $75; a USB serial device, a CH340 adapter, found among the serial ports, by its place on the USB bus when two such adapters are plugged in, for example *Gemini EAF (beta, USB port 4.1)*; **beta, tried on one unit, and the Focus tab says so while it is connected**: it beeps as the port opens and answers a few seconds later; it speaks the MyFocuserPro2 protocol that INDI's driver for it uses; if it does not answer, `scripts/probe-gemini-eaf.py` and issue #185 say what to send back). Everything below is the same for both.
+**Two focusers are supported.** The **ZWO EAF** (a USB HID device; uses ZWO's library, which ships with the package) and the **Gemini Astro focuser** (Gemini EAF, about $75; a USB serial device, a CH340 adapter, found among the serial ports, by its place on the USB bus when two such adapters are plugged in, for example *Gemini EAF (beta, USB port 4.1)*; **beta, tried on one unit, and the Focus tab says so while it is connected**: it beeps as the port opens and answers a few seconds later; it speaks the MyFocuserPro2 protocol that INDI's driver for it uses; if it does not answer, `scripts/probe-gemini-eaf.py` and issue #185 say what to send back). Everything below is the same for both.
 
 The **Focus** tab also holds the electronic focuser when one is connected (it is found by itself when plugged in; otherwise choose it in the *Focuser* list and press *Connect focuser*, the same as a camera, and *Rescan* looks again).
 
