@@ -50,7 +50,7 @@ One line at the bottom of the screen, always there, so a message appearing never
 
 ## Header: Files, theme and Hide controls
 
-**Files** opens the [file manager](record.md#files-file-manager) from any tab. The sun or moon button switches between the night theme (dark, easy on dark-adapted eyes) and a **daylight theme** (light, high contrast, for bright sun on a phone screen); the image stays black in both. **Hide controls** shows the image only.
+**Files** opens the [file manager](record.md#files-file-manager) from any tab. The sun or moon button switches between the night theme (dark, easy on dark-adapted eyes) and a **daylight theme** (light, high contrast, for bright sun on a phone screen); the image stays black in both. **Hide controls** shows the image only. On a narrow portrait phone (a small phone, or an enlarged display setting) the left rail is narrower (400 px wide or less), the Start button reads *Start · 100 frames* (440 px or less; it wraps rather than being cut at 320 px), and at 370 px or less the **?**, **Files**, theme and **Hide controls** buttons are icons without words.
 
 ## The Start strip and the recording bar
 
