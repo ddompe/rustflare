@@ -1,13 +1,16 @@
 //! The filter wheel in the engine: open, turn to a slot, name the filters, and keep the screen told where it is. Like the focuser, a wheel
 //! that stops answering is dropped with a notice and the remembered one is tried again every few seconds. The wheel never turns while a
 //! recording runs (a frame half through a filter change is spoiled). Filter names and the slot count the owner chose are saved in the
-//! settings file under `filter_wheel` (they belong to the wheel the owner has, not to one USB port).
+//! settings file under `filter_wheel`, PER WHEEL (ADR 0044): a map from the wheel's identity (its serial number) to its names and slots, so two
+//! wheels do not share names and one keeps them when it is unplugged or moved to another port.
 
 use super::*;
 
 pub(super) struct OpenWheel {
     pub driver: String,
     pub id: String,
+    /// The key its settings are saved under (`wheel_key`).
+    pub key: String,
     pub dev: Box<dyn rustflare_core::FilterWheel>,
     /// The slot it was last sent to, until it is there.
     pub target: Option<u32>,
@@ -37,7 +40,7 @@ pub(super) fn turn_overdue(since: Option<Instant>, stuck: bool, now: Instant) ->
 }
 
 /// What the owner chose for the wheel, saved under `filter_wheel`.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub(super) struct WheelSettings {
     /// Filter names by slot (from 0); a missing or empty one is shown as "Slot N".
@@ -46,8 +49,100 @@ pub(super) struct WheelSettings {
     pub slots: Option<u32>,
 }
 
-pub(super) fn wheel_settings(storage: &crate::storage::Storage) -> WheelSettings {
-    crate::config::read(storage.config_file()).get("filter_wheel").and_then(|v| serde_json::from_value(v.clone()).ok()).unwrap_or_default()
+/// What is saved under `filter_wheel`: the settings of every wheel the owner has used, by key, and (only until the first wheel is opened after
+/// an upgrade) the single set of the old layout.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct WheelStore {
+    pub wheels: std::collections::BTreeMap<String, WheelSettings>,
+    /// The old layout (`{ "names": [...], "slots": n }`, one set for the whole app): given to the first wheel opened, then gone.
+    pub legacy: Option<WheelSettings>,
+}
+
+impl WheelStore {
+    /// Reads either layout. The old one is recognised by `names` or `slots` at the top (a key is an identity such as `efw-12ab...`, never
+    /// one of those words). Anything unreadable is ignored: the owner then names the filters again rather than the app failing.
+    pub fn parse(v: Option<&serde_json::Value>) -> WheelStore {
+        let Some(obj) = v.and_then(|v| v.as_object()) else { return WheelStore::default() };
+        if obj.contains_key("names") || obj.contains_key("slots") {
+            return WheelStore { wheels: Default::default(), legacy: serde_json::from_value(serde_json::Value::Object(obj.clone())).ok() };
+        }
+        let wheels = obj.iter().filter_map(|(k, v)| serde_json::from_value(v.clone()).ok().map(|s| (k.clone(), s))).collect();
+        WheelStore { wheels, legacy: None }
+    }
+
+    pub fn read(storage: &crate::storage::Storage) -> WheelStore {
+        WheelStore::parse(crate::config::read(storage.config_file()).get("filter_wheel"))
+    }
+
+    /// The settings of the wheel `key`. A wheel not seen before takes over the old layout's set if there still is one (the names typed before
+    /// wheels were told apart go to the first wheel opened after the upgrade); the second return value says so, and the caller saves.
+    pub fn take_for(&mut self, key: &str) -> (WheelSettings, bool) {
+        if let Some(s) = self.wheels.get(key) { return (s.clone(), false); }
+        match self.legacy.take() {
+            Some(l) => {
+                self.wheels.insert(key.to_string(), l.clone());
+                (l, true)
+            }
+            None => (WheelSettings::default(), false),
+        }
+    }
+
+    pub fn save(&self, storage: &crate::storage::Storage) -> Result<(), String> {
+        // the old layout is written only while it has not been given to a wheel yet
+        let v = match (&self.legacy, self.wheels.is_empty()) {
+            (Some(l), true) => serde_json::to_value(l),
+            _ => serde_json::to_value(&self.wheels),
+        };
+        crate::config::set(storage.config_file(), "filter_wheel", v.unwrap_or_default())
+    }
+}
+
+/// Opens a wheel of `driver` and returns it with the id it was opened by. The ids a driver gives are the SDK's own and are NOT stable: a ZWO
+/// EFW that was unplugged and plugged in again was 0 before and 1 after, and `efw/0` is then "not found". So:
+/// * with an identity `want` (the serial number of the wheel that was open): the remembered id is tried first, then every other wheel the
+///   driver lists, and the one whose identity is `want` is kept (a wheel with another identity is closed again). Nothing matches: an error.
+/// * without one (a wheel with no readable serial, which some real EFWs have): the remembered id if it opens, else the only wheel the driver
+///   lists (several: an error, the owner connects the one they mean).
+pub(super) fn find_wheel(
+    drivers: &[Box<dyn rustflare_core::FilterWheelDriver>],
+    driver: &str,
+    id: &str,
+    want: Option<&str>,
+) -> Result<(String, Box<dyn rustflare_core::FilterWheel>), String> {
+    let d = drivers.iter().find(|d| d.name() == driver).ok_or_else(|| format!("no filter wheel driver {driver}"))?;
+    let listed: Vec<String> = d.enumerate().map(|l| l.into_iter().map(|i| i.id).collect()).unwrap_or_default();
+    let mut tries = vec![id.to_string()];
+    match want {
+        Some(_) => tries.extend(listed.iter().filter(|l| *l != id).cloned()),
+        None if !listed.contains(&id.to_string()) && listed.len() == 1 => tries.push(listed[0].clone()),
+        None => {}
+    }
+    let mut first_err = None;
+    for t in tries {
+        match d.open(&t) {
+            Ok(dev) => match want {
+                None => return Ok((t, dev)),
+                Some(w) if dev.identity().as_deref() == Some(w) => return Ok((t, dev)),
+                Some(_) => {} // another wheel: dropped (closed)
+            },
+            Err(e) => { first_err.get_or_insert(e.to_string()); }
+        }
+    }
+    Err(match (first_err, want) {
+        (Some(e), None) => e,
+        (_, Some(w)) => format!("the filter wheel {w} is not connected"),
+        (None, None) => format!("no filter wheel {id}"),
+    })
+}
+
+/// The key a wheel's settings are saved under: its identity (the maker's serial number, the same on every port) when it has one, otherwise
+/// `driver/name` (the id is left out on purpose: the SDK renumbers a wheel when it is plugged in again). Two wheels of one model that both
+/// have no serial therefore share their names; a real EFW may have none (its USB descriptor can carry serial 0).
+pub(super) fn wheel_key(driver: &str, name: &str, identity: Option<&str>) -> String {
+    match identity.map(str::trim).filter(|i| !i.is_empty()) {
+        Some(i) => i.to_string(),
+        None => format!("{driver}/{name}"),
+    }
 }
 
 /// The name the screen shows for a slot (from 0).
@@ -68,18 +163,31 @@ impl Engine {
     }
 
     pub(super) fn cmd_open_filter_wheel(&mut self, driver: String, id: String) -> Reply {
+        // the screen's "Reconnect" asks for the id the wheel had: after a re-plug the SDK has given it another one, so the wheel that was open
+        // is looked for by its identity
+        let want = self.wheel.as_ref().filter(|w| w.driver == driver && w.id == id).and_then(|w| w.dev.identity());
         self.close_wheel();
-        self.open_wheel(&driver, &id)?;
-        if driver != "simulator" {
-            self.startup.filter_wheel = Some((driver, id));
+        self.open_wheel_matching(&driver, &id, want.as_deref())?;
+        self.remember_wheel();
+        Ok(json!({}))
+    }
+
+    /// Remembers the open wheel for the next start and for a reconnection (the simulator is not remembered).
+    fn remember_wheel(&mut self) {
+        let Some(w) = self.wheel.as_ref() else { return };
+        if w.driver == "simulator" { return; }
+        let now = (Some((w.driver.clone(), w.id.clone())), w.dev.identity());
+        if (self.startup.filter_wheel.clone(), self.startup.filter_wheel_identity.clone()) != now {
+            self.startup.filter_wheel = now.0;
+            self.startup.filter_wheel_identity = now.1;
             self.save_startup();
         }
-        Ok(json!({}))
     }
 
     pub(super) fn cmd_close_filter_wheel(&mut self) -> Reply {
         self.close_wheel();
         self.startup.filter_wheel = None; // closing on purpose: do not reopen it by itself
+        self.startup.filter_wheel_identity = None;
         self.save_startup();
         Ok(json!({}))
     }
@@ -188,6 +296,8 @@ impl Engine {
 
     /// Saves the filter names and, for a wheel that takes it, the slot count.
     pub(super) fn cmd_filter_wheel_settings(&mut self, names: Option<Vec<String>>, slots: Option<u32>) -> Reply {
+        if names.is_none() && slots.is_none() { return Ok(json!({})); }
+        let key = self.wheel.as_ref().ok_or("no filter wheel open")?.key.clone();
         if let Some(n) = slots {
             let w = self.wheel.as_mut().ok_or("no filter wheel open")?;
             if !w.dev.slot_choices().contains(&n) {
@@ -203,30 +313,50 @@ impl Engine {
             }
             self.wheel_settings.names = n;
         }
-        crate::config::set(self.storage.config_file(), "filter_wheel", serde_json::to_value(&self.wheel_settings).unwrap_or_default())?;
+        // saved under this wheel's key, the others stay as they are
+        let mut store = WheelStore::read(&self.storage);
+        store.legacy = None; // it was given to the first wheel when that one opened
+        store.wheels.insert(key, self.wheel_settings.clone());
+        store.save(&self.storage)?;
         self.refresh_wheel_status();
         Ok(json!({}))
     }
 
     pub(super) fn open_wheel(&mut self, driver: &str, id: &str) -> Result<(), String> {
-        let d = self.wheel_drivers.iter().find(|d| d.name() == driver).ok_or_else(|| format!("no filter wheel driver {driver}"))?;
-        let mut dev = d.open(id).map_err(s)?;
-        if let Some(n) = self.wheel_settings.slots {
+        self.open_wheel_matching(driver, id, None)
+    }
+
+    /// Opens the wheel `id` of `driver`, or, when the SDK has given it another id since (after it was plugged in again), the wheel with the
+    /// identity `want` (see `find_wheel`).
+    pub(super) fn open_wheel_matching(&mut self, driver: &str, id: &str, want: Option<&str>) -> Result<(), String> {
+        let (found_id, mut dev) = find_wheel(&self.wheel_drivers, driver, id, want)?;
+        let id = found_id.as_str();
+        let key = wheel_key(driver, &dev.name(), dev.identity().as_deref());
+        let mut store = WheelStore::read(&self.storage);
+        let (settings, migrated) = store.take_for(&key);
+        if migrated {
+            // the names typed before wheels were told apart now belong to this wheel (ADR 0044)
+            log::info!("filter wheel {key}: takes over the filter names saved before wheels were told apart");
+            if let Err(e) = store.save(&self.storage) { log::warn!("filter wheel settings: {e}"); }
+        }
+        if let Some(n) = settings.slots {
             if dev.slot_choices().contains(&n) && n != dev.slots() {
                 dev.set_slots(n).map_err(s)?;
             }
         }
         let position = dev.position().map_err(s)?;
-        log::info!("filter wheel {driver}/{id} open: {} ({} slots) at {:?}", dev.name(), dev.slots(), position);
-        self.event("filter_wheel_open", json!({ "driver": driver, "id": id, "name": dev.name(), "slots": dev.slots(), "position": position }));
+        log::info!("filter wheel {driver}/{id} open: {} ({} slots) at {:?}, settings key {key}", dev.name(), dev.slots(), position);
+        self.event("filter_wheel_open", json!({ "driver": driver, "id": id, "name": dev.name(), "slots": dev.slots(), "position": position, "identity": dev.identity() }));
+        self.wheel_settings = settings;
         let since = position.is_none().then(Instant::now); // a reset on connecting turns it too
-        self.wheel = Some(OpenWheel { driver: driver.into(), id: id.into(), dev, target: None, position, since, stuck: false });
+        self.wheel = Some(OpenWheel { driver: driver.into(), id: id.into(), key, dev, target: None, position, since, stuck: false });
         self.refresh_wheel_status();
         Ok(())
     }
 
     pub(super) fn close_wheel(&mut self) {
         self.wheel = None;
+        self.wheel_settings = WheelSettings::default(); // the next wheel loads its own
         self.status.filter_wheel = None;
     }
 
@@ -238,6 +368,7 @@ impl Engine {
                 driver: w.driver.clone(),
                 id: w.id.clone(),
                 name: w.dev.name(),
+                identity: w.dev.identity(),
                 slots,
                 slot_choices: w.dev.slot_choices(),
                 position: w.position,
@@ -262,7 +393,11 @@ impl Engine {
             if self.startup.enabled && self.last_wheel_try.elapsed() >= Duration::from_secs(5) {
                 self.last_wheel_try = Instant::now();
                 if let Some((driver, id)) = self.startup.filter_wheel.clone() {
-                    if self.open_wheel(&driver, &id).is_ok() { self.publish(); }
+                    let want = self.startup.filter_wheel_identity.clone();
+                    if self.open_wheel_matching(&driver, &id, want.as_deref()).is_ok() {
+                        self.remember_wheel(); // it may have another id now
+                        self.publish();
+                    }
                 }
             }
             return;
@@ -311,8 +446,111 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::{filter_name, turn_overdue, WHEEL_MOVE_LIMIT};
+    use super::{filter_name, turn_overdue, wheel_key, WheelSettings, WheelStore, WHEEL_MOVE_LIMIT};
+    use serde_json::json;
     use std::time::{Duration, Instant};
+
+    /// A driver whose wheels are (id, name, identity) and can be re-numbered, as the ZWO library does after a re-plug.
+    struct FakeDriver(std::sync::Arc<std::sync::Mutex<Vec<(&'static str, &'static str, Option<&'static str>)>>>);
+    struct FakeWheel(&'static str, Option<&'static str>);
+    impl rustflare_core::FilterWheel for FakeWheel {
+        fn name(&self) -> String { self.0.into() }
+        fn identity(&self) -> Option<String> { self.1.map(String::from) }
+        fn slots(&self) -> u32 { 5 }
+        fn position(&mut self) -> rustflare_core::Result<Option<u32>> { Ok(Some(0)) }
+        fn move_to(&mut self, _: u32) -> rustflare_core::Result<()> { Ok(()) }
+    }
+    impl rustflare_core::FilterWheelDriver for FakeDriver {
+        fn name(&self) -> &'static str { "efw" }
+        fn enumerate(&self) -> rustflare_core::Result<Vec<rustflare_core::FilterWheelInfo>> {
+            Ok(self.0.lock().unwrap().iter().map(|w| rustflare_core::FilterWheelInfo { driver: "efw".into(), id: w.0.into(), name: w.1.into() }).collect())
+        }
+        fn open(&self, id: &str) -> rustflare_core::Result<Box<dyn rustflare_core::FilterWheel>> {
+            self.0.lock().unwrap().iter().find(|w| w.0 == id).map(|w| Box::new(FakeWheel(w.1, w.2)) as Box<dyn rustflare_core::FilterWheel>).ok_or_else(|| rustflare_core::Error::NotFound(format!("ZWO filter wheel {id}")))
+        }
+    }
+
+    #[test]
+    fn a_wheel_that_was_plugged_in_again_under_another_id_is_found_by_its_serial() {
+        let wheels = std::sync::Arc::new(std::sync::Mutex::new(vec![("0", "ZWO EFW", Some("efw-aa"))]));
+        let drivers: Vec<Box<dyn rustflare_core::FilterWheelDriver>> = vec![Box::new(FakeDriver(wheels.clone()))];
+        let (id, dev) = super::find_wheel(&drivers, "efw", "0", Some("efw-aa")).unwrap();
+        assert_eq!((id.as_str(), dev.identity().as_deref()), ("0", Some("efw-aa")));
+        // unplugged and plugged in: the library numbers it 1; "efw/0" is not found any more
+        *wheels.lock().unwrap() = vec![("1", "ZWO EFW", Some("efw-aa"))];
+        assert!(drivers[0].open("0").is_err());
+        let (id, dev) = super::find_wheel(&drivers, "efw", "0", Some("efw-aa")).unwrap();
+        assert_eq!(id, "1");
+        // the key (so the names) is the same as before
+        assert_eq!(wheel_key("efw", &dev.name(), dev.identity().as_deref()), "efw-aa");
+        // two wheels, the remembered id now belongs to the OTHER one: the serial decides
+        *wheels.lock().unwrap() = vec![("0", "ZWO EFW", Some("efw-bb")), ("1", "ZWO EFW", Some("efw-aa"))];
+        assert_eq!(super::find_wheel(&drivers, "efw", "0", Some("efw-aa")).unwrap().0, "1");
+        // the wheel is not there at all
+        *wheels.lock().unwrap() = vec![("0", "ZWO EFW", Some("efw-bb"))];
+        assert!(super::find_wheel(&drivers, "efw", "0", Some("efw-aa")).err().unwrap().contains("efw-aa"));
+    }
+
+    #[test]
+    fn a_wheel_with_no_serial_is_found_again_as_the_only_wheel_of_its_driver() {
+        let wheels = std::sync::Arc::new(std::sync::Mutex::new(vec![("0", "ZWO EFW", None)]));
+        let drivers: Vec<Box<dyn rustflare_core::FilterWheelDriver>> = vec![Box::new(FakeDriver(wheels.clone()))];
+        assert_eq!(super::find_wheel(&drivers, "efw", "0", None).unwrap().0, "0");
+        *wheels.lock().unwrap() = vec![("1", "ZWO EFW", None)];
+        let (id, dev) = super::find_wheel(&drivers, "efw", "0", None).unwrap();
+        assert_eq!(id, "1");
+        // no identity: the key is driver/name, the same for id 0 and id 1, so the names stay
+        assert_eq!(wheel_key("efw", &dev.name(), dev.identity().as_deref()), "efw/ZWO EFW");
+        // two wheels and neither is the remembered id: not guessed
+        *wheels.lock().unwrap() = vec![("1", "ZWO EFW", None), ("2", "ZWO EFW", None)];
+        assert!(super::find_wheel(&drivers, "efw", "0", None).is_err());
+        assert!(super::find_wheel(&drivers, "toupcam", "0", None).is_err(), "no such driver");
+    }
+
+    #[test]
+    fn a_wheel_is_kept_under_its_identity_or_else_under_driver_id_and_name() {
+        assert_eq!(wheel_key("efw", "ZWO EFW", Some("efw-12ab")), "efw-12ab");
+        assert_eq!(wheel_key("toupcam", "ToupTek EFW", None), "toupcam/ToupTek EFW", "no id in it: the SDK renumbers wheels");
+        assert_eq!(wheel_key("toupcam", "ToupTek EFW", Some(" ")), "toupcam/ToupTek EFW", "a blank identity is none");
+    }
+
+    #[test]
+    fn the_store_reads_both_layouts_and_gives_the_old_one_to_the_first_wheel_only() {
+        let old = json!({ "names": ["L", "Ha"], "slots": 8 });
+        let mut s = WheelStore::parse(Some(&old));
+        assert!(s.wheels.is_empty() && s.legacy.is_some());
+        let (a, migrated) = s.take_for("efw-aa");
+        assert!(migrated);
+        assert_eq!((a.names, a.slots), (vec!["L".to_string(), "Ha".to_string()], Some(8)));
+        let (b, migrated) = s.take_for("efw-bb");
+        assert!(!migrated && b.names.is_empty() && b.slots.is_none(), "the second wheel starts empty");
+        let (a2, migrated) = s.take_for("efw-aa");
+        assert!(!migrated && a2.slots == Some(8), "the first keeps them");
+        // the new layout round trips and has no legacy
+        let v = serde_json::to_value(&s.wheels).unwrap();
+        let s2 = WheelStore::parse(Some(&v));
+        assert_eq!(s2.legacy.is_none(), true);
+        assert_eq!(s2.wheels["efw-aa"].slots, Some(8));
+        // nothing, or rubbish, is an empty store
+        assert_eq!(WheelStore::parse(None), WheelStore::default());
+        assert_eq!(WheelStore::parse(Some(&json!("x"))), WheelStore::default());
+        assert_eq!(WheelStore::parse(Some(&json!({ "efw-aa": 5 }))), WheelStore::default());
+        let _ = WheelSettings::default();
+    }
+
+    #[test]
+    fn a_wheel_without_an_identity_keeps_its_names_under_its_fallback_key() {
+        let mut s = WheelStore::default();
+        let k = wheel_key("toupcam", "ToupTek EFW", None);
+        let (mut w, _) = s.take_for(&k);
+        w.names = vec!["Ha".into()];
+        s.wheels.insert(k.clone(), w);
+        let v = serde_json::to_value(&s.wheels).unwrap();
+        let again = WheelStore::parse(Some(&v));
+        assert_eq!(again.wheels[&k].names[0], "Ha");
+        assert_eq!(wheel_key("toupcam", "ToupTek EFW", None), k, "another port or another id is the same wheel without a serial");
+        assert!(!again.wheels.contains_key(&wheel_key("efw", "ZWO EFW", None)), "another model is another wheel");
+    }
 
     #[test]
     fn a_turn_is_called_stuck_once_after_the_limit() {

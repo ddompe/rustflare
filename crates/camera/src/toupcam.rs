@@ -124,6 +124,8 @@ pub(crate) trait Sdk: Send + Sync {
     fn close(&self, h: usize);
     fn put_option(&self, h: usize, opt: u32, v: i32) -> std::result::Result<(), i32>;
     fn get_option(&self, h: usize, opt: u32) -> std::result::Result<i32, i32>;
+    /// The device's serial number (32 characters), `Err` when the library or the device has none.
+    fn serial(&self, h: usize) -> std::result::Result<String, i32>;
     fn auto_expo(&self, h: usize, on: bool) -> std::result::Result<(), i32>;
     fn expo_range(&self, h: usize) -> std::result::Result<(u32, u32, u32), i32>;
     fn get_expo(&self, h: usize) -> std::result::Result<u32, i32>;
@@ -216,6 +218,7 @@ type FnEnum = unsafe extern "C" fn(*mut RawDeviceV2) -> c_uint;
 type FnOpen = unsafe extern "C" fn(*const c_char) -> Handle;
 type FnClose = unsafe extern "C" fn(Handle);
 type FnPutOpt = unsafe extern "C" fn(Handle, c_uint, c_int) -> c_int;
+type FnSerial = unsafe extern "C" fn(Handle, *mut c_char) -> c_int;
 type FnGetOpt = unsafe extern "C" fn(Handle, c_uint, *mut c_int) -> c_int;
 type FnPutInt = unsafe extern "C" fn(Handle, c_int) -> c_int;
 type FnRange32 = unsafe extern "C" fn(Handle, *mut c_uint, *mut c_uint, *mut c_uint) -> c_int;
@@ -238,6 +241,8 @@ struct RealSdk {
     close: FnClose,
     put_option: FnPutOpt,
     get_option: FnGetOpt,
+    /// `Toupcam_get_SerialNumber`: missing from old libraries, so optional.
+    serial: Option<FnSerial>,
     auto_expo: FnPutInt,
     expo_range: FnRange32,
     get_expo: FnGet32,
@@ -303,6 +308,8 @@ impl RealSdk {
             close: sym!("Toupcam_Close", FnClose),
             put_option: sym!("Toupcam_put_Option", FnPutOpt),
             get_option: sym!("Toupcam_get_Option", FnGetOpt),
+            // SAFETY: char sn[32] in toupcam.h.
+            serial: unsafe { lib.get::<FnSerial>(b"Toupcam_get_SerialNumber\0") }.ok().map(|f| *f),
             auto_expo: sym!("Toupcam_put_AutoExpoEnable", FnPutInt),
             expo_range: sym!("Toupcam_get_ExpTimeRange", FnRange32),
             get_expo: sym!("Toupcam_get_ExpoTime", FnGet32),
@@ -361,6 +368,12 @@ impl Sdk for RealSdk {
         let mut v: c_int = 0;
         hr(unsafe { (self.get_option)(Self::h(h), opt, &mut v) })?;
         Ok(v)
+    }
+    fn serial(&self, h: usize) -> std::result::Result<String, i32> {
+        let f = self.serial.ok_or(0x8000_4001u32 as i32)?;
+        let mut sn = [0 as c_char; 33];
+        hr(unsafe { f(Self::h(h), sn.as_mut_ptr()) })?;
+        Ok(cstr(&sn))
     }
     fn auto_expo(&self, h: usize, on: bool) -> std::result::Result<(), i32> {
         hr(unsafe { (self.auto_expo)(Self::h(h), on as c_int) })
@@ -765,6 +778,8 @@ pub(crate) struct ToupWheel {
     h: usize,
     name: String,
     slots: u32,
+    /// The serial number the library gave, when it did.
+    serial: Option<String>,
 }
 
 /// Opens the wheel and resets it (position -1), as INDI does on every connection: the wheel finds its reference and the position reads
@@ -788,7 +803,9 @@ pub(crate) fn open_wheel(s: Arc<dyn Sdk>, id: &str) -> Result<ToupWheel> {
         s.close(h);
         return Err(e);
     }
-    Ok(ToupWheel { sdk: s, h, name: info.name, slots })
+    // all zeros, all f or empty means the device has none
+    let serial = s.serial(h).ok().map(|x| x.trim().to_string()).filter(|x| !x.is_empty() && !x.chars().all(|c| c == '0' || c == 'f' || c == 'F'));
+    Ok(ToupWheel { sdk: s, h, name: info.name, slots, serial })
 }
 
 impl Drop for ToupWheel {
@@ -797,6 +814,7 @@ impl Drop for ToupWheel {
 
 impl rustflare_core::FilterWheel for ToupWheel {
     fn name(&self) -> String { self.name.clone() }
+    fn identity(&self) -> Option<String> { self.serial.as_ref().map(|s| format!("toupcam-{s}")) }
     fn slots(&self) -> u32 { self.slots }
     fn slot_choices(&self) -> Vec<u32> { vec![5, 7, 8] }
     fn set_slots(&mut self, n: u32) -> Result<()> {
@@ -849,6 +867,16 @@ mod wheel_tests {
     }
 
     #[test]
+    fn the_identity_is_the_serial_the_library_gives_and_none_without() {
+        let f = Fake::new(vec![efw()]);
+        assert_eq!(open_wheel(f.clone(), "tp-1-4-9").unwrap().identity(), None, "no serial: not supported");
+        f.state.lock().unwrap().serials.insert(1, "TP110826145730ABCD1234FEDC56787".into());
+        assert_eq!(open_wheel(f.clone(), "tp-1-4-9").unwrap().identity().as_deref(), Some("toupcam-TP110826145730ABCD1234FEDC56787"));
+        f.state.lock().unwrap().serials.insert(1, "00000000000000000000000000000000".into());
+        assert_eq!(open_wheel(f, "tp-1-4-9").unwrap().identity(), None, "all zeros is no serial");
+    }
+
+    #[test]
     fn a_wheel_that_keeps_its_slot_count_is_believed() {
         let f = Fake::new(vec![efw()]);
         f.state.lock().unwrap().options.insert(OPTION_EEPROMCFG, 1);
@@ -878,6 +906,8 @@ pub(crate) mod fake {
         pub pixel: u16,
         /// For the wheel: the position it is moving to and the polls left before it is there.
         pub wheel_target: Option<(i32, u32)>,
+        /// Serial numbers by handle (a device without an entry says "not supported").
+        pub serials: HashMap<usize, String>,
     }
 
     pub(crate) struct Fake {
@@ -931,6 +961,9 @@ pub(crate) mod fake {
                 });
             }
             s.options.get(&opt).copied().ok_or(0x8000_4001u32 as i32)
+        }
+        fn serial(&self, h: usize) -> std::result::Result<String, i32> {
+            self.state.lock().unwrap().serials.get(&h).cloned().ok_or(0x8000_4001u32 as i32)
         }
         fn auto_expo(&self, _: usize, _: bool) -> std::result::Result<(), i32> { Ok(()) }
         fn expo_range(&self, _: usize) -> std::result::Result<(u32, u32, u32), i32> { Ok((32, 3_600_000_000, 2000)) }

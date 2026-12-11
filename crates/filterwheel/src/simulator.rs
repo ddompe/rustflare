@@ -13,14 +13,16 @@ impl FilterWheelDriver for SimulatorDriver {
         Ok(vec![FilterWheelInfo { driver: "simulator".into(), id: "0".into(), name: "Simulated filter wheel".into() }])
     }
     fn open(&self, id: &str) -> Result<Box<dyn FilterWheel>> {
-        if id != "0" {
-            return Err(Error::NotFound(format!("simulated filter wheel {id}")));
-        }
-        Ok(Box::new(SimWheel::new(5)))
+        // "1" is a second wheel for the tests (two wheels keep separate names): it can be opened but is not listed, so the screen shows one
+        let n: u32 = match id { "0" => 0, "1" => 1, _ => return Err(Error::NotFound(format!("simulated filter wheel {id}"))) };
+        let mut w = SimWheel::new(5);
+        w.number = n;
+        Ok(Box::new(w))
     }
 }
 
 pub struct SimWheel {
+    number: u32,
     slots: u32,
     at: u32,
     /// The slot it turns to and when it gets there.
@@ -28,11 +30,12 @@ pub struct SimWheel {
 }
 
 impl SimWheel {
-    pub fn new(slots: u32) -> SimWheel { SimWheel { slots, at: 0, moving: None } }
+    pub fn new(slots: u32) -> SimWheel { SimWheel { number: 0, slots, at: 0, moving: None } }
 }
 
 impl FilterWheel for SimWheel {
     fn name(&self) -> String { "Simulated filter wheel".into() }
+    fn identity(&self) -> Option<String> { Some(format!("simulator-{}", self.number)) }
     fn slots(&self) -> u32 { self.slots }
     fn slot_choices(&self) -> Vec<u32> { vec![5, 7, 8] }
     fn set_slots(&mut self, n: u32) -> Result<()> {
