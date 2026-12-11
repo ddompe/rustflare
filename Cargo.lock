@@ -1589,6 +1589,8 @@ dependencies = [
 name = "rustflare-filterwheel"
 version = "0.21.0"
 dependencies = [
+ "libloading",
+ "log",
  "rustflare-camera",
  "rustflare-core",
 ]
