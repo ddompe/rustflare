@@ -1356,7 +1356,7 @@ mod catalog_tests {
         assert_eq!(am5["image"], "zwo-am5.webp");
         assert!(am5["sources"].as_array().is_some_and(|s| !s.is_empty()));
         assert!(am5["notes"].as_str().unwrap().contains("0.25x to 1440x"));
-        assert!(mount_for("ZWO AM7 on /dev/ttyACM0")["notes"].as_str().unwrap().contains("Not verified"));
+        assert!(mount_for("ZWO AM7 on /dev/ttyACM0")["notes"].as_str().unwrap().contains("Not yet tested"));
     }
 
     #[test]
