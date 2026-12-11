@@ -36,11 +36,28 @@ pub fn run() -> i32 {
             }
         };
         say(format!("driver {name}: {} camera(s) listed in {} ms", list.len(), t.elapsed().as_millis()));
-        // a ZWO camera that is plugged in and cannot be listed because the SDK is not installed: the commonest reason a ZWO camera is "not found"
         #[cfg(feature = "asi")]
-        if name == "asi" && list.is_empty() && rustflare_camera::asi::zwo_device_on_usb() && !rustflare_camera::asi::sdk_present() {
-            say(format!("driver {name}: PROBLEM: a ZWO device is plugged in but the ZWO SDK is not installed, so no ZWO camera can be listed. {}", rustflare_camera::asi::install_hint()));
-            problems += 1;
+        if name == "asi" {
+            let st = rustflare_camera::asi::sdk_status();
+            match (&st.error, &st.path) {
+                (Some(e), _) => say(format!("driver asi: ZWO SDK NOT LOADED: {e}")),
+                (None, p) => say(format!(
+                    "driver asi: ZWO SDK {} loaded from {}",
+                    st.version.as_deref().unwrap_or("(version unknown)"),
+                    p.as_deref().unwrap_or("?")
+                )),
+            }
+            if st.error.is_some() && list.is_empty() && rustflare_camera::asi::zwo_usb_present() {
+                say("driver asi: PROBLEM: a ZWO device is plugged in but the ZWO SDK could not be loaded, so no ZWO camera can be listed (the line above says why and what to do)".to_string());
+                problems += 1;
+            }
+            if st.error.is_none() && list.is_empty() && rustflare_camera::asi::zwo_usb_present() {
+                say(format!(
+                    "driver asi: a ZWO device is on the USB bus but SDK {} lists 0 cameras: the SDK may be too old for this model (newer cameras are unknown to an old SDK); install the current SDK from ZWO and remove the old copy",
+                    st.version.as_deref().unwrap_or("(version unknown)")
+                ));
+                problems += 1;
+            }
         }
         for info in list {
             found += 1;

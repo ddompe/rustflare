@@ -9,6 +9,8 @@
 //! Verified on real hardware: enumeration, opening, controls (an Apollo-M MINI on a Raspberry Pi 5).
 
 use playerone_sdk::{Camera as PoaCamera, ImageFormat};
+use crate::sdkguard::{guard, guard_opt};
+use std::mem::ManuallyDrop;
 use std::time::Duration;
 use rustflare_core::camera::*;
 use rustflare_core::{Error, Frame, PixelFormat, Result};
@@ -21,6 +23,7 @@ impl CameraDriver for PlayerOneDriver {
     fn name(&self) -> &'static str { "playerone" }
 
     fn enumerate(&self) -> Result<Vec<CameraInfo>> {
+        guard(|| {
         let all = PoaCamera::all_cameras();
         Ok(all
             .iter()
@@ -34,10 +37,16 @@ impl CameraDriver for PlayerOneDriver {
                 }
             })
             .collect())
+        })
     }
 
     fn open(&self, id: &str) -> Result<Box<dyn Camera>> {
         let want: i32 = id.parse().map_err(|_| Error::Invalid(format!("camera id {id}")))?;
+        guard(|| open_camera(want, id))
+    }
+}
+
+fn open_camera(want: i32, id: &str) -> Result<Box<dyn Camera>> {
         let desc = PoaCamera::all_cameras()
             .into_iter()
             .find(|c| c.camera_id() == want)
@@ -48,12 +57,12 @@ impl CameraDriver for PlayerOneDriver {
         cam.set_image_format(ImageFormat::RAW16).map_err(err)?;
         // the bounds query is slow, so ask once: a cooled camera lists a writable target temperature
         let target_range = if cam.properties().is_has_cooler { cam.config_bounds().target_temperature.map(|b| (b.min, b.max)) } else { None };
-        Ok(Box::new(PoaCam { cam, format: ImageFormat::RAW16, streaming: false, bin: 1, target_range }))
-    }
+        Ok(Box::new(PoaCam { cam: ManuallyDrop::new(cam), format: ImageFormat::RAW16, streaming: false, bin: 1, target_range }))
 }
 
 struct PoaCam {
-    cam: PoaCamera,
+    /// In a `ManuallyDrop` so that the SDK crate's own close (which can panic) runs under a guard in our `Drop`.
+    cam: ManuallyDrop<PoaCamera>,
     format: ImageFormat,
     /// True while the camera is in continuous exposure mode.
     streaming: bool,
@@ -66,7 +75,7 @@ struct PoaCam {
 impl PoaCam {
     fn stop_stream(&mut self) {
         if self.streaming {
-            let _ = self.cam.stop_exposure();
+            let _ = guard(|| self.cam.stop_exposure().map_err(err));
             self.streaming = false;
         }
     }
@@ -76,13 +85,18 @@ impl Drop for PoaCam {
     fn drop(&mut self) {
         // The SDK requires stopping a running exposure before closing the camera.
         self.stop_stream();
+        // Closing a camera that is no longer open must not panic out of a destructor (that would abort during an unwind).
+        let cam = &mut self.cam;
+        // SAFETY: `cam` is not used again after this.
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe { ManuallyDrop::drop(cam) }));
     }
 }
 
 impl Camera for PoaCam {
     fn info(&self) -> CameraInfo {
         let p = self.cam.properties();
-        let same = PoaCamera::all_cameras().iter().filter(|o| o.properties().camera_model_name == p.camera_model_name).count();
+        let same = guard_opt(|| Some(PoaCamera::all_cameras().iter().filter(|o| o.properties().camera_model_name == p.camera_model_name).count()))
+            .unwrap_or(1);
         CameraInfo {
             driver: "playerone".into(),
             id: self.cam.id().to_string(),
@@ -107,6 +121,7 @@ impl Camera for PoaCam {
     }
 
     fn controls(&mut self) -> Result<Vec<ControlDesc>> {
+        guard(|| {
         let b = self.cam.config_bounds();
         let (exp, _) = self.cam.exposure().map_err(err)?;
         let (gain, _) = self.cam.gain().map_err(err)?;
@@ -121,9 +136,11 @@ impl Camera for PoaCam {
             d(CTRL_OFFSET, "Offset", b.offset.min, b.offset.max, offset, None, false),
             d(CTRL_HIGH_BIT_DEPTH, "16-bit output", 0, 1, (self.format == ImageFormat::RAW16) as i64, None, false),
         ])
+    })
     }
 
     fn set_control(&mut self, id: &str, value: f64) -> Result<()> {
+        guard(|| {
         self.stop_stream(); // settings are applied with the exposure stopped; capture() restarts it
         let v = value.round() as i64;
         match id {
@@ -138,9 +155,11 @@ impl Camera for PoaCam {
             }
             _ => Err(Error::Invalid(format!("unknown control {id}"))),
         }
+    })
     }
 
     fn capture(&mut self, timeout: Duration) -> Result<Frame> {
+        guard(|| {
         let (w, h) = self.cam.image_size();
         let (pf, bpp) = match self.format {
             ImageFormat::RAW16 => (PixelFormat::Mono16, 2),
@@ -170,13 +189,17 @@ impl Camera for PoaCam {
         }
         buf.truncate(w as usize * h as usize * bpp);
         Ok(Frame::new(w, h, pf, buf))
+    })
     }
 
-    fn temperature_c(&mut self) -> Option<f64> { self.cam.temperature().ok() }
+    fn temperature_c(&mut self) -> Option<f64> {
+        guard_opt(|| { self.cam.temperature().ok() })
+    }
 
     /// A camera that says it has a cooler assembly and lists a target temperature has one. Fan and window heater are not offered: the SDK
     /// only has power percentages for them, which the camera manages by itself when the cooler is on.
     fn cooler(&mut self) -> Option<CoolerStatus> {
+        guard_opt(|| {
         let (min, max) = self.target_range?;
         Some(CoolerStatus {
             on: self.cam.cooler().unwrap_or(false),
@@ -187,9 +210,11 @@ impl Camera for PoaCam {
             fan: None,
             heater: None,
         })
+    })
     }
 
     fn set_cooler(&mut self, req: &CoolerRequest) -> Result<()> {
+        guard(|| {
         let (min, max) = self.target_range.ok_or_else(|| Error::Unsupported("cooler on this camera".into()))?;
         if req.fan.is_some() || req.heater.is_some() {
             return Err(Error::Unsupported("fan and heater switches on this camera".into()));
@@ -202,6 +227,7 @@ impl Camera for PoaCam {
             self.cam.set_cooler(on).map_err(err)?;
         }
         Ok(())
+    })
     }
 
     fn sensor_size(&self) -> Option<(u32, u32)> {
@@ -220,6 +246,7 @@ impl Camera for PoaCam {
 
     /// The SDK divides the image size and the start position by the binning when it is set, so the whole sensor is set again afterwards.
     fn set_binning(&mut self, bin: u32) -> Result<()> {
+        guard(|| {
         if !self.binning_modes().contains(&bin) {
             return Err(Error::Invalid(format!("binning {bin} is not available on this camera (it takes {:?})", self.binning_modes())));
         }
@@ -232,17 +259,21 @@ impl Camera for PoaCam {
         self.cam.set_image_start_pos(0, 0).map_err(err)?;
         self.bin = bin;
         Ok(())
+    })
     }
 
     /// In sensor pixels, whatever the binning (the SDK's own numbers are binned pixels).
     fn roi(&self) -> Option<rustflare_core::Roi> {
+        guard_opt(|| {
         let (w, h) = self.cam.image_size();
         let (x, y) = self.cam.image_start_pos().ok()?;
         let b = self.bin.max(1);
         Some(rustflare_core::Roi { x: x * b, y: y * b, width: w * b, height: h * b })
+    })
     }
 
     fn set_roi(&mut self, roi: rustflare_core::Roi) -> Result<()> {
+        guard(|| {
         let p = self.cam.properties();
         let (mw, mh) = (p.max_width, p.max_height);
         // the SDK wants width a multiple of 4, height of 2, and the window inside the sensor
@@ -257,6 +288,7 @@ impl Camera for PoaCam {
         self.cam.set_image_start_pos(0, 0).map_err(err)?;
         self.cam.set_image_size(w, h).map_err(err)?;
         self.cam.set_image_start_pos(x, y).map_err(err)
+    })
     }
 
     fn pixel_size_um(&self) -> Option<f64> {
