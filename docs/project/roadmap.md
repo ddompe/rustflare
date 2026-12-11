@@ -39,7 +39,8 @@ Built since the first plan (all in the releases above): the Bluetooth mount link
 
 ## Known limitations
 
-- The stacker handles mono recordings only; colour cameras record raw Bayer SER, which AutoStakkert, PIPP and Siril stack.
+- Colour (Bayer) recordings are stacked as three planes by a bilinear demosaic ([ADR 0041](../adr/0041-stack-colour-recordings-as-three-planes.md)); the first colour burst on a real camera has not been stacked here yet.
+- RustFlare runs on a Raspberry Pi and on an x86-64 Linux computer only. A Windows or macOS port is not planned: the notes are in [Windows and macOS port](windows-and-macos-port.md), for a volunteer.
 - The day-of-year solar radius model is good to ≈ 0.1 %: fine for tracking, not for astrometry. The Moon's limb fit is right for a nearly full Moon; with a terminator it takes the lit part for the disc.
 - Limb fitting needs some limb in view; thresholds assume the sky is darker than the disc.
 - By default there is no authentication; keep the Pi on a trusted network, or set a password and HTTPS ([Phone setup](../guide/phone-setup.md)).
