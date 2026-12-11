@@ -548,7 +548,7 @@ mod tests {
         use rustflare_stack::measure::Measure;
         let d = tmp("grades");
         std::fs::create_dir_all(d.join("stacks/2026-12-08")).unwrap();
-        let m = |level: f64| Measure { level, sharp: 0.05, noise: 0.02, gradient: 0.02, masked: false, kept_brightness_rel: None, quilt: None, quilt_raw: None, quilt_img: None };
+        let m = |level: f64| Measure { level, sharp: 0.05, noise: 0.02, gradient: 0.02, masked: false, kept_brightness_rel: None, quilt: None, quilt_raw: None, quilt_img: None, border: None, grid: None, border_img: None };
         let mut manifest = vec![];
         for (i, level) in [Some(1000.0), Some(1050.0), Some(980.0), Some(1020.0), Some(300.0), None].into_iter().enumerate() {
             let name = format!("stack_{i}.fits");

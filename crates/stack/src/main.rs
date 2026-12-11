@@ -144,7 +144,7 @@ fn main() {
                     println!(
                         "{} -> {}\n  frames {} kept {} | split-half detail {:.5} (global-shift stack {:.5}) | {} points, their shifts differ from the global one by {:.2} px rms ({:.1} s) | global shift rms {:.2} px, second pass moved {:.2} px | clipped {:.2}% | rank {:.1} s, stack {:.1} s{}",
                         f.display(), target.display(), r.frames, r.kept, r.signal, r.signal_global, r.aps, r.local_shift_rms_px, r.multipoint_seconds, r.shift_rms_px, r.refine_change_px, r.clipped_fraction * 100.0, r.rank_seconds, r.stack_seconds,
-                        r.quilt.map_or(String::new(), |q| format!(" | patchwork {:.2}% (without level matching {:.2}%)", q * 100.0, r.quilt_raw.unwrap_or(0.0) * 100.0))
+                        r.quilt.map_or(String::new(), |q| format!(" | patchwork {:.2}% (without level matching {:.2}%), border {:.3}%, grid {:.3}%", q * 100.0, r.quilt_raw.unwrap_or(0.0) * 100.0, r.border.unwrap_or(0.0) * 100.0, r.grid.unwrap_or(0.0) * 100.0))
                     );
                 }
             }

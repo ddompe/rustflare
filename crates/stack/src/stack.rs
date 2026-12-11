@@ -114,6 +114,10 @@ pub struct Report {
     pub quilt: Option<f64>,
     /// The same spread as it would have been without the level matching.
     pub quilt_raw: Option<f64>,
+    /// Multi-point only: the step in light across the outline of the gridded area, finished picture against the global stack (fraction; 0.01 = 1 %).
+    pub border: Option<f64>,
+    /// Multi-point only: the amplitude of the pattern at the grid's pitch in the finished picture against the global stack (fraction).
+    pub grid: Option<f64>,
     /// The colour-filter pattern of a colour (mosaic) recording: the stack has three planes (ADR 0041).
     pub bayer: Option<String>,
 }
@@ -148,7 +152,7 @@ impl Stacked {
         if self.measure.is_none() {
             let masked = self.disc.as_ref().map_or(false, |d| d.masked);
             self.measure = crate::measure::measure(self.width, self.height, &self.data, Some(self.report.kept_brightness_rel).filter(|k| *k > 0.0), masked)
-                .map(|m| crate::measure::Measure { quilt: self.report.quilt, quilt_raw: self.report.quilt_raw, ..m });
+                .map(|m| crate::measure::Measure { quilt: self.report.quilt, quilt_raw: self.report.quilt_raw, border: self.report.border, grid: self.report.grid, ..m });
         }
     }
 }
@@ -432,6 +436,9 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
         chosen: Vec<Vec<u8>>,
         registered: Vec<usize>,
         half: usize,
+        /// Half-width of the window the tiles are blended with, in binned pixels: the grid's pitch (twice the pitch wide), so that the windows
+        /// add up to exactly one and the tiles fade into each other over a whole pitch (ADR 0036, amendment of 2026-12-11).
+        blend_half: usize,
         per_ap: usize,
     }
     let (mut aps_n, mut mp_rms, mut mp_seconds) = (0usize, 0.0f64, 0.0f64);
@@ -464,8 +471,9 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
             let registered: Vec<usize> = ord[..reg_n].to_vec();
             // the light each point's box carries in the reference, and (below) in every frame at the place the box is taken from: the
             // ratio is the frame's light at that place, with the structure of the picture divided out
-            let win = hann_window(half);
-            let ref_level: Vec<f32> = grid.iter().map(|&(x, y)| box_level(&ref_img.d, bw, bh, x as isize, y as isize, half, &win)).collect();
+            let blend_half = half * 3 / 2;
+            let win = hann_window(blend_half);
+            let ref_level: Vec<f32> = grid.iter().map(|&(x, y)| box_level(&ref_img.d, bw, bh, x as isize, y as isize, blend_half, &win)).collect();
             let local_r = run_parallel(reg_n, opts.threads, |k| {
                 let i = registered[k];
                 let img = get(i)?;
@@ -475,7 +483,7 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
                     let cur = la.prepare(&img.d, bw, bh, x as isize + gx, y as isize + gy);
                     let (dx, dy, ncc) = la.correlate(&refp[j], &cur);
                     let (lx, ly) = (gx as f32 + dx, gy as f32 + dy);
-                    let lvl = box_level(&img.d, bw, bh, x as isize + lx.round() as isize, y as isize + ly.round() as isize, half, &win);
+                    let lvl = box_level(&img.d, bw, bh, x as isize + lx.round() as isize, y as isize + ly.round() as isize, blend_half, &win);
                     let rho = if ref_level[j] > 0.0 && lvl > 0.0 { lvl / ref_level[j] * s_i } else { 1.0 };
                     ((lx, ly, ncc), rho)
                 }).collect::<Vec<_>>())
@@ -533,7 +541,7 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
                 v[(v.len() - 1) * 95 / 100] - v[(v.len() - 1) * 5 / 100]
             };
             (quilt, quilt_raw) = (Some(spread(true)), Some(spread(false)));
-            Some(Plan { grid, local, gain, chosen, registered, half, per_ap })
+            Some(Plan { grid, local, gain, chosen, registered, half, blend_half, per_ap })
         };
         mp_seconds = t2.elapsed().as_secs_f64();
         plan
@@ -591,6 +599,7 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
         drop((even, odd));
         let mut signal = signal_global;
         let mut mp_secs = 0.0;
+        let (mut border, mut grid) = (None::<f64>, None::<f64>);
         if let Some(p) = &plan {
             let t2 = Instant::now();
             let reg_n = p.registered.len();
@@ -616,7 +625,7 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
                                 }
                                 let (dx, dy, _) = p.local[k][j];
                                 let g = &mut st[(c - 1) as usize];
-                                add_box(&mut g.0, &mut g.1, &frame, w, h, (x * b) as isize, (y * b) as isize, p.half * b, dx * b as f32, dy * b as f32, p.gain[k][j]);
+                                add_box(&mut g.0, &mut g.1, &frame, w, h, (x * b) as isize, (y * b) as isize, p.blend_half * b, dx * b as f32, dy * b as f32, p.gain[k][j]);
                             }
                         }
                         accs.lock().unwrap().push(st);
@@ -631,18 +640,32 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
                     for (d, v) in g.1.iter_mut().zip(part.1) { *d += v; }
                 }
             }
-            // where no point reaches, the global stack shows through
-            let e = 0.02 * p.per_ap as f32;
-            let blend = |num: &[f32], den: &[f32], e: f32| -> Vec<f32> { (0..w * h).map(|i| (num[i] + e * data[i]) / (den[i] + e)).collect() };
-            let a = blend(&sums[0].0, &sums[0].1, e / 2.0);
-            let bb = blend(&sums[1].0, &sums[1].1, e / 2.0);
+            // Where the grid reaches, the picture is the tiles' weighted mean `num / den`; where it does not, the global stack. The tiles' weight
+            // fades in over `quilt::RAMP_PX` inside the outline of the covered area, so the outline is a ramp and not a step, and it is 1
+            // everywhere else inside: the Hann boxes of a 96 px side every 72 px do not add up to a constant (the sum runs from 0.09 to 1
+            // over a pitch), and a global stack added with a fixed weight showed through 2 to 19 % of the time in a pattern at the pitch.
+            let cover: Vec<f32> = (0..w * h).map(|i| (sums[0].1[i] + sums[1].1[i]) / p.per_ap as f32).collect();
+            let tw = crate::quilt::tile_weight(&cover, w, h);
+            let blend = |num: &[f32], den: &[f32]| -> Vec<f32> {
+                (0..w * h).map(|i| if tw[i] > 0.0 && den[i] > 0.0 { tw[i] * (num[i] / den[i]) + (1.0 - tw[i]) * data[i] } else { data[i] }).collect()
+            };
+            let a = blend(&sums[0].0, &sums[0].1);
+            let bb = blend(&sums[1].0, &sums[1].1);
             signal = common_detail(&bin(&a, w, h, 2).d, &bin(&bb, w, h, 2).d, w / 2, h / 2, &eval_valid);
             drop((a, bb));
             for i in 0..w * h {
                 sums[0].0[i] += sums[1].0[i];
                 sums[0].1[i] += sums[1].1[i];
             }
-            data = blend(&sums[0].0, &sums[0].1, e);
+            let global = std::mem::take(&mut data);
+            data = {
+                let (num, den) = (&sums[0].0, &sums[0].1);
+                (0..w * h).map(|i| if tw[i] > 0.0 && den[i] > 0.0 { tw[i] * (num[i] / den[i]) + (1.0 - tw[i]) * global[i] } else { global[i] }).collect()
+            };
+            let valid_full: Vec<bool> = (0..w * h).map(|i| { let (x, y) = (i % w / 2, i / w / 2); x < w / 2 && y < h / 2 && eval_valid[y * (w / 2) + x] }).collect();
+            if let Some(m) = crate::quilt::measure_grid(&data, &global, &cover, &valid_full, w, h, (p.half * 3 / 2 * b) as f64, (p.half * b) as f64) {
+                (border, grid) = (Some(m.border), Some(m.grid));
+            }
             mp_secs = t2.elapsed().as_secs_f64();
         }
         let signal_global = if plan.is_some() { signal_global } else { signal };
@@ -700,7 +723,7 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
                 if cnt[i] > 0.0 { data[i] = sum[i] / cnt[i]; }
             }
         }
-        Ok(ChannelOut { data, signal, signal_global, clipped_fraction, mp_secs })
+        Ok(ChannelOut { data, signal, signal_global, clipped_fraction, mp_secs, border, grid })
     };
 
     let channels: Vec<Option<usize>> = if bayer.is_some() { vec![Some(crate::colour::R), Some(crate::colour::G), Some(crate::colour::B)] } else { vec![None] };
@@ -726,6 +749,7 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
     let rms = (shifts.iter().map(|s| s.1 * s.1 + s.2 * s.2).sum::<f64>() / shifts.len().max(1) as f64).sqrt();
     // what the report says about the quality is that of the green plane of a colour stack (the one with half the photosites)
     let (signal, signal_global) = { let o = &outs[outs.len() / 2]; (o.signal, o.signal_global) };
+    let (border, grid) = { let o = &outs[outs.len() / 2]; (o.border, o.grid) };
     let clipped_fraction = outs.iter().map(|o| o.clipped_fraction).sum::<f64>() / outs.len() as f64;
     aps_n = if plan.is_some() { aps_n } else { 0 };
     let report = Report {
@@ -752,6 +776,8 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
         kept_brightness_rel,
         quilt: if plan.is_some() { quilt } else { None },
         quilt_raw: if plan.is_some() { quilt_raw } else { None },
+        border,
+        grid,
         bayer: bayer.map(|b| b.name().to_string()),
     };
     if let Some(bay) = bayer {
@@ -771,6 +797,8 @@ struct ChannelOut {
     signal_global: f64,
     clipped_fraction: f64,
     mp_secs: f64,
+    border: Option<f64>,
+    grid: Option<f64>,
 }
 
 /// Memory the full-size passes may use for their per-thread planes (accumulators and frames), in bytes. The stacker service is held to
