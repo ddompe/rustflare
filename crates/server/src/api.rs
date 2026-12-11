@@ -1291,8 +1291,53 @@ mod catalog_tests {
 
     #[test]
     fn zwo_cameras_with_a_verified_switch_point_have_it() {
-        for (name, gain) in [("ZWO ASI294MC Pro", 120), ("ZWO ASI662MC", 200), ("ZWO ASI2600MC Pro", 100), ("ZWO ASI664MC", 180)] {
+        for (name, gain) in [("ZWO ASI294MC Pro", 120), ("ZWO ASI662MC", 200), ("ZWO ASI2600MC Pro", 100), ("ZWO ASI2600MM Pro", 100), ("ZWO ASI664MC", 180), ("ZWO ASI462MM", 80)] {
             assert_eq!(entry_for(name)["hcg_gain"], gain, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_asi2600_mono_and_colour_and_the_asi462_pick_their_own_entry() {
+        assert_eq!(entry_for("ZWO ASI2600MM Pro")["model"], "ASI2600MM Pro");
+        assert_eq!(entry_for("ZWO ASI2600MC Pro")["model"], "ASI2600MC Pro");
+        assert_eq!(entry_for("ZWO ASI462MM")["model"], "ASI462MM");
+        assert_eq!(entry_for("ZWO ASI2600MM Pro")["qe_peak_pct"], 91);
+    }
+
+    fn mount_for(info: &str) -> Value {
+        let cat: Value = serde_json::from_str(CATALOG).unwrap();
+        let l = info.to_lowercase();
+        cat["mounts"].as_array().unwrap().iter()
+            .filter(|e| e["match"].as_str().is_some_and(|m| l.contains(&m.to_lowercase())))
+            .max_by_key(|e| e["match"].as_str().map_or(0, str::len)).cloned().unwrap_or_default()
+    }
+
+    #[test]
+    fn the_zwo_mounts_pick_their_own_entry() {
+        for (info, model) in [
+            ("ZWO AM5 on /dev/ttyACM0", "AM5 / AM5N"), ("ZWO AM5N on /dev/serial/by-id/usb-ZWO", "AM5 / AM5N"), ("ZWO AM5 over Bluetooth", "AM5 / AM5N"),
+            ("ZWO AM7 on /dev/ttyACM0", "AM7"), ("ZWO AM3 on /dev/ttyACM0", "AM3"), ("ZWO AM3N on /dev/ttyACM0", "AM3"),
+        ] {
+            assert_eq!(mount_for(info)["model"], model, "{info}");
+        }
+        let am5 = mount_for("ZWO AM5 on /dev/ttyACM0");
+        assert_eq!(am5["image"], "zwo-am5.webp");
+        assert!(am5["sources"].as_array().is_some_and(|s| !s.is_empty()));
+        assert!(am5["notes"].as_str().unwrap().contains("0.25x to 1440x"));
+        assert!(mount_for("ZWO AM7 on /dev/ttyACM0")["notes"].as_str().unwrap().contains("Not verified"));
+    }
+
+    #[test]
+    fn every_picture_named_in_the_catalog_exists() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../web/public/devices");
+        let cat: Value = serde_json::from_str(CATALOG).unwrap();
+        for list in ["cameras", "mounts"] {
+            for e in cat[list].as_array().unwrap() {
+                if let Some(img) = e["image"].as_str() {
+                    assert!(dir.join(img).is_file(), "{} names {img}, which is not in web/public/devices", e["match"]);
+                    assert!(e["image_source"].as_str().is_some_and(|s| s.starts_with("https://")), "{} has a picture but no image_source", e["match"]);
+                }
+            }
         }
     }
 }
