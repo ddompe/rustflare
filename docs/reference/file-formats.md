@@ -93,7 +93,7 @@ The stack is a one-recording product: its frames can be recomputed any time from
 
 A JSON array, one object per stack: `source` and `output` (paths relative to the data folder and to `stacks/`), `frames`, `kept`, `signal`, `shift_rms_px`, `refine_change_px`, `clipped_fraction`, `exposure_us`, `gain`, `dark_applied`, `flat_applied`, `notes` (what was left out and why, for example "no dark matches …", "the disc's edge could not be found"), `seconds`, `phases` (time per step), `colour: true` and `bayer` (`RGGB`, `GRBG`, `GBRG`, `BGGR`) for a colour stack (both absent for mono) and, for prominence lanes, `disc` (`x`, `y`, `r`, `how`, `masked`, `scale`). A recording with an entry is not stacked again, whether or not its FITS still exists. Do not edit it by hand: the app's Re-stack removes entries and files together.
 
-A stack that has been measured (ADR 0036) also has `measure`: `{level, sharp, noise, gradient, masked, kept_brightness_rel?}` (absolute numbers; the grade is not stored). The same numbers are in the stack's FITS header as `STKLEVEL`, `STKSHARP`, `STKNOISE`, `STKGRAD` and `KEPTBRIT`. Deleting a stack leaves its entry in the manifest, so the stacker does not make it again.
+A stack that has been measured (ADR 0036) also has `measure`: `{level, sharp, noise, gradient, masked, kept_brightness_rel?}` (absolute numbers; the grade is not stored). The same numbers are in the stack's FITS header as `STKLEVEL`, `STKSHARP`, `STKSHVER` (the sharpness method, now 2: a stack with another version reads as not measured and **Measure** redoes it), `STKNOISE`, `STKGRAD` and `KEPTBRIT`. Deleting a stack leaves its entry in the manifest, so the stacker does not make it again.
 
 ## `stack.json` (stacker settings)
 

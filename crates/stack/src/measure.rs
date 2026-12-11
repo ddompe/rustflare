@@ -13,6 +13,9 @@ use std::path::Path;
 pub const DISC_FRACTION: f32 = 0.5;
 /// The measures keep this far from the disc's edge (pixels), so the limb does not count as sharpness.
 const EDGE: usize = 8;
+/// The sharpness method: 1 was the Laplacian of the raw pixels (noise and fixed pattern dominated it), 2 blurs first. A stack measured
+/// with another version is not compared (it reads as not measured, and Measure redoes it).
+pub const SHARP_VERSION: u32 = 2;
 /// Side of the flat block at the disc's centre where the noise is measured.
 const BLOCK: usize = 64;
 
@@ -42,6 +45,31 @@ fn median(v: &mut [f32]) -> f32 {
     }
     let k = v.len() / 2;
     *v.select_nth_unstable_by(k, |a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)).1
+}
+
+/// The picture blurred by a 5x5 box applied twice (about sigma 2 px; the edge pixels keep their value). Separable, so it costs a few
+/// passes over the picture.
+fn blur_box2x2(w: usize, h: usize, data: &[f32]) -> Vec<f32> {
+    fn pass(w: usize, h: usize, src: &[f32], horizontal: bool) -> Vec<f32> {
+        let mut out = src.to_vec();
+        let r = 2usize;
+        let (len, lines, step, line_step) = if horizontal { (w, h, 1, w) } else { (h, w, w, 1) };
+        for l in 0..lines {
+            let base = l * line_step;
+            for k in r..len - r {
+                let mut acc = 0.0f32;
+                for d in 0..2 * r + 1 {
+                    acc += src[base + (k + d - r) * step];
+                }
+                out[base + k * step] = acc / (2 * r + 1) as f32;
+            }
+        }
+        out
+    }
+    let a = pass(w, h, data, true);
+    let b = pass(w, h, &a, false);
+    let c = pass(w, h, &b, true);
+    pass(w, h, &c, false)
 }
 
 /// Measures a stack given as rows top-down. `None` only when the size does not fit the data; a stack with no light or no disc at all is
@@ -97,13 +125,16 @@ pub fn measure(w: usize, h: usize, data: &[f32], kept_brightness_rel: Option<f64
     let mean = |p: (f64, usize)| if p.1 > 0 { p.0 / p.1 as f64 } else { level };
     let gradient = ((mean(l) - mean(r)).abs().max((mean(t) - mean(b)).abs())) / level;
 
-    // sharpness: the 5-point Laplacian where the disc reaches EDGE pixels in every direction
+    // sharpness: the 5-point Laplacian of the picture blurred to about sigma 2 px, where the disc reaches EDGE pixels in every direction.
+    // On the raw pixels the Laplacian is dominated by pixel-scale content (noise, a flat's or a dark's fixed pattern): stacks of one day that
+    // look alike differed twentyfold (2026-12-10, version 1 of the measure). A blur keeps the detail the eye judges (granulation, filaments).
+    let blur = blur_box2x2(w, h, data);
     let (mut s, mut s2, mut n) = (0.0f64, 0.0f64, 0usize);
     for y in EDGE..h - EDGE {
         for x in EDGE..w - EDGE {
             if on(x, y) && on(x - EDGE, y) && on(x + EDGE, y) && on(x, y - EDGE) && on(x, y + EDGE) {
                 let i = y * w + x;
-                let lap = (4.0 * data[i] - data[i - 1] - data[i + 1] - data[i - w] - data[i + w]) as f64;
+                let lap = (4.0 * blur[i] - blur[i - 1] - blur[i + 1] - blur[i - w] - blur[i + w]) as f64;
                 s += lap;
                 s2 += lap * lap;
                 n += 1;
@@ -142,7 +173,8 @@ pub fn measure(w: usize, h: usize, data: &[f32], kept_brightness_rel: Option<f64
 pub fn cards(m: &Measure) -> Vec<(String, String, String)> {
     let mut v = vec![
         ("STKLEVEL".to_string(), format!("{:.6e}", m.level), "median of the disc pixels".to_string()),
-        ("STKSHARP".to_string(), format!("{:.6e}", m.sharp), "Laplacian variance over the disc / level^2".to_string()),
+        ("STKSHARP".to_string(), format!("{:.6e}", m.sharp), "Laplacian variance of the blurred disc / level^2".to_string()),
+        ("STKSHVER".to_string(), SHARP_VERSION.to_string(), "sharpness method (2: after a sigma 2 blur)".to_string()),
         ("STKNOISE".to_string(), format!("{:.6e}", m.noise), "high-pass std at the centre / level".to_string()),
         ("STKGRAD".to_string(), format!("{:.5}", m.gradient), "disc halves' brightness difference / level".to_string()),
     ];
@@ -155,6 +187,9 @@ pub fn cards(m: &Measure) -> Vec<(String, String, String)> {
 /// Reads a measurement back from a FITS header's cards (written by `cards`).
 pub fn from_cards(cards: &[(String, String)]) -> Option<Measure> {
     let f = |k: &str| cards.iter().find(|c| c.0 == k).and_then(|c| c.1.parse::<f64>().ok());
+    if f("STKSHVER")? as u32 != SHARP_VERSION {
+        return None;
+    }
     Some(Measure { level: f("STKLEVEL")?, sharp: f("STKSHARP")?, noise: f("STKNOISE")?, gradient: f("STKGRAD")?, masked: cards.iter().any(|c| c.0 == "DISCMASK" && c.1 == "T"), kept_brightness_rel: f("KEPTBRIT") })
 }
 
@@ -392,14 +427,17 @@ mod tests {
             ((s >> 33) as f32) / (1u64 << 31) as f32 - 0.5
         };
         let tex: Vec<f32> = (0..w * h).map(|_| rnd()).collect();
-        let tex = if soft > 0 { crate::image::box_blur(&tex, w, h, soft) } else { tex };
+        // the detail of a real picture is a few pixels wide, not single pixels (white noise would be what the measure must ignore); a soft one has
+        // the same contrast at a larger scale
+        let radius = if soft > 0 { 3 * soft } else { 1 };
+        let tex = crate::image::box_blur(&tex, w, h, radius);
         let r = h as f32 * 0.42;
         let mut v = vec![0f32; w * h];
         for y in 0..h {
             for x in 0..w {
                 let d = ((x as f32 - w as f32 / 2.0).powi(2) + (y as f32 - h as f32 / 2.0).powi(2)).sqrt();
                 if d < r {
-                    let t = (1.0 + 0.6 * tex[y * w + x] * if soft > 0 { 2.0 * soft as f32 } else { 1.0 }).max(0.1);
+                    let t = (1.0 + 0.6 * tex[y * w + x] * (2 * radius + 1) as f32).max(0.1);
                     let sh = 1.0 - shade * (1.0 - x as f32 / w as f32);
                     v[y * w + x] = (level * sh * t + noise * level * 3.0 * rnd()).max(0.0);
                 }
@@ -439,7 +477,7 @@ mod tests {
         let mut items: Vec<GradeInput> = (0..8).map(|i| GradeInput { measure: Some(m(1000.0 + 20.0 * i as f32, 0, 0.0, 0.0, 10 + i)), exposure_us: Some(500.0), gain: Some(100.0) }).collect();
         items.push(GradeInput { measure: Some(m(500.0, 0, 0.0, 0.0, 30)), exposure_us: Some(500.0), gain: Some(100.0) }); // dim
         items.push(GradeInput { measure: Some(m(200.0, 0, 0.0, 0.0, 31)), exposure_us: Some(500.0), gain: Some(100.0) }); // dark
-        items.push(GradeInput { measure: Some(m(1000.0, 2, 0.0, 0.0, 32)), exposure_us: Some(500.0), gain: Some(100.0) }); // soft
+        items.push(GradeInput { measure: Some(m(1000.0, 5, 0.0, 0.0, 32)), exposure_us: Some(500.0), gain: Some(100.0) }); // soft
         items.push(GradeInput { measure: Some(m(1000.0, 0, 0.0, 0.8, 33)), exposure_us: Some(500.0), gain: Some(100.0) }); // shadow on one side
         items.push(GradeInput { measure: Some(m(4.0, 0, 3.0, 0.0, 34)), exposure_us: Some(500.0), gain: Some(100.0) }); // nearly black
         items.push(GradeInput { measure: None, exposure_us: Some(500.0), gain: Some(100.0) }); // not measured yet
