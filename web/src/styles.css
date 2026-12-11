@@ -1422,7 +1422,7 @@ fieldset.locked:disabled { opacity: .55; }
 .fm-measure { flex-basis: 100%; margin: 0; }
 .fm-measure .small { margin-left: .3rem; }
 .fm-cellq { position: absolute; top: .25rem; right: .25rem; padding: 0 .4rem; border-radius: 999px; font-size: .72rem; font-weight: 700; line-height: 1.3rem; color: #f2ece8; background: rgba(0, 0, 0, .75); font-variant-numeric: tabular-nums; }
-.fm-cellq.dark, .fm-cellq.dim, .fm-cellq.soft, .fm-cellq.noisy { color: #000; background: var(--warn); }
+.fm-cellq.dark, .fm-cellq.dim, .fm-cellq.soft, .fm-cellq.noisy, .fm-cellq.patchy { color: #000; background: var(--warn); }
 
 /* ---------- a narrow portrait phone (issue #326): the rail to 400 CSS px, the Start row to 440, the header and the set-up label to 370, a small phone or an enlarged display ----------
    The rail is narrower, the header buttons are icons (their words stay for a screen reader), the title shrinks, the strip may not grow

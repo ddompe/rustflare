@@ -282,6 +282,6 @@
   {
     "id": "stack-quality",
     "term": "Stack quality",
-    "short": "A 0 to 100 grade of a finished stack against the other stacks in its folder: Dark or Dim (much darker, from cloud or a shadow), Soft (blurrier) or Noisy. Files can sort by it and pick the poor ones to delete."
+    "short": "A 0 to 100 grade of a finished stack against the other stacks in its folder: Dark or Dim (much darker, from cloud or a shadow), Soft (blurrier), Noisy or Patchy (squares of different brightness). Files can sort by it and pick the poor ones to delete."
   }
 ]

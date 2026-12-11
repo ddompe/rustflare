@@ -129,9 +129,32 @@ impl LocalAligner {
 
 fn hann(i: usize, n: usize) -> f32 { (std::f32::consts::PI * (i as f32 + 0.5) / n as f32).sin().powi(2) }
 
+/// The Hann-weighted mean of the box (`2*half` wide, centred on `cx`, `cy`, edges clamp) of `img`: the light the box carries into the
+/// stack. `window` is `hann_window(half)`.
+pub fn box_level(img: &[f32], w: usize, h: usize, cx: isize, cy: isize, half: usize, window: &[f32]) -> f32 {
+    let side = 2 * half;
+    let (mut s, mut sw) = (0.0f64, 0.0f64);
+    for y in 0..side {
+        let yy = (cy - half as isize + y as isize).clamp(0, h as isize - 1) as usize;
+        for x in 0..side {
+            let xx = (cx - half as isize + x as isize).clamp(0, w as isize - 1) as usize;
+            let wt = window[y * side + x] as f64;
+            s += wt * img[yy * w + xx] as f64;
+            sw += wt;
+        }
+    }
+    if sw > 0.0 { (s / sw) as f32 } else { 0.0 }
+}
+
+/// The weights `add_box` blends a box with, `2*half` squared.
+pub fn hann_window(half: usize) -> Vec<f32> {
+    let side = 2 * half;
+    (0..side * side).map(|i| hann(i % side, side) * hann(i / side, side)).collect()
+}
+
 /// Add the box (`2*half` wide, centred on `cx`, `cy` in the output) of `frame` sampled at a displacement (`dx`, `dy`) into the
 /// weighted sums: `num += w * value`, `den += w`, with a Hann window as the weight so neighbouring boxes blend smoothly.
-pub fn add_box(num: &mut [f32], den: &mut [f32], frame: &[f32], w: usize, h: usize, cx: isize, cy: isize, half: usize, dx: f32, dy: f32) {
+pub fn add_box(num: &mut [f32], den: &mut [f32], frame: &[f32], w: usize, h: usize, cx: isize, cy: isize, half: usize, dx: f32, dy: f32, gain: f32) {
     let side = 2 * half;
     let (ix, iy) = (dx.floor(), dy.floor());
     let (fx, fy) = (dx - ix, dy - iy);
@@ -152,7 +175,7 @@ pub fn add_box(num: &mut [f32], den: &mut [f32], frame: &[f32], w: usize, h: usi
             let v = at(sx, sy) * (1.0 - fx) * (1.0 - fy) + at(sx + 1, sy) * fx * (1.0 - fy) + at(sx, sy + 1) * (1.0 - fx) * fy + at(sx + 1, sy + 1) * fx * fy;
             let wt = wy * hann(x, side);
             let i = ty as usize * w + tx as usize;
-            num[i] += wt * v;
+            num[i] += wt * (if gain == 1.0 { v } else { v * gain });
             den[i] += wt;
         }
     }

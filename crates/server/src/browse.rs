@@ -97,7 +97,7 @@ fn stack_links(root: &Path) -> StackLinks {
 }
 
 /// What the file view shows of a stack's usefulness: `measured`, and when it can be compared with the other stacks of its folder (three or
-/// more of the same exposure and gain, on the drive now) `quality` 0 to 100, `grade` (`good`, `dim`, `soft`, `noisy`, `dark`), `reason`,
+/// more of the same exposure and gain, on the drive now) `quality` 0 to 100, `grade` (`good`, `dim`, `soft`, `noisy`, `patchy`, `dark`), `reason`,
 /// `level_rel` and `sharp_rel` (over the folder's median). The grade is made here, when the folder is listed, from the stored measurements.
 fn stack_quality(links: &StackLinks, folder_paths: &[String]) -> HashMap<String, Value> {
     let known: Vec<(&String, &rustflare_stack::measure::GradeInput)> = folder_paths.iter().filter_map(|p| links.measures.get_key_value(p)).collect();
@@ -548,7 +548,7 @@ mod tests {
         use rustflare_stack::measure::Measure;
         let d = tmp("grades");
         std::fs::create_dir_all(d.join("stacks/2026-12-08")).unwrap();
-        let m = |level: f64| Measure { level, sharp: 0.05, noise: 0.02, gradient: 0.02, masked: false, kept_brightness_rel: None };
+        let m = |level: f64| Measure { level, sharp: 0.05, noise: 0.02, gradient: 0.02, masked: false, kept_brightness_rel: None, quilt: None, quilt_raw: None, quilt_img: None };
         let mut manifest = vec![];
         for (i, level) in [Some(1000.0), Some(1050.0), Some(980.0), Some(1020.0), Some(300.0), None].into_iter().enumerate() {
             let name = format!("stack_{i}.fits");
