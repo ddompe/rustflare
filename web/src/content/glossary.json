@@ -107,7 +107,7 @@
   {
     "id": "bayer",
     "term": "Colour (Bayer) camera",
-    "short": "A one-shot-colour camera puts a red, green or blue filter over each pixel. Raw recordings keep that mosaic and colour is built later."
+    "short": "A one-shot-colour camera puts a red, green or blue filter over each pixel. Raw recordings keep that mosaic and colour is built later. The stacker makes a colour stack from it: three planes, not white balanced."
   },
   {
     "id": "tracking",

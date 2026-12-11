@@ -4,6 +4,7 @@ mod api;
 mod openapi;
 mod platesolve;
 mod power;
+mod sdkcheck;
 mod solverdata;
 mod starfind;
 mod sampling;

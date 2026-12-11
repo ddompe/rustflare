@@ -171,7 +171,7 @@ impl crate::source::FrameSource for Ser {
     fn width(&self) -> usize { self.width }
     fn height(&self) -> usize { self.height }
     fn frames(&self) -> usize { Ser::frames(self) }
-    fn is_mosaic(&self) -> bool { Ser::is_mosaic(self) }
+    fn bayer(&self) -> Option<crate::colour::Bayer> { crate::colour::Bayer::from_id(self.color_id) }
     fn first_timestamp(&self) -> Option<f64> { self.timestamp(0) }
     fn read_frame(&self, i: usize) -> Result<std::borrow::Cow<'_, [u16]>, String> { Ser::read_frame(self, i).map(std::borrow::Cow::Owned).map_err(|e| e.to_string()) }
     fn describe(&self) -> String { self.first_path.display().to_string() }

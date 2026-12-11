@@ -105,12 +105,24 @@ pub struct Report {
     pub flat_dark_applied: bool,
     /// The kept frames' median brightness over the 90th percentile of all the frames' brightness (1 = the kept frames had the burst's best light).
     pub kept_brightness_rel: f64,
+    /// The colour-filter pattern of a colour (mosaic) recording: the stack has three planes (ADR 0041).
+    pub bayer: Option<String>,
+}
+
+/// The red, green and blue planes of a colour stack (not white balanced), each `width x height`.
+pub struct ColourPlanes {
+    pub bayer: crate::colour::Bayer,
+    pub planes: [Vec<f32>; 3],
 }
 
 pub struct Stacked {
     pub width: usize,
     pub height: usize,
+    /// The picture of a mono stack; of a colour stack its luminance, (R + 2 G + B) / 4, which ranking, the disc, the measures and the
+    /// grade use.
     pub data: Vec<f32>,
+    /// The three planes of a colour stack.
+    pub colour: Option<ColourPlanes>,
     pub report: Report,
     /// Where the Sun's disc is in this stack, when the recording carried its positions (see `disc`).
     pub disc: Option<crate::disc::DiscInfo>,
@@ -190,9 +202,18 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
     if n == 0 {
         return Err(format!("{}: no frames", src.describe()));
     }
-    if src.is_mosaic() {
-        return Err("colour (mosaic) recordings are not supported yet".into());
+    // a colour recording is a mosaic: calibrated as one, ranked and aligned on its 2x2 block means, stacked plane by plane (ADR 0041)
+    let bayer = src.bayer();
+    if bayer.is_some() && (w % 2 != 0 || h % 2 != 0) {
+        return Err(format!("{}: a colour recording must have an even width and height, this one is {w}x{h}", src.describe()));
     }
+    let cal_mosaic;
+    let cal = if bayer.is_some() {
+        cal_mosaic = cal.for_mosaic();
+        &cal_mosaic
+    } else {
+        cal
+    };
     if let Some(d) = cal.dark.as_ref().or(cal.flat.as_ref()) {
         if d.len() != w * h {
             return Err(format!("the calibration frames are {}x{} but the recording is {w}x{h}", cal.width, cal.height));
@@ -209,7 +230,8 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
         *since = Instant::now();
     };
     let mut tp = Instant::now();
-    let b = opts.bin.max(1);
+    // the binned pictures of a mosaic are made of whole 2x2 blocks: an even binning, at least 2
+    let b = if bayer.is_some() { let b = opts.bin.max(2); b + b % 2 } else { opts.bin.max(1) };
     let (bw, bh) = (w / b, h / b);
 
     // which pixels carry signal: from a handful of raw frames spread over the recording (a coronagraph mask is exactly black)
@@ -221,6 +243,8 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
         }
     }
     let valid = valid_mask(&bin(&mean, w, h, b), 2.0, opts.erode);
+    let eval_valid = valid_mask(&bin(&mean, w, h, 2), 2.0, opts.erode); // where the quality of the stack is measured
+    drop(mean);
     let valid_f = mask_f32(&valid);
     let binned_of = |i: usize| -> Result<Img, String> {
         let raw = src.read_frame(i)?;
@@ -360,7 +384,9 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
     let t1 = Instant::now();
     // a frame that cannot be read (a ring frame overwritten, a truncated file) fails the whole job at the end of the pass, with its message
     let load_err: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
-    let load = |idx: usize| -> Option<Vec<f32>> {
+    // One channel of the calibrated, brightness-matched frame at full size: the frame itself (mono), or one colour plane of the mosaic
+    // (debayered after the dark and the flat, so they work on the photosites as the sensor recorded them).
+    let load = |idx: usize, ch: Option<usize>| -> Option<Vec<f32>> {
         let raw = match src.read_frame(idx) {
             Ok(r) => r,
             Err(e) => {
@@ -375,56 +401,27 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
                 *v *= sc;
             }
         }
-        Some(frame)
+        Some(match (ch, bayer) {
+            (Some(c), Some(bay)) => crate::colour::channel_plane(&frame, w, h, bay, c),
+            _ => frame,
+        })
     };
-    let accs = Mutex::new(Vec::<(Vec<f32>, Vec<f32>, usize, usize)>::new());
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|s| {
-        for _ in 0..opts.threads.max(1).min(kept_n) {
-            s.spawn(|| {
-                let (mut even, mut odd, mut ne, mut no) = (vec![0f32; w * h], vec![0f32; w * h], 0, 0);
-                loop {
-                    let k = next.fetch_add(1, Ordering::Relaxed);
-                    if k >= kept_n {
-                        break;
-                    }
-                    let idx = kept[k];
-                    let Some(frame) = load(idx) else { continue };
-                    let (fx, fy) = (shifts_b[idx].0 * b as f64, shifts_b[idx].1 * b as f64);
-                    if k % 2 == 0 {
-                        accumulate_shifted(&mut even, &frame, w, h, fx, fy);
-                        ne += 1;
-                    } else {
-                        accumulate_shifted(&mut odd, &frame, w, h, fx, fy);
-                        no += 1;
-                    }
-                }
-                accs.lock().unwrap().push((even, odd, ne, no));
-            });
-        }
-    });
-    let (mut even, mut odd, mut ne, mut no) = (vec![0f32; w * h], vec![0f32; w * h], 0usize, 0usize);
-    for (e, o, a, c) in accs.into_inner().unwrap() {
-        for (d, v) in even.iter_mut().zip(e) { *d += v; }
-        for (d, v) in odd.iter_mut().zip(o) { *d += v; }
-        ne += a;
-        no += c;
-    }
-    let mut data: Vec<f32> = even.iter().zip(&odd).map(|(e, o)| (e + o) / (ne + no).max(1) as f32).collect();
-    let signal = if ne > 0 && no > 0 {
-        let ea: Vec<f32> = even.iter().map(|v| v / ne as f32).collect();
-        let oa: Vec<f32> = odd.iter().map(|v| v / no as f32).collect();
-        let eval_valid = valid_mask(&bin(&mean, w, h, 2), 2.0, opts.erode);
-        common_detail(&bin(&ea, w, h, 2).d, &bin(&oa, w, h, 2).d, w / 2, h / 2, &eval_valid)
-    } else {
-        0.0
-    };
+    // full-size passes hold a handful of full-size planes per thread: fewer threads on a big sensor keep the stacker inside its memory
+    let th = pass_threads(opts.threads, w, h);
 
-    // multi-point: each alignment point gets its own shift per frame and its own best frames
-    let (mut aps_n, mut mp_rms, mut signal_global, mut mp_seconds) = (0usize, 0.0f64, signal, 0.0f64);
-    let mut signal = signal;
+    // multi-point: each alignment point gets its own shift per frame and its own best frames (found once, on the binned frames; the
+    // frames are then added channel by channel)
+    struct Plan {
+        grid: Vec<(usize, usize)>,
+        local: Vec<Vec<(f32, f32, f32)>>,
+        chosen: Vec<Vec<u8>>,
+        registered: Vec<usize>,
+        half: usize,
+        per_ap: usize,
+    }
+    let (mut aps_n, mut mp_rms, mut mp_seconds) = (0usize, 0.0f64, 0.0f64);
     // sigma clipping works on the global-shift stack: asking for it turns multi-point off
-    if opts.multipoint && opts.align && opts.clip == 0.0 && n >= 8 {
+    let plan: Option<Plan> = if opts.multipoint && opts.align && opts.clip == 0.0 && n >= 8 {
         let t2 = Instant::now();
         let mut ord: Vec<usize> = (0..n).collect();
         by(&score, &mut ord);
@@ -441,7 +438,9 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
         let ref_img = Img { w: bw, h: bh, d: ref_d };
         let half = opts.ap_half.max(4);
         let grid = build_grid(&ref_img, &valid, half, (half * 3 / 2).max(1), opts.min_structure);
-        if !grid.is_empty() {
+        let plan = if grid.is_empty() {
+            None
+        } else {
             aps_n = grid.len();
             let la = LocalAligner::new(half, opts.search);
             let refp: Vec<Patch> = grid.iter().map(|&(x, y)| la.prepare(&ref_img.d, bw, bh, x as isize, y as isize)).collect();
@@ -476,10 +475,71 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
                 }
             }
             mp_rms = (rs / rc.max(1) as f64).sqrt() * b as f64;
+            Some(Plan { grid, local, chosen, registered, half, per_ap })
+        };
+        mp_seconds = t2.elapsed().as_secs_f64();
+        plan
+    } else {
+        None
+    };
+    drop(cache);
+    lap_t("multi-point registration", &mut tp);
+
+    // One channel of the stack (mono: the only one; colour: red, green, blue in turn, so the memory is that of one mono stack plus the
+    // planes already done): pass D, the kept frames at full resolution shifted onto the reference into two accumulators (even and odd
+    // ranks, so the quality of the stack can be measured without noise); then the multi-point blend; then sigma clipping.
+    let stack_channel = |ch: Option<usize>| -> Result<ChannelOut, String> {
+        let accs = Mutex::new(Vec::<(Vec<f32>, Vec<f32>, usize, usize)>::new());
+        let next = AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..th.max(1).min(kept_n) {
+                s.spawn(|| {
+                    let (mut even, mut odd, mut ne, mut no) = (vec![0f32; w * h], vec![0f32; w * h], 0, 0);
+                    loop {
+                        let k = next.fetch_add(1, Ordering::Relaxed);
+                        if k >= kept_n {
+                            break;
+                        }
+                        let idx = kept[k];
+                        let Some(frame) = load(idx, ch) else { continue };
+                        let (fx, fy) = (shifts_b[idx].0 * b as f64, shifts_b[idx].1 * b as f64);
+                        if k % 2 == 0 {
+                            accumulate_shifted(&mut even, &frame, w, h, fx, fy);
+                            ne += 1;
+                        } else {
+                            accumulate_shifted(&mut odd, &frame, w, h, fx, fy);
+                            no += 1;
+                        }
+                    }
+                    accs.lock().unwrap().push((even, odd, ne, no));
+                });
+            }
+        });
+        let (mut even, mut odd, mut ne, mut no) = (vec![0f32; w * h], vec![0f32; w * h], 0usize, 0usize);
+        for (e, o, a, c) in accs.into_inner().unwrap() {
+            for (d, v) in even.iter_mut().zip(e) { *d += v; }
+            for (d, v) in odd.iter_mut().zip(o) { *d += v; }
+            ne += a;
+            no += c;
+        }
+        let mut data: Vec<f32> = even.iter().zip(&odd).map(|(e, o)| (e + o) / (ne + no).max(1) as f32).collect();
+        let signal_global = if ne > 0 && no > 0 {
+            let ea: Vec<f32> = even.iter().map(|v| v / ne as f32).collect();
+            let oa: Vec<f32> = odd.iter().map(|v| v / no as f32).collect();
+            common_detail(&bin(&ea, w, h, 2).d, &bin(&oa, w, h, 2).d, w / 2, h / 2, &eval_valid)
+        } else {
+            0.0
+        };
+        drop((even, odd));
+        let mut signal = signal_global;
+        let mut mp_secs = 0.0;
+        if let Some(p) = &plan {
+            let t2 = Instant::now();
+            let reg_n = p.registered.len();
             let accs = Mutex::new(Vec::<[(Vec<f32>, Vec<f32>); 2]>::new());
             let next = AtomicUsize::new(0);
             std::thread::scope(|sc| {
-                for _ in 0..opts.threads.max(1).min(reg_n) {
+                for _ in 0..th.max(1).min(reg_n) {
                     sc.spawn(|| {
                         let mut st = [(vec![0f32; w * h], vec![0f32; w * h]), (vec![0f32; w * h], vec![0f32; w * h])];
                         loop {
@@ -487,103 +547,111 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
                             if k >= reg_n {
                                 break;
                             }
-                            if chosen[k].iter().all(|&c| c == 0) {
+                            if p.chosen[k].iter().all(|&c| c == 0) {
                                 continue;
                             }
-                            let Some(frame) = load(registered[k]) else { continue };
-                            for (j, &(x, y)) in grid.iter().enumerate() {
-                                let c = chosen[k][j];
+                            let Some(frame) = load(p.registered[k], ch) else { continue };
+                            for (j, &(x, y)) in p.grid.iter().enumerate() {
+                                let c = p.chosen[k][j];
                                 if c == 0 {
                                     continue;
                                 }
-                                let (dx, dy, _) = local[k][j];
+                                let (dx, dy, _) = p.local[k][j];
                                 let g = &mut st[(c - 1) as usize];
-                                add_box(&mut g.0, &mut g.1, &frame, w, h, (x * b) as isize, (y * b) as isize, half * b, dx * b as f32, dy * b as f32);
+                                add_box(&mut g.0, &mut g.1, &frame, w, h, (x * b) as isize, (y * b) as isize, p.half * b, dx * b as f32, dy * b as f32);
                             }
                         }
                         accs.lock().unwrap().push(st);
                     });
                 }
             });
-            let mut sums = [(vec![0f32; w * h], vec![0f32; w * h]), (vec![0f32; w * h], vec![0f32; w * h])];
-            for st in accs.into_inner().unwrap() {
+            let mut parts = accs.into_inner().unwrap().into_iter();
+            let mut sums = parts.next().unwrap_or_else(|| [(vec![0f32; w * h], vec![0f32; w * h]), (vec![0f32; w * h], vec![0f32; w * h])]);
+            for st in parts {
                 for (g, part) in sums.iter_mut().zip(st) {
                     for (d, v) in g.0.iter_mut().zip(part.0) { *d += v; }
                     for (d, v) in g.1.iter_mut().zip(part.1) { *d += v; }
                 }
             }
             // where no point reaches, the global stack shows through
-            let e = 0.02 * per_ap as f32;
+            let e = 0.02 * p.per_ap as f32;
             let blend = |num: &[f32], den: &[f32], e: f32| -> Vec<f32> { (0..w * h).map(|i| (num[i] + e * data[i]) / (den[i] + e)).collect() };
             let a = blend(&sums[0].0, &sums[0].1, e / 2.0);
             let bb = blend(&sums[1].0, &sums[1].1, e / 2.0);
-            let both_num: Vec<f32> = sums[0].0.iter().zip(&sums[1].0).map(|(x, y)| x + y).collect();
-            let both_den: Vec<f32> = sums[0].1.iter().zip(&sums[1].1).map(|(x, y)| x + y).collect();
-            signal = {
-                let eval_valid = valid_mask(&bin(&mean, w, h, 2), 2.0, opts.erode);
-                common_detail(&bin(&a, w, h, 2).d, &bin(&bb, w, h, 2).d, w / 2, h / 2, &eval_valid)
-            };
-            data = blend(&both_num, &both_den, e);
+            signal = common_detail(&bin(&a, w, h, 2).d, &bin(&bb, w, h, 2).d, w / 2, h / 2, &eval_valid);
+            drop((a, bb));
+            for i in 0..w * h {
+                sums[0].0[i] += sums[1].0[i];
+                sums[0].1[i] += sums[1].1[i];
+            }
+            data = blend(&sums[0].0, &sums[0].1, e);
+            mp_secs = t2.elapsed().as_secs_f64();
         }
-        mp_seconds = t2.elapsed().as_secs_f64();
-    }
-    lap_t("multi-point", &mut tp);
-    drop(cache);
-    signal_global = if aps_n > 0 { signal_global } else { signal };
+        let signal_global = if plan.is_some() { signal_global } else { signal };
 
-    // sigma clipping: the spread of the kept frames about their mean, then the mean without the outliers (hot pixels, cosmic
-    // rays, a frame with a bird in it)
-    lap_t("global stack of the kept frames (pass D)", &mut tp);
-    let mut clipped_fraction = 0.0;
-    if opts.clip > 0.0 && kept_n >= 5 && aps_n == 0 {
-        let mean_px = data.clone();
-        let run = |pass: u8, std: &[f32]| -> Vec<(Vec<f32>, Vec<f32>)> {
-            let out = Mutex::new(Vec::new());
-            let next = AtomicUsize::new(0);
-            std::thread::scope(|s| {
-                for _ in 0..opts.threads.max(1).min(kept_n) {
-                    s.spawn(|| {
-                        let (mut a, mut c) = (vec![0f32; w * h], vec![0f32; w * h]);
-                        let mut sh = vec![0f32; w * h];
-                        loop {
-                            let k = next.fetch_add(1, Ordering::Relaxed);
-                            if k >= kept_n {
-                                break;
-                            }
-                            let idx = kept[k];
-                            let Some(frame) = load(idx) else { continue };
-                            sh.iter_mut().for_each(|v| *v = 0.0);
-                            accumulate_shifted(&mut sh, &frame, w, h, shifts_b[idx].0 * b as f64, shifts_b[idx].1 * b as f64);
-                            for i in 0..w * h {
-                                let d = sh[i] - mean_px[i];
-                                if pass == 0 {
-                                    a[i] += d * d;
-                                } else if std[i] <= 0.0 || d.abs() <= opts.clip * std[i] {
-                                    a[i] += sh[i];
-                                    c[i] += 1.0;
+        // sigma clipping: the spread of the kept frames about their mean, then the mean without the outliers (hot pixels, cosmic
+        // rays, a frame with a bird in it)
+        let mut clipped_fraction = 0.0;
+        if opts.clip > 0.0 && kept_n >= 5 && plan.is_none() {
+            let mean_px = data.clone();
+            let run = |pass: u8, std: &[f32]| -> Vec<(Vec<f32>, Vec<f32>)> {
+                let out = Mutex::new(Vec::new());
+                let next = AtomicUsize::new(0);
+                std::thread::scope(|s| {
+                    for _ in 0..th.max(1).min(kept_n) {
+                        s.spawn(|| {
+                            let (mut a, mut c) = (vec![0f32; w * h], vec![0f32; w * h]);
+                            let mut sh = vec![0f32; w * h];
+                            loop {
+                                let k = next.fetch_add(1, Ordering::Relaxed);
+                                if k >= kept_n {
+                                    break;
+                                }
+                                let idx = kept[k];
+                                let Some(frame) = load(idx, ch) else { continue };
+                                sh.iter_mut().for_each(|v| *v = 0.0);
+                                accumulate_shifted(&mut sh, &frame, w, h, shifts_b[idx].0 * b as f64, shifts_b[idx].1 * b as f64);
+                                for i in 0..w * h {
+                                    let d = sh[i] - mean_px[i];
+                                    if pass == 0 {
+                                        a[i] += d * d;
+                                    } else if std[i] <= 0.0 || d.abs() <= opts.clip * std[i] {
+                                        a[i] += sh[i];
+                                        c[i] += 1.0;
+                                    }
                                 }
                             }
-                        }
-                        out.lock().unwrap().push((a, c));
-                    });
-                }
-            });
-            out.into_inner().unwrap()
-        };
-        let mut var = vec![0f32; w * h];
-        for (a, _) in run(0, &[]) {
-            for (v, x) in var.iter_mut().zip(a) { *v += x; }
+                            out.lock().unwrap().push((a, c));
+                        });
+                    }
+                });
+                out.into_inner().unwrap()
+            };
+            let mut var = vec![0f32; w * h];
+            for (a, _) in run(0, &[]) {
+                for (v, x) in var.iter_mut().zip(a) { *v += x; }
+            }
+            let std: Vec<f32> = var.iter().map(|v| (v / (kept_n - 1) as f32).sqrt()).collect();
+            let (mut sum, mut cnt) = (vec![0f32; w * h], vec![0f32; w * h]);
+            for (a, c) in run(1, &std) {
+                for i in 0..w * h { sum[i] += a[i]; cnt[i] += c[i]; }
+            }
+            let total: f64 = cnt.iter().map(|&c| c as f64).sum();
+            clipped_fraction = 1.0 - total / (w * h * kept_n) as f64;
+            for i in 0..w * h {
+                if cnt[i] > 0.0 { data[i] = sum[i] / cnt[i]; }
+            }
         }
-        let std: Vec<f32> = var.iter().map(|v| (v / (kept_n - 1) as f32).sqrt()).collect();
-        let (mut sum, mut cnt) = (vec![0f32; w * h], vec![0f32; w * h]);
-        for (a, c) in run(1, &std) {
-            for i in 0..w * h { sum[i] += a[i]; cnt[i] += c[i]; }
-        }
-        let total: f64 = cnt.iter().map(|&c| c as f64).sum();
-        clipped_fraction = 1.0 - total / (w * h * kept_n) as f64;
-        for i in 0..w * h {
-            if cnt[i] > 0.0 { data[i] = sum[i] / cnt[i]; }
-        }
+        Ok(ChannelOut { data, signal, signal_global, clipped_fraction, mp_secs })
+    };
+
+    let channels: Vec<Option<usize>> = if bayer.is_some() { vec![Some(crate::colour::R), Some(crate::colour::G), Some(crate::colour::B)] } else { vec![None] };
+    let mut outs: Vec<ChannelOut> = Vec::with_capacity(channels.len());
+    for ch in channels {
+        let o = stack_channel(ch)?;
+        mp_seconds += o.mp_secs;
+        lap_t(match ch { None => "global stack of the kept frames (pass D)", Some(crate::colour::R) => "stack of the red plane", Some(crate::colour::G) => "stack of the green plane", _ => "stack of the blue plane" }, &mut tp);
+        outs.push(o);
     }
 
     if let Some(e) = load_err.lock().unwrap().take() {
@@ -598,6 +666,10 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
     };
     let shifts: Vec<(usize, f64, f64)> = kept.iter().map(|&i| (i, shifts_b[i].0 * b as f64, shifts_b[i].1 * b as f64)).collect();
     let rms = (shifts.iter().map(|s| s.1 * s.1 + s.2 * s.2).sum::<f64>() / shifts.len().max(1) as f64).sqrt();
+    // what the report says about the quality is that of the green plane of a colour stack (the one with half the photosites)
+    let (signal, signal_global) = { let o = &outs[outs.len() / 2]; (o.signal, o.signal_global) };
+    let clipped_fraction = outs.iter().map(|o| o.clipped_fraction).sum::<f64>() / outs.len() as f64;
+    aps_n = if plan.is_some() { aps_n } else { 0 };
     let report = Report {
         frames: n,
         kept: kept_n,
@@ -620,6 +692,35 @@ pub fn stack_frames(src: &dyn FrameSource, opts: &Options, cal: &Calibration) ->
         dark_applied: cal.dark.is_some(),
         flat_dark_applied: cal.flat.is_some() && cal.flat_dark_applied,
         kept_brightness_rel,
+        bayer: bayer.map(|b| b.name().to_string()),
     };
-    Ok(Stacked { width: w, height: h, data, report, disc: None, measure: None })
+    if let Some(bay) = bayer {
+        let mut it = outs.into_iter().map(|o| o.data);
+        let (r, g, bl) = (it.next().unwrap(), it.next().unwrap(), it.next().unwrap());
+        let data = crate::colour::luminance(&r, &g, &bl);
+        return Ok(Stacked { width: w, height: h, data, colour: Some(ColourPlanes { bayer: bay, planes: [r, g, bl] }), report, disc: None, measure: None });
+    }
+    let data = outs.pop().map(|o| o.data).unwrap_or_default();
+    Ok(Stacked { width: w, height: h, data, colour: None, report, disc: None, measure: None })
+}
+
+/// What one channel of the stack gave.
+struct ChannelOut {
+    data: Vec<f32>,
+    signal: f64,
+    signal_global: f64,
+    clipped_fraction: f64,
+    mp_secs: f64,
+}
+
+/// Memory the full-size passes may use for their per-thread planes (accumulators and frames), in bytes. The stacker service is held to
+/// MemoryHigh 1536M (ADR 0035): the rest goes to the binned frames, the calibration, the planes already finished and the ring's copy.
+const FULL_SIZE_BUDGET: usize = 700_000_000;
+/// Full-size f32 planes one worker thread holds at the most (two accumulators or four sums, the frame, its colour plane).
+const PLANES_PER_THREAD: usize = 7;
+
+/// How many threads the full-size passes use: as asked, but no more than the memory budget allows for frames this big (a sensor of
+/// 4 MP and smaller never sees a change; 26 MP gets one thread).
+pub fn pass_threads(asked: usize, w: usize, h: usize) -> usize {
+    asked.max(1).min((FULL_SIZE_BUDGET / (PLANES_PER_THREAD * 4 * w.max(1) * h.max(1))).max(1))
 }

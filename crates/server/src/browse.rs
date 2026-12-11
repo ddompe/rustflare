@@ -87,7 +87,7 @@ fn stack_links(root: &Path) -> StackLinks {
         let out = format!("stacks/{out}");
         // the manifest's own words on which dark and flat the stack used and why ("dark: <file> (exact match, from catalog.json)")
         let note = |kind: &str| m["notes"].as_array().and_then(|a| a.iter().filter_map(|n| n.as_str()).find(|n| n.starts_with(&format!("{kind}: ")))).map(|n| n[kind.len() + 2..].to_string());
-        let info = json!({ "frames": m["frames"], "kept": m["kept"], "seconds": m["seconds"], "dark": m["dark_applied"], "flat": m["flat_applied"], "dark_note": note("dark"), "flat_note": note("flat") });
+        let info = json!({ "frames": m["frames"], "kept": m["kept"], "seconds": m["seconds"], "dark": m["dark_applied"], "flat": m["flat_applied"], "dark_note": note("dark"), "flat_note": note("flat"), "colour": m["colour"].as_bool().unwrap_or(false), "bayer": m["bayer"] });
         let measure: Option<rustflare_stack::measure::Measure> = serde_json::from_value(m["measure"].clone()).ok();
         l.measures.insert(out.clone(), rustflare_stack::measure::GradeInput { measure, exposure_us: m["exposure_us"].as_f64(), gain: m["gain"].as_f64() });
         l.by_source.insert(src.to_string(), json!({ "output": out, "info": info }));
@@ -623,7 +623,7 @@ mod tests {
         std::fs::create_dir_all(d.join("stacks/.thumbs")).unwrap();
         std::fs::write(
             d.join("stacks/manifest.json"),
-            br#"[{"source":"2026-11-22/burst_1.ser","output":"2026-11-22/stack_burst_1.fits","frames":100,"kept":25,"seconds":8.0,"dark_applied":false,"flat_applied":false}]"#,
+            br#"[{"source":"2026-11-22/burst_1.ser","output":"2026-11-22/stack_burst_1.fits","frames":100,"kept":25,"seconds":8.0,"dark_applied":false,"flat_applied":false,"colour":true,"bayer":"RGGB"}]"#,
         )
         .unwrap();
         let top = list(&d, "").unwrap();
@@ -636,6 +636,7 @@ mod tests {
         let st = list(&d, "stacks/2026-11-22").unwrap();
         let f = st["entries"].as_array().unwrap().iter().find(|e| e["name"] == "stack_burst_1.fits").unwrap();
         assert_eq!((f["type"].as_str(), f["from"]["source"].as_str()), (Some("stack"), Some("2026-11-22/burst_1.ser")));
+        assert_eq!((f["from"]["info"]["colour"].as_bool(), f["from"]["info"]["bayer"].as_str()), (Some(true), Some("RGGB")), "a colour stack says so (ADR 0041)");
         let folder = st["entries"].as_array().unwrap().iter().find(|e| e["name"] == "prominence_1").unwrap();
         assert_eq!((folder["type"].as_str(), folder["files"].as_u64(), folder["size"].as_u64()), (Some("prominence"), Some(1), Some(20)));
         assert!(list(&d, "../x").is_err());
