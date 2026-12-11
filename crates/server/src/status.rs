@@ -414,6 +414,44 @@ pub struct EclipseStatus {
     pub warning: Option<String>,
 }
 
+/// An open filter wheel: where it is and what is in it. Slots count from 0; the screen shows them from 1.
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct FilterWheelStatus {
+    pub driver: String,
+    pub id: String,
+    pub name: String,
+    pub slots: u32,
+    /// The slot counts it can be set to (empty: it knows by itself).
+    pub slot_choices: Vec<u32>,
+    /// The slot in the light path; `None` while it turns.
+    pub position: Option<u32>,
+    /// Where it was last sent, until it is there.
+    pub target: Option<u32>,
+    pub moving: bool,
+    /// Still turning after 15 s: the wheel may never say it arrived; disconnecting and connecting it again clears it.
+    pub stuck: bool,
+    /// The filter names by slot ("Slot N" where none was given).
+    pub filters: Vec<String>,
+    /// The filter in the light path now.
+    pub filter: Option<String>,
+}
+
+/// An open flat cover (a motorised cap, with a flat light behind it or not).
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct FlatCoverStatus {
+    pub driver: String,
+    pub id: String,
+    pub name: String,
+    /// `closed`, `open`, `moving`, `stuck` (the device gave up on a move) or `unknown`.
+    pub cap: rustflare_core::CapState,
+    /// Where it was last sent (`true` open), until it is there.
+    pub target_open: Option<bool>,
+    pub has_light: bool,
+    pub light_on: bool,
+    pub brightness: Option<u32>,
+    pub brightness_max: u32,
+}
+
 /// An open focuser: where it is, what it is doing and what it keeps in itself.
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct FocuserStatus {
@@ -796,6 +834,10 @@ pub struct Status {
     pub mount: Option<MountStatus>,
     /// The focuser, when one is open.
     pub focuser: Option<FocuserStatus>,
+    /// The filter wheel, when one is open.
+    pub filter_wheel: Option<FilterWheelStatus>,
+    /// The flat cover, when one is open.
+    pub flat_cover: Option<FlatCoverStatus>,
     /// In an eclipse: the Moon's disc against the Sun (fitted from the bite while some of the Sun is lit, carried on at its speed in totality).
     pub occluder: Option<OccluderStatus>,
     /// What we believe about an eclipse and why (the ephemeris, the picture): see [`EclipseStatus`].
@@ -854,6 +896,8 @@ impl Default for Status {
             sun: None,
             mount: None,
             focuser: None,
+            filter_wheel: None,
+            flat_cover: None,
             occluder: None,
             eclipse: None,
             tracking: None,

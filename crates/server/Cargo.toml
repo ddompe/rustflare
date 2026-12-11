@@ -10,6 +10,8 @@ description = "Headless web-controlled solar and planetary imaging server"
 default = []
 playerone = ["rustflare-camera/playerone"]
 asi = ["rustflare-camera/asi"]
+# ToupTek cameras and EFW filter wheels: libtoupcam (INDI package) is loaded at run time
+toupcam = ["rustflare-camera/toupcam", "rustflare-filterwheel/toupcam"]
 eaf = ["rustflare-focuser/eaf"]
 ble = ["rustflare-mount/ble"]
 
@@ -18,6 +20,8 @@ rustflare-core.workspace = true
 rustflare-camera.workspace = true
 rustflare-mount.workspace = true
 rustflare-focuser.workspace = true
+rustflare-filterwheel.workspace = true
+rustflare-cover.workspace = true
 rustflare-tracking.workspace = true
 rustflare-capture.workspace = true
 rustflare-stack.workspace = true

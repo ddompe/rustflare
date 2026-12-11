@@ -23,6 +23,8 @@ use tokio::sync::{oneshot, watch};
 pub type Reply = Result<Value, String>;
 
 mod solve;
+mod wheel;
+mod cover;
 
 /// What to reconnect at startup. Saved in the settings file under `startup`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -32,10 +34,12 @@ pub struct Startup {
     pub camera: Option<(String, String)>,         // (driver, id)
     pub mount: Option<(String, Option<String>)>,  // (driver, serial device)
     pub focuser: Option<(String, String)>,        // (driver, id)
+    pub filter_wheel: Option<(String, String)>,   // (driver, id)
+    pub flat_cover: Option<(String, String)>,     // (driver, id)
 }
 
 impl Default for Startup {
-    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None } }
+    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None, filter_wheel: None, flat_cover: None } }
 }
 
 /// Observer site, saved in the settings file under `site`. Longitude is east-positive.
@@ -162,6 +166,20 @@ impl Default for OpticsSettings {
 
 pub enum Command {
     ListCameras,
+    ListFilterWheels,
+    OpenFilterWheel { driver: String, id: String },
+    CloseFilterWheel,
+    /// Turn the filter wheel to a slot (from 0) or to the filter of that name.
+    FilterWheelSelect { slot: Option<u32>, name: Option<String> },
+    /// Filter names by slot and, for a wheel that takes it, its slot count.
+    FilterWheelSettings { names: Option<Vec<String>>, slots: Option<u32> },
+    ListFlatCovers,
+    OpenFlatCover { driver: String, id: String },
+    CloseFlatCover,
+    /// Open (`true`) or close the flat cover's cap.
+    FlatCoverCap { open: bool },
+    /// The flat light on or off, and/or its brightness.
+    FlatCoverLight { on: Option<bool>, brightness: Option<u32> },
     ListFocusers,
     OpenFocuser { driver: String, id: String },
     CloseFocuser,
@@ -697,6 +715,15 @@ pub struct Engine {
     drivers: Vec<Box<dyn CameraDriver>>,
     focuser_drivers: Vec<Box<dyn rustflare_core::FocuserDriver>>,
     focuser: Option<OpenFocuser>,
+    wheel_drivers: Vec<Box<dyn rustflare_core::FilterWheelDriver>>,
+    wheel: Option<wheel::OpenWheel>,
+    wheel_settings: wheel::WheelSettings,
+    last_wheel_poll: Instant,
+    last_wheel_try: Instant,
+    cover_drivers: Vec<Box<dyn rustflare_core::FlatCoverDriver>>,
+    cover: Option<cover::OpenCover>,
+    last_cover_poll: Instant,
+    last_cover_try: Instant,
     occluder: crate::occluder::OccluderModel,
     last_focuser_poll: Instant,
     /// The detector's latest location of the target: when, whether it was a partial disc, its radius, and whether the occluder model has counted it yet.
@@ -1043,6 +1070,15 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         drivers: cams::drivers(sky.clone()),
         focuser_drivers: rustflare_focuser::drivers(),
         focuser: None,
+        wheel_drivers: rustflare_filterwheel::drivers(),
+        wheel: None,
+        wheel_settings: wheel::wheel_settings(&storage),
+        last_wheel_poll: Instant::now(),
+        last_wheel_try: Instant::now(),
+        cover_drivers: rustflare_cover::drivers(),
+        cover: None,
+        last_cover_poll: Instant::now(),
+        last_cover_try: Instant::now(),
         occluder: Default::default(),
         last_focuser_poll: Instant::now(),
         last_detect: None,
@@ -1364,6 +1400,8 @@ impl Engine {
             self.auto_connect_tick();
             self.poll_mount();
             self.poll_focuser();
+            self.poll_wheel();
+            self.poll_cover();
             self.step_autofocus();
             self.step_rehearsal();
             self.step_power_off();
@@ -2544,6 +2582,16 @@ impl Engine {
                 }
                 Ok(json!(list))
             }
+            Command::ListFilterWheels => self.cmd_list_filter_wheels(),
+            Command::OpenFilterWheel { driver, id } => self.cmd_open_filter_wheel(driver, id),
+            Command::CloseFilterWheel => self.cmd_close_filter_wheel(),
+            Command::FilterWheelSelect { slot, name } => self.cmd_filter_wheel_select(slot, name),
+            Command::FilterWheelSettings { names, slots } => self.cmd_filter_wheel_settings(names, slots),
+            Command::ListFlatCovers => self.cmd_list_flat_covers(),
+            Command::OpenFlatCover { driver, id } => self.cmd_open_flat_cover(driver, id),
+            Command::CloseFlatCover => self.cmd_close_flat_cover(),
+            Command::FlatCoverCap { open } => self.cmd_flat_cover_cap(open),
+            Command::FlatCoverLight { on, brightness } => self.cmd_flat_cover_light(on, brightness),
             Command::ListFocusers => {
                 let mut list = vec![];
                 for d in &self.focuser_drivers {
@@ -2738,7 +2786,8 @@ impl Engine {
                 if self.autofocus.is_some() { self.finish_autofocus("stopped", "Stopped; the focuser stays where it is."); }
                 let f = self.focuser.as_mut().ok_or("no focuser open")?;
                 f.dev.halt().map_err(s)?;
-                f.target = None;
+                let (target, near) = (f.target.take(), f.state.position);
+                self.event("focuser_halt", json!({ "target": target, "position": near }));
                 self.last_focuser_poll = Instant::now() - Duration::from_secs(10);
                 Ok(json!({}))
             }
@@ -6507,7 +6556,7 @@ impl Engine {
             Job::Single { stem, fits } => {
                 let path = stem.with_extension(if fits { "fits" } else { "png" });
                 let ctl = |id: &str| self.status.camera.as_ref().and_then(|c| c.controls.iter().find(|c| c.id == id)).map(|c| c.value);
-                let meta = rustflare_capture::FitsMeta { instrument: self.status.camera.as_ref().map(|c| c.name.clone()), exposure_us: ctl(CTRL_EXPOSURE_US), gain: ctl("gain"), object: crate::status::profile_object(self.status.profile), sensor_temp_c: self.sensor_temps().0, set_temp_c: self.sensor_temps().1, comments: self.astrometry_comments(&frame), wcs: self.astrometry_wcs(&frame) };
+                let meta = rustflare_capture::FitsMeta { instrument: self.status.camera.as_ref().map(|c| c.name.clone()), exposure_us: ctl(CTRL_EXPOSURE_US), gain: ctl("gain"), object: crate::status::profile_object(self.status.profile), filter: self.current_filter(), sensor_temp_c: self.sensor_temps().0, set_temp_c: self.sensor_temps().1, comments: self.astrometry_comments(&frame), wcs: self.astrometry_wcs(&frame) };
                 let gains = { let c = self.colour.lock().unwrap(); match c.mode { "off" => [1.0; 3], "manual" => [c.r, 1.0, c.b], _ => frame.bayer.map(|p| rustflare_capture::debayer::auto_white_balance(&frame, p)).unwrap_or([1.0; 3]) } };
                 let r = std::fs::create_dir_all(path.parent().unwrap()).map_err(s).and_then(|_| {
                     if fits {
@@ -6588,6 +6637,7 @@ impl Engine {
                 exposure_us: ctl(CTRL_EXPOSURE_US),
                 gain: ctl("gain"),
                 object: crate::status::profile_object(self.status.profile),
+                filter: self.current_filter(),
                 sensor_temp_c: self.sensor_temps().0,
                 set_temp_c: self.sensor_temps().1,
                 comments: vec![format!("flat applied to preview only: {}", if self.status.flats.applied { "yes" } else { "no" }), "frames are raw".into()],
@@ -8171,7 +8221,8 @@ mod focuser_tests {
     async fn the_simulated_focuser_opens_moves_stops_and_keeps_its_settings() {
         let (h, dir) = engine("sim");
         let list = h.call(Command::ListFocusers).await.unwrap();
-        assert_eq!(list[0]["id"], "sim_eaf");
+        // a real CH340 port on the machine running the tests is listed too (as the Gemini driver's candidate): look for the simulator
+        assert!(list.as_array().unwrap().iter().any(|f| f["id"] == "sim_eaf"), "{list}");
         assert!(h.call(Command::FocuserMove { to: Some(100), by: None }).await.unwrap_err().contains("no focuser open"));
         h.call(Command::OpenFocuser { driver: "simulator".into(), id: "sim_eaf".into() }).await.unwrap();
         let f = status(&h).await;

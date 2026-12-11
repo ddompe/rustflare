@@ -13,8 +13,12 @@ use rustflare_core::{Error, Focuser, FocuserDriver, FocuserInfo, FocuserSettings
 use std::io::{Read, Write};
 use std::time::Duration;
 
-const BAUDS: [u32; 2] = [115_200, 9_600];
+/// 9600 first: a real Gemini focuser (firmware 338, 2026-12-10) answers at 9600 and not at 115200, and every opening of the port restarts it.
+const BAUDS: [u32; 2] = [9_600, 115_200];
 const TIMEOUT: Duration = Duration::from_millis(1_500);
+/// How many times `:03#` is asked before giving up on a baud rate. The CH340 restarts the board when the port opens, and a real Gemini focuser took
+/// more than the 1.5 s waited after opening before it listened (it answered after 4 s): each try waits up to `TIMEOUT`, so about 7.5 s in all.
+const READY_TRIES: u32 = 5;
 /// The longest position the `:07<position>#` command can set (six digits).
 const HARDWARE_MAX: u32 = 999_999;
 
@@ -64,9 +68,14 @@ pub struct Gemini<L: Line> {
 }
 
 impl<L: Line> Gemini<L> {
-    /// Asks `:03#` first: a focuser answers `F<firmware>#`. Nothing moves.
+    /// Asks `:03#` first, again until it is answered (the board may still be starting): a focuser answers `F<firmware>#`. Nothing moves.
     pub fn new(mut port: L, path: &str) -> Result<Self> {
-        let a = talk(&mut port, ":03#", true).map_err(|e| Error::Focuser(format!("{e}: is this the Gemini focuser's serial port?")))?;
+        let mut first = talk(&mut port, ":03#", true);
+        for _ in 1..READY_TRIES {
+            if first.is_ok() { break; }
+            first = talk(&mut port, ":03#", true);
+        }
+        let a = first.map_err(|e| Error::Focuser(format!("{e}: is this the Gemini focuser's serial port?")))?;
         let firmware = after(&a, 'F').ok_or_else(|| Error::Focuser(format!("a MyFocuserPro2 style focuser answers :03# with F and its firmware, this answered {a:?}")))? as u32;
         let probe = talk(&mut port, ":83#", true).ok().and_then(|a| after(&a, 'c')).is_some_and(|v| v >= 1.0);
         Ok(Gemini { port, firmware, probe, path: path.into() })
@@ -135,15 +144,48 @@ impl<L: Line> Focuser for Gemini<L> {
 
 pub struct GeminiDriver;
 
-/// The serial ports that could be this focuser: a CH340/CH341 adapter (USB id 1a86) among `/dev/serial/by-id`. Which of them is a focuser only the
-/// handshake in `open` says.
-fn candidates() -> Vec<(String, String)> {
-    let Ok(d) = std::fs::read_dir("/dev/serial/by-id") else { return vec![] };
-    let mut v: Vec<(String, String)> = d.flatten().filter_map(|e| {
-        let name = e.file_name().to_string_lossy().to_string();
-        let low = name.to_lowercase();
-        (low.contains("1a86") || low.contains("ch34")).then(|| (format!("/dev/serial/by-id/{name}"), name))
-    }).collect();
+/// The serial ports that could be this focuser: a CH340/CH341 adapter (USB id 1a86). Which of them is a focuser only the handshake in `open` says.
+///
+/// A CH340 has no serial number, so two of them (a focuser and a flip-flat, say) claim the same `/dev/serial/by-id` name and udev gives it to only one
+/// (seen 2026-12-10). When there are more CH340 ports than such names, each port is offered by its place on the bus (`/dev/serial/by-path`) instead.
+pub fn ch340_ports() -> Vec<(String, String)> {
+    let links = |dir: &str| -> Vec<(String, String)> {
+        let Ok(d) = std::fs::read_dir(dir) else { return vec![] };
+        d.flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().to_string();
+                let tty = std::fs::canonicalize(e.path()).ok()?.file_name()?.to_string_lossy().to_string();
+                Some((name, tty))
+            })
+            .collect()
+    };
+    let ch340 = |tty: &str| {
+        // /sys/class/tty/ttyUSB0/device is .../1-4.1/1-4.1:1.0/ttyUSB0: the USB device, with its vendor id, is two levels up
+        std::fs::canonicalize(format!("/sys/class/tty/{tty}/device"))
+            .ok()
+            .and_then(|d| std::fs::read_to_string(d.parent()?.parent()?.join("idVendor")).ok())
+            .is_some_and(|v| v.trim() == "1a86")
+    };
+    let by_path = links("/dev/serial/by-path").into_iter().filter(|(_, tty)| ch340(tty)).collect();
+    choose_ports(links("/dev/serial/by-id"), by_path)
+}
+
+/// From the `(name, tty)` links of `/dev/serial/by-id` and the CH340 ones of `/dev/serial/by-path`, the `(path, label)` of each CH340 port once.
+fn choose_ports(by_id: Vec<(String, String)>, by_path: Vec<(String, String)>) -> Vec<(String, String)> {
+    let ids: Vec<(String, String)> = by_id.into_iter().filter(|(n, _)| { let l = n.to_lowercase(); l.contains("1a86") || l.contains("ch34") }).collect();
+    // `usbv2-` duplicates the `usb-` links on newer udev: one link a port
+    let mut paths: Vec<(String, String)> = by_path.into_iter().filter(|(n, _)| !n.contains("-usbv2-")).collect();
+    paths.sort();
+    paths.dedup_by(|a, b| a.1 == b.1);
+    let mut v: Vec<(String, String)> = if paths.len() > ids.len() {
+        paths.into_iter().map(|(n, _)| {
+            // pci-0000:00:15.0-usb-0:4.1:1.0-port0 -> USB port 4.1
+            let place = n.split("-usb-").nth(1).and_then(|r| r.split(':').nth(1)).unwrap_or(&n).to_string();
+            (format!("/dev/serial/by-path/{n}"), format!("USB port {place}"))
+        }).collect()
+    } else {
+        ids.into_iter().map(|(n, _)| (format!("/dev/serial/by-id/{n}"), n)).collect()
+    };
     v.sort();
     v
 }
@@ -153,7 +195,13 @@ impl FocuserDriver for GeminiDriver {
 
     /// Lists the CH340/CH341 serial ports without opening them: the focuser is confirmed when it is opened.
     fn enumerate(&self) -> Result<Vec<FocuserInfo>> {
-        Ok(candidates().into_iter().map(|(path, _)| FocuserInfo { driver: "gemini".into(), id: path, name: "Gemini EAF (beta, serial port)".into() }).collect())
+        Ok(ch340_ports()
+            .into_iter()
+            .map(|(path, label)| {
+                let name = if path.contains("/by-path/") { format!("Gemini EAF (beta, {label})") } else { "Gemini EAF (beta, serial port)".into() };
+                FocuserInfo { driver: "gemini".into(), id: path, name }
+            })
+            .collect())
     }
 
     fn open(&self, id: &str) -> Result<Box<dyn Focuser>> {
@@ -211,6 +259,60 @@ mod tests {
         assert!(e.to_string().contains("Gemini focuser's serial port"), "{e}");
         let e = Gemini::new(Mock { written: String::new(), replies: "OK#".bytes().collect() }, "mock").err().expect("must fail");
         assert!(e.to_string().contains("answers :03#"), "{e}");
+    }
+
+    #[test]
+    fn two_ch340_ports_sharing_one_by_id_name_are_offered_by_their_place() {
+        let s = |a: &str, b: &str| (a.to_string(), b.to_string());
+        // one adapter: its by-id name
+        let one = choose_ports(vec![s("usb-1a86_USB_Serial-if00-port0", "ttyUSB0")], vec![s("pci-0000:00:15.0-usb-0:4.1:1.0-port0", "ttyUSB0")]);
+        assert_eq!(one, vec![s("/dev/serial/by-id/usb-1a86_USB_Serial-if00-port0", "usb-1a86_USB_Serial-if00-port0")]);
+        // two adapters, one by-id name left (udev gave it to the last one): each by its place, the usbv2 duplicates dropped
+        let two = choose_ports(
+            vec![s("usb-1a86_USB_Serial-if00-port0", "ttyUSB1"), s("usb-STMicroelectronics_STM32-if00", "ttyACM0")],
+            vec![
+                s("pci-0000:00:15.0-usb-0:4.1:1.0-port0", "ttyUSB0"),
+                s("pci-0000:00:15.0-usbv2-0:4.1:1.0-port0", "ttyUSB0"),
+                s("pci-0000:00:15.0-usb-0:4.3.2:1.0-port0", "ttyUSB1"),
+                s("pci-0000:00:15.0-usbv2-0:4.3.2:1.0-port0", "ttyUSB1"),
+            ],
+        );
+        assert_eq!(two, vec![
+            s("/dev/serial/by-path/pci-0000:00:15.0-usb-0:4.1:1.0-port0", "USB port 4.1"),
+            s("/dev/serial/by-path/pci-0000:00:15.0-usb-0:4.3.2:1.0-port0", "USB port 4.3.2"),
+        ]);
+    }
+
+    /// A board still starting after the port opened: it hears nothing for the first `deaf` questions, then answers like `Mock`.
+    struct Late { deaf: u32, written: String, replies: VecDeque<u8> }
+    impl Line for Late {}
+    impl Read for Late {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.deaf > 0 { return Err(std::io::ErrorKind::TimedOut.into()); }
+            match self.replies.pop_front() {
+                Some(b) => { buf[0] = b; Ok(1) }
+                None => Err(std::io::ErrorKind::TimedOut.into()),
+            }
+        }
+    }
+    impl Write for Late {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.deaf = self.deaf.saturating_sub(1);
+            if self.deaf == 0 { self.written.push_str(&String::from_utf8_lossy(b)); }
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+
+    #[test]
+    fn a_focuser_that_starts_late_is_asked_again_until_it_answers() {
+        // as the real one (firmware 338): silent for a while after the port opens, then it answers :03#
+        let f = Gemini::new(Late { deaf: 3, written: String::new(), replies: "F338#c0#".bytes().collect() }, "mock").unwrap();
+        assert_eq!(f.firmware, 338);
+        assert_eq!(f.port.written, ":03#:83#");
+        // one that never answers is given up after READY_TRIES questions
+        let e = Gemini::new(Late { deaf: READY_TRIES + 1, written: String::new(), replies: "F338#".bytes().collect() }, "mock").err().expect("must fail");
+        assert!(e.to_string().contains("Gemini focuser's serial port"), "{e}");
     }
 
     #[test]
