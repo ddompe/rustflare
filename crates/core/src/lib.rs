@@ -12,6 +12,7 @@ pub mod frame;
 pub mod geom;
 pub mod mount;
 pub mod sim;
+pub mod vendorlib;
 
 pub use camera::{centred_roi, fit_roi, Camera, CameraDriver, CameraInfo, ControlDesc, CoolerRequest, CoolerStatus, Roi, RoiLimits};
 pub use cover::{CapState, FlatCover, FlatCoverDriver, FlatCoverInfo, FlatCoverState};

@@ -233,8 +233,25 @@ jobs:
           tool: cargo-zigbuild,cargo-deb
       - name: libclang (bindgen for the Player One SDK)
         run: sudo apt-get update && sudo apt-get install -y libclang-dev
+      - name: Vendor SDK libraries (cache keyed on the manifest)
+        uses: actions/cache@v4
+        with:
+          path: vendor/.cache
+          key: vendor-sdks-${{ hashFiles('vendor/sdk-manifest.json') }}
       - name: Build package
+        env:
+          # a pull request may build without the libraries while the vendor release does not exist yet; main and tags may not
+          RUSTFLARE_VENDOR_OPTIONAL: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: scripts/build-deb.sh
+      - name: The package carries ZWO's arm64 libraries and their licence
+        run: |
+          dpkg-deb -c dist/rustflare_*_arm64.deb | tee contents.txt
+          if grep -q "opt/rustflare/lib/NOT-BUNDLED.txt" contents.txt && [ "${{ github.event_name }}" = pull_request ]; then
+            echo "::warning::arm64 package built WITHOUT the vendor libraries: the vendor release does not exist yet (pull request only)"
+          else
+            for f in libASICamera2.so libEFWFilter.so libEAFFocuser.so; do grep -q "opt/rustflare/lib/$f" contents.txt; done
+          fi
+          grep -q "usr/share/doc/rustflare/LICENSE-ZWO-SDK.txt" contents.txt
       - uses: actions/upload-artifact@v4
         with:
           name: rustflare-arm64-deb
@@ -263,7 +280,15 @@ jobs:
           tool: cargo-zigbuild,cargo-deb
       - name: libclang (bindgen for the Player One SDK)
         run: sudo apt-get update && sudo apt-get install -y libclang-dev
+      - name: Vendor SDK libraries (cache keyed on the manifest)
+        uses: actions/cache@v4
+        with:
+          path: vendor/.cache
+          key: vendor-sdks-${{ hashFiles('vendor/sdk-manifest.json') }}
       - name: Build package
+        env:
+          # a pull request may build without the libraries while the vendor release does not exist yet; main and tags may not
+          RUSTFLARE_VENDOR_OPTIONAL: ${{ github.event_name == 'pull_request' && '1' || '' }}
         run: scripts/build-deb.sh --arch amd64
       - uses: actions/upload-artifact@v4
         with:
@@ -302,6 +327,20 @@ jobs:
           test ! -e /etc/systemd/system/rustflare-stack.service.d/10-cpu-pinning.conf
           # the missing library of the Player One SDK or libusb would show here
           ldd /opt/rustflare/rustflare-server | grep -i "not found" && exit 1 || true
+      - name: ZWO's libraries ship in the package and the app loads the bundled one (no hardware needed)
+        run: |
+          test -e /usr/share/doc/rustflare/LICENSE-ZWO-SDK.txt
+          if [ -e /opt/rustflare/lib/NOT-BUNDLED.txt ] && [ "${{ github.event_name }}" = pull_request ]; then
+            echo "::warning::package built WITHOUT the vendor libraries: the vendor release does not exist yet (pull request only); bundled-library checks skipped"
+            exit 0
+          fi
+          for f in libASICamera2.so libEFWFilter.so libEAFFocuser.so; do test -s /opt/rustflare/lib/$f; done
+          # no distro libasi here: the only copy the app can find is the bundled one
+          ! dpkg -s libasi >/dev/null 2>&1
+          /opt/rustflare/rustflare-server --diag-cameras | tee diag.log || true
+          grep -q "driver asi: ZWO SDK .* loaded from /opt/rustflare/lib/libASICamera2.so (bundled with RustFlare)" diag.log
+          # the libraries' own dependencies (libusb, libstdc++) are all there
+          for f in /opt/rustflare/lib/*.so; do ldd "$f" | grep -i "not found" && exit 1 || true; done
       - name: The health check and the stacker memory tool do not break on a computer that is not a Pi
         run: |
           /usr/bin/rustflare-memcg || true

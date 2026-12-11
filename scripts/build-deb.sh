@@ -40,15 +40,35 @@ if [ -z "${CI:-}" ] && command -v git >/dev/null 2>&1; then
   export RUSTFLARE_BUILD
 fi
 
-# --features eaf: ZWO EAF focusers, loads libEAFFocuser (shipped with libasi) at run time
-# --features efw: ZWO EFW filter wheels, loads libEFWFilter (shipped with libasi) at run time
-# --features asi: ZWO ASI cameras, loads libASICamera2 (Debian: libasi, a Recommends) at run time, ADR 0014
+# --features eaf: ZWO EAF focusers, loads libEAFFocuser (bundled in /opt/rustflare/lib) at run time
+# --features efw: ZWO EFW filter wheels, loads libEFWFilter (bundled in /opt/rustflare/lib) at run time
+# --features asi: ZWO ASI cameras, loads libASICamera2 (bundled in /opt/rustflare/lib, ADR 0043) at run time, ADR 0014
 # --features ble: Bluetooth mount link over BlueZ/D-Bus (pure Rust zbus, bluez is a Recommends), ADR 0015
 # --features toupcam: ToupTek cameras and EFW filter wheels, loads libtoupcam (INDI's libtoupcam package) at run time, ADR 0038
 # --features playerone: Player One camera support (bundles the vendor library, see ADR 0006)
 cargo zigbuild --release -p rustflare-server --features playerone,asi,eaf,efw,ble,toupcam --target "$TARGET.$GLIBC"
 # the stacker: no native dependencies, a separate low-priority program (docs/project/proposal-onboard-stacking.md)
 cargo zigbuild --release -p rustflare-stack --target "$TARGET.$GLIBC"
+
+# ZWO's libraries (camera, filter wheel, EAF) ship in the package, in /opt/rustflare/lib (ADR 0043). They are not in the repository: the fetch script
+# downloads them from the release named in vendor/sdk-manifest.json (or takes them from RUSTFLARE_VENDOR_DIR) and checks every sha256 (it skips
+# what is already in vendor/.cache, verified). Staged where the package's asset list looks for them.
+STAGE="${CARGO_TARGET_DIR:-target}/$TARGET/release/vendor-lib"
+rm -rf "$STAGE"; mkdir -p "$STAGE"
+set +e
+VENDOR_DIR=$(scripts/fetch-vendor-sdks.sh --arch "$ARCH")
+FETCH=$?
+set -e
+if [ "$FETCH" = 0 ]; then
+  cp "$VENDOR_DIR"/*.so "$STAGE"/
+elif [ "$FETCH" = 3 ] && [ -n "${RUSTFLARE_VENDOR_OPTIONAL:-}" ]; then
+  # a pull request whose release does not exist yet (CI sets this for pull requests only): a package WITHOUT the libraries, said in it
+  echo "WARNING: building WITHOUT the vendor libraries (RUSTFLARE_VENDOR_OPTIONAL): ZWO cameras will say the SDK is not installed" >&2
+  echo "This package was built without ZWO's libraries (the vendor release was not available)." > "$STAGE/NOT-BUNDLED.txt"
+else
+  echo "the vendor libraries could not be fetched or verified (exit $FETCH): see scripts/fetch-vendor-sdks.sh" >&2
+  exit 1
+fi
 
 mkdir -p dist
 # A local build without --version must sort ABOVE the released version it is based on (dpkg: 0.2.6 < 0.2.6+dev...

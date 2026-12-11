@@ -1,8 +1,9 @@
 //! ZWO ASI cameras through the vendor SDK (`libASICamera2`), loaded at run time (ADR 0014).
 //!
-//! The library is opened with `dlopen` (via `libloading`), never linked or bundled: the driver builds
-//! without the SDK, and a missing library gives a friendly error. On Debian/Raspberry Pi OS the library
-//! comes from the `libasi` package. Only the handful of entry points we need are declared here.
+//! The library is opened with `dlopen` (via `libloading`), never linked: the driver builds
+//! without the SDK, and a missing library gives a friendly error. The `.deb` ships ZWO's library in `/opt/rustflare/lib/`
+//! (ADR 0043), looked for after the `RUSTFLARE_ASI_LIB` override and before the system's (a distro `libasi`). Only the handful of
+//! entry points we need are declared here.
 //!
 //! Capture uses the SDK's video mode: `ASIStartVideoCapture` once, then `ASIGetVideoData` per frame.
 //! Changing a setting stops the stream first; the next `capture` restarts it (like the Player One driver).
@@ -17,11 +18,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 const DRIVER: &str = "asi";
-const INSTALL_HINT: &str = "ZWO ASI SDK (libASICamera2) not found. Install the package `libasi` (it is in the section that is off by default: Ubuntu \"multiverse\", Debian \"non-free\"). \
+const INSTALL_HINT: &str = "ZWO ASI SDK (libASICamera2) not found: the copy that ships with RustFlare (/opt/rustflare/lib) is missing, so this build has none for this computer (a developer build, or an architecture ZWO's SDK does not cover), and no system copy exists. \
+Install the package `libasi` (it is in the section that is off by default: Ubuntu \"multiverse\", Debian \"non-free\"). \
 Ubuntu: sudo apt install software-properties-common && sudo add-apt-repository multiverse && sudo apt update && sudo apt install libasi. \
 Debian 12: sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sources.list && sudo apt update && sudo apt install libasi. \
 Debian 13: sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources && sudo apt update && sudo apt install libasi. \
-Then restart the app: sudo systemctl restart rustflare";
+Or set RUSTFLARE_ASI_LIB to the path of ZWO's libASICamera2.so. Then restart the app: sudo systemctl restart rustflare";
 
 // ASI_CONTROL_TYPE values (ASICamera2.h)
 const ASI_GAIN: c_int = 0;
@@ -200,7 +202,7 @@ fn real() -> &'static std::result::Result<Arc<RealSdk>, String> {
     static SDK: OnceLock<std::result::Result<Arc<RealSdk>, String>> = OnceLock::new();
     SDK.get_or_init(|| {
         RealSdk::load().map(|s| {
-            log::info!("ZWO SDK {} loaded from {}", s.version.as_deref().unwrap_or("(version unknown)"), s.path);
+            log::info!("ZWO SDK {} loaded from {}{}", s.version.as_deref().unwrap_or("(version unknown)"), s.path, rustflare_core::vendorlib::origin_note(&s.path));
             Arc::new(s)
         })
     })
@@ -228,17 +230,19 @@ pub fn zwo_usb_present() -> bool {
     })
 }
 
-/// The library file names to try, in order: the override first, then the Linux names (the macOS name only on macOS: on Linux a
-/// `.dylib` can never load and its error used to hide the real one).
+/// The library file names to try, in order: the override first, then the copy that ships with RustFlare (`/opt/rustflare/lib`, or `lib/` beside
+/// the binary), then the system names (the macOS name only on macOS: on Linux a `.dylib` can never load and its error used to hide the real one).
 fn candidate_names(over: Option<String>) -> Vec<String> {
-    let mut names: Vec<String> = over.into_iter().collect();
-    let std: &[&str] = if cfg!(target_os = "macos") {
+    candidates_in(over, &rustflare_core::vendorlib::bundled_dirs())
+}
+
+fn candidates_in(over: Option<String>, dirs: &[std::path::PathBuf]) -> Vec<String> {
+    let system: &[&str] = if cfg!(target_os = "macos") {
         &["libASICamera2.dylib", "libASICamera2.so", "libASICamera2.so.1"]
     } else {
         &["libASICamera2.so", "libASICamera2.so.1"]
     };
-    names.extend(std.iter().map(|n| n.to_string()));
-    names
+    rustflare_core::vendorlib::candidates(over, dirs, &["libASICamera2.so"], system)
 }
 
 /// True when the loader's message says the file `name` itself does not exist (as opposed to a file that exists but cannot be
@@ -257,7 +261,8 @@ fn load_error(tried: &[(String, String)]) -> String {
     } else {
         format!(
             "ZWO ASI SDK found but could not be loaded: {all}. This usually means the file is for another architecture, needs a library \
-             that is not installed, or is too old: install the current SDK from ZWO or the libasi package and remove the old copy"
+             that is not installed (libusb-1.0-0, libstdc++6), or is too old: when it is not the copy bundled with RustFlare (/opt/rustflare/lib), \
+             remove it or unset RUSTFLARE_ASI_LIB"
         )
     }
 }
@@ -308,7 +313,7 @@ impl RealSdk {
                 // SAFETY: the signatures match ASICamera2.h.
                 *unsafe { lib.get::<$t>(concat!($n, "\0").as_bytes()) }.map_err(|e| {
                     format!(
-                        "ZWO ASI SDK loaded from {path} but it has no function {} ({e}): the SDK is too old for this app, install the current one from ZWO or the libasi package",
+                        "ZWO ASI SDK loaded from {path} but it has no function {} ({e}): the SDK is too old for this app (the one bundled with RustFlare is current: remove the old copy or unset RUSTFLARE_ASI_LIB)",
                         $n
                     )
                 })?
@@ -1029,6 +1034,24 @@ mod tests {
     }
 
     #[test]
+    fn the_search_order_is_override_then_bundled_then_system() {
+        let d = std::env::temp_dir().join(format!("rf-asi-bundled-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("libASICamera2.so"), b"x").unwrap();
+        let bundled = d.join("libASICamera2.so").to_string_lossy().into_owned();
+        let n = candidates_in(Some("/x/override.so".into()), &[d.clone()]);
+        assert_eq!(&n[..2], &["/x/override.so".to_string(), bundled.clone()]);
+        assert!(n[2..].iter().all(|x| !x.contains('/')), "system names come last: {n:?}");
+        // without an override the bundled copy leads; without the file the system names alone remain
+        assert_eq!(candidates_in(None, &[d.clone()])[0], bundled);
+        assert!(candidates_in(None, &[std::path::PathBuf::from("/nonexistent")]).iter().all(|x| !x.contains('/')));
+        // the library that is in the bundled folder is loaded in preference to a loadable one of the system: a bad bundled file is reported with its path
+        let e = RealSdk::load_from(&candidates_in(None, &[d.clone()])[..1]).err().unwrap();
+        assert!(e.contains(&bundled) && e.contains("could not be loaded"), "{e}");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn every_candidates_error_is_reported() {
         let dir = std::env::temp_dir().join(format!("rf-asi-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1039,7 +1062,7 @@ mod tests {
         // found but not loadable: no install hint, both candidates with the loader's words, and what it usually means
         assert!(e.contains("found but could not be loaded"), "{e}");
         assert!(e.contains(&format!("{gone}: ")) && e.contains(&format!("{bad}: ")), "{e}");
-        assert!(e.contains("remove the old copy"), "{e}");
+        assert!(e.contains("unset RUSTFLARE_ASI_LIB"), "{e}");
         assert!(!e.contains("sudo apt install"), "{e}");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -1047,7 +1070,7 @@ mod tests {
     #[test]
     fn not_found_at_all_is_the_install_hint() {
         let e = RealSdk::load_from(&["/nonexistent/a.so".into(), "/nonexistent/b.so".into()]).err().unwrap();
-        assert!(e.contains("sudo apt install libasi"), "{e}");
+        assert!(e.contains("sudo apt install libasi") && e.contains("ships with RustFlare") && e.contains("RUSTFLARE_ASI_LIB"), "{e}");
         assert!(e.contains("/nonexistent/a.so: ") && e.contains("/nonexistent/b.so: "), "{e}");
         // a missing dependency names the dependency, not the file: that is "found"
         assert!(!is_not_found("libASICamera2.so", "libusb-1.0.so.0: cannot open shared object file: No such file or directory"));
