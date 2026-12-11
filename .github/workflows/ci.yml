@@ -329,7 +329,8 @@ jobs:
           ldd /opt/rustflare/rustflare-server | grep -i "not found" && exit 1 || true
       - name: ZWO's libraries ship in the package and the app loads the bundled one (no hardware needed)
         run: |
-          test -e /usr/share/doc/rustflare/LICENSE-ZWO-SDK.txt
+          # (the Ubuntu images do not unpack /usr/share/doc: ask dpkg, not the disk)
+          dpkg -L rustflare | grep -q "/usr/share/doc/rustflare/LICENSE-ZWO-SDK.txt"
           if [ -e /opt/rustflare/lib/NOT-BUNDLED.txt ] && [ "${{ github.event_name }}" = pull_request ]; then
             echo "::warning::package built WITHOUT the vendor libraries: the vendor release does not exist yet (pull request only); bundled-library checks skipped"
             exit 0
