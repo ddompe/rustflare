@@ -737,6 +737,8 @@ pub struct Engine {
     /// Where the mount said it points, and when it was asked.
     mount_pointing: Option<((f64, f64), Instant)>,
     last_pointing_read: Option<Instant>,
+    /// How long the last position read took (ms): a mount that answers `:GEP#` in tens of milliseconds can be asked every second while the pad moves it.
+    pointing_read_ms: Option<u128>,
     /// What the mount said about its own site and clock, with the Pi's clock when it said it and when (Unix seconds) it was read. Compared with the Pi's saved site at publish time.
     mount_site_time: Option<(rustflare_core::MountSiteTime, f64, i64)>,
     last_site_time_read: Option<Instant>,
@@ -1069,6 +1071,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_mount_poll: Instant::now(),
         mount_pointing: None,
         last_pointing_read: None,
+        pointing_read_ms: None,
         mount_site_time: None,
         last_site_time_read: None,
         auto_sync_done: false,
@@ -4049,21 +4052,28 @@ impl Engine {
 
     /// Reads the mount's real state every couple of seconds: it can be changed from outside (its own park
     /// button, another app), so the app must not assume it is still doing what we last told it.
-    /// Asks the mount where it points: every 5 s (2 s while it slews), every 30 s for a mount that takes 300 to 600 ms to answer (an
-    /// iOptron), because the engine thread waits for the reply.
+    /// Asks the mount where it points: every 5 s (2 s while it slews). An iOptron's stop and tracking commands take 300 to 600 ms, but its position
+    /// read (`:GEP#`) answered in 14 to 30 ms on a real HAE69C (2026-12-10): it is asked every second while the pad moves it (and for 3 s after
+    /// the stop), every 5 s while it slews and every 10 s at rest, and every 30 s only if a read takes longer than 150 ms, because the engine
+    /// thread waits for the reply. (Every 30 s it showed a stale position: a 1 degree pad move looked like no move at all.)
     fn read_mount_pointing(&mut self) {
-        let slow = self.mount.as_ref().is_some_and(|m| m.info().to_lowercase().contains("ioptron"));
-        let every = if slow { 30 } else if self.mount_state.slewing == Some(true) { 2 } else { 5 };
-        if self.last_pointing_read.is_some_and(|t| t.elapsed() < Duration::from_secs(every)) {
+        let ioptron = self.mount.as_ref().is_some_and(|m| m.info().to_lowercase().contains("ioptron"));
+        let pad = self.pad_axes.iter().any(|a| *a) || Instant::now() < self.manual_slew_until;
+        let slewing = self.mount_state.slewing == Some(true);
+        let slow_reply = self.pointing_read_ms.is_some_and(|ms| ms > 150);
+        let every_ms = pointing_every_ms(ioptron, pad, slewing, slow_reply);
+        if self.last_pointing_read.is_some_and(|t| t.elapsed() < Duration::from_millis(every_ms)) {
             return;
         }
         self.last_pointing_read = Some(Instant::now());
         // one failed read (a slow mount that answered late) keeps the last position, whose age grows; a driver that has none reports nothing
+        let t = Instant::now();
         match self.mount.as_mut().map(|m| m.equatorial()) {
             Some(Ok(p)) => self.mount_pointing = p.map(|p| (p, Instant::now())),
             Some(Err(_)) => {}
             None => self.mount_pointing = None,
         }
+        self.pointing_read_ms = Some(t.elapsed().as_millis());
         // with no camera, or in Still mode, nothing else publishes between commands: the new reading (and its age) would not reach the status
         if self.camera.is_none() || self.manual_exposure { self.publish(); }
     }
@@ -8653,6 +8663,39 @@ mod sequence_resume_tests {
         let after = notes.iter().find(|(_, v)| v["burst"].as_u64() == Some(cut + 1)).unwrap();
         assert_eq!((after.1["resumed_after"].clone(), after.1["name"].clone()), (json!("pause"), json!("pausable")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// How often the mount is asked where it points, in ms (see `Engine::read_mount_pointing`): an iOptron whose position reads answer quickly is asked
+/// every second while the pad moves it, every 2 s while it slews and every 10 s at rest; one that is slow to answer every 5 s and 30 s; any other mount every 2 s while it slews and 5 s otherwise.
+fn pointing_every_ms(ioptron: bool, pad: bool, slewing: bool, slow_reply: bool) -> u64 {
+    if !ioptron {
+        return if slewing { 2_000 } else { 5_000 };
+    }
+    match (pad, slewing, slow_reply) {
+        (true, _, false) => 1_000,
+        (true, _, true) => 5_000,
+        (false, true, false) => 2_000,
+        (false, true, true) => 5_000,
+        (false, false, false) => 10_000,
+        (false, false, true) => 30_000,
+    }
+}
+
+#[cfg(test)]
+mod pointing_rate_tests {
+    use super::pointing_every_ms;
+
+    #[test]
+    fn an_ioptron_that_answers_fast_is_asked_every_second_while_the_pad_moves_it_and_a_slow_one_is_spared() {
+        assert_eq!(pointing_every_ms(true, true, false, false), 1_000, "pad held, fast mount");
+        assert_eq!(pointing_every_ms(true, true, false, true), 5_000, "pad held, slow replies");
+        assert_eq!(pointing_every_ms(true, false, true, false), 2_000, "slewing");
+        assert_eq!(pointing_every_ms(true, false, false, false), 10_000, "at rest, fast");
+        assert_eq!(pointing_every_ms(true, false, false, true), 30_000, "at rest, slow: the old rule");
+        // other mounts keep their old rates, whatever the pad does
+        assert_eq!(pointing_every_ms(false, true, false, false), 5_000);
+        assert_eq!(pointing_every_ms(false, false, true, false), 2_000);
     }
 }
 
