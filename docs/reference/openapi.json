@@ -4506,7 +4506,7 @@
     },
     "/api/capture/bursts": {
       "post": {
-        "description": "Capture: bursts. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"interval_s\",\"bursts\"?,\"format\"?}`: a burst every `interval_s` (start to start); `bursts` omitted = until stopped",
+        "description": "Capture: bursts. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"interval_s\",\"bursts\"?,\"format\"?,\"filter\"?}`: a burst every `interval_s` (start to start); `bursts` omitted = until stopped",
         "operationId": "post_api_capture_bursts",
         "requestBody": {
           "content": {
@@ -4716,7 +4716,7 @@
     },
     "/api/capture/lanes": {
       "post": {
-        "description": "Capture: lanes. Body: `{\"name\"?,\"kind\"?:\"hdr\"|\"prominence\",\"cycle_interval_s\"?,\"cycles\"?,\"format\"?,\"on_full\"?,\"home_when_done\"?,\"lanes\":[{\"name\",\"exposure_us\",\"gain\"?,\"frames\"?,\"seconds\"?,\"mask_disc\"?}]}`: HDR or prominence lanes, see [Capture formats](capture-formats.md#hdr-bracketing-lanes). `mask_disc` saves the disc position with every frame of that lane (the frames stay raw)",
+        "description": "Capture: lanes. Body: `{\"name\"?,\"kind\"?:\"hdr\"|\"prominence\",\"cycle_interval_s\"?,\"cycles\"?,\"format\"?,\"on_full\"?,\"home_when_done\"?,\"lanes\":[{\"name\",\"exposure_us\",\"gain\"?,\"frames\"?,\"seconds\"?,\"mask_disc\"?,\"filter\"?}]}`: HDR or prominence lanes, see [Capture formats](capture-formats.md#hdr-bracketing-lanes). `mask_disc` saves the disc position with every frame of that lane (the frames stay raw)",
         "operationId": "post_api_capture_lanes",
         "requestBody": {
           "content": {
@@ -4968,7 +4968,7 @@
     },
     "/api/capture/sequence": {
       "post": {
-        "description": "Capture: sequence. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"format\"?}` (`format`: `ser` or `png`; at least one limit)",
+        "description": "Capture: sequence. Body: `{\"name\"?,\"frames\"?,\"seconds\"?,\"format\"?,\"filter\"?}` (`format`: `ser` or `png`; at least one limit; `filter`: a filter of the open wheel, turned to and read back before the first frame)",
         "operationId": "post_api_capture_sequence",
         "requestBody": {
           "content": {

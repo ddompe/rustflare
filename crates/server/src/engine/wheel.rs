@@ -24,6 +24,13 @@ pub(super) struct OpenWheel {
 /// had seen under NINA and INDI.
 pub(super) const WHEEL_MOVE_LIMIT: Duration = Duration::from_secs(15);
 
+/// A recording that needs a wheel that is not connected waits this long for it to come back before it stops.
+pub(super) const WHEEL_WAIT: Duration = Duration::from_secs(120);
+
+pub(super) fn stuck_message(wheel: &str) -> String {
+    format!("the filter wheel ({wheel}) did not arrive at the filter: it has not said it arrived after {} s. Disconnect it and connect it again, then start again", WHEEL_MOVE_LIMIT.as_secs())
+}
+
 /// Whether a wheel still turning should now be reported stuck (once).
 pub(super) fn turn_overdue(since: Option<Instant>, stuck: bool, now: Instant) -> bool {
     !stuck && since.is_some_and(|t| now.duration_since(t) >= WHEEL_MOVE_LIMIT)
@@ -89,6 +96,14 @@ impl Engine {
                 .ok_or_else(|| format!("no filter called {n} in the wheel"))?,
             (None, None) => return Err("say which slot (slot) or which filter (name)".into()),
         };
+        self.turn_wheel(slot)?;
+        Ok(json!({}))
+    }
+
+    /// Starts the turn to `slot` (from 0) and returns at once; `poll_wheel` says when it is there.
+    pub(super) fn turn_wheel(&mut self, slot: u32) -> Result<(), String> {
+        let names = self.wheel_settings.names.clone();
+        let w = self.wheel.as_mut().ok_or("no filter wheel open")?;
         w.dev.move_to(slot).map_err(s)?;
         let from = w.position;
         w.target = Some(slot);
@@ -98,7 +113,77 @@ impl Engine {
         self.event("filter_wheel_move", json!({ "from": from, "to": slot, "filter": filter_name(&names, slot) }));
         self.last_wheel_poll = Instant::now() - Duration::from_secs(10);
         self.refresh_wheel_status();
-        Ok(json!({}))
+        Ok(())
+    }
+
+    /// The slot (from 0) whose filter is called `name`, case and edge spaces aside.
+    pub(super) fn slot_of(&self, name: &str) -> Option<u32> {
+        let w = self.wheel.as_ref()?;
+        (0..w.dev.slots()).find(|s| filter_name(&self.wheel_settings.names, *s).eq_ignore_ascii_case(name.trim()))
+    }
+
+    /// A filter as the wheel names it (the case the owner typed it in), or the text trimmed when the wheel is not open or has no such filter.
+    pub(super) fn canonical_filter(&self, name: &str) -> String {
+        match self.slot_of(name) {
+            Some(s) => filter_name(&self.wheel_settings.names, s),
+            None => name.trim().to_string(),
+        }
+    }
+
+    /// Refuses to start a recording whose filters cannot be had: a wheel that is not open (unless `resuming`: after a restart the wheel is
+    /// found again by itself a few seconds later and the recording waits for it), a filter the wheel does not have, a wheel that is stuck.
+    pub(super) fn check_filters(&self, wanted: &[Option<&str>], resuming: bool) -> Result<(), String> {
+        let wanted: Vec<&str> = wanted.iter().flatten().copied().filter(|f| !f.trim().is_empty()).collect();
+        if wanted.is_empty() { return Ok(()); }
+        let Some(w) = self.wheel.as_ref() else {
+            if resuming { return Ok(()); }
+            return Err(format!("the filter {} was chosen but no filter wheel is connected: connect it (More, Filter wheel) or choose no filter", wanted[0]));
+        };
+        if w.stuck {
+            return Err(stuck_message(&w.dev.name()));
+        }
+        for f in wanted {
+            if self.slot_of(f).is_none() {
+                let have: Vec<String> = (0..w.dev.slots()).map(|i| filter_name(&self.wheel_settings.names, i)).collect();
+                return Err(format!("no filter called {f} in the wheel (it has {})", have.join(", ")));
+            }
+        }
+        Ok(())
+    }
+
+    /// Gets the wheel to the filter `name` for the next burst of a recording. `Ok(true)`: it is there and has been read back (`position()`);
+    /// `Ok(false)`: it is turning (or not connected yet: it is waited for up to [`WHEEL_WAIT`], `waiting` keeps since when); `Err`: the recording
+    /// cannot go on (a wheel that does not arrive, one that is gone for good, a filter it does not have). Called for every frame while it turns.
+    pub(super) fn wheel_for_recording(&mut self, name: &str, waiting: &mut Option<Instant>) -> Result<bool, String> {
+        if self.wheel.is_none() {
+            let since = *waiting.get_or_insert_with(Instant::now);
+            if since.elapsed() >= WHEEL_WAIT {
+                return Err(format!("the filter wheel is not connected and the filter {name} was chosen: it was waited for {} s", WHEEL_WAIT.as_secs()));
+            }
+            self.poll_wheel(); // tries to reopen the remembered wheel
+            return Ok(false);
+        }
+        *waiting = None;
+        let slot = self.slot_of(name).ok_or_else(|| format!("no filter called {name} in the wheel"))?;
+        let w = self.wheel.as_mut().unwrap();
+        if w.stuck {
+            return Err(stuck_message(&w.dev.name()));
+        }
+        if w.target.is_none() {
+            // it says it is somewhere: read it back before the first frame, a wheel moved by hand or reset is not where it was left
+            match w.dev.position().map_err(s)? {
+                Some(p) if p == slot => {
+                    w.position = Some(p);
+                    return Ok(true);
+                }
+                p => w.position = p,
+            }
+        }
+        if w.target != Some(slot) {
+            self.turn_wheel(slot)?;
+        }
+        self.poll_wheel();
+        Ok(false)
     }
 
     /// Saves the filter names and, for a wheel that takes it, the slot count.

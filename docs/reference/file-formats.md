@@ -55,6 +55,7 @@ Written when a burst ends. Keys: `kind` (`burst`, `sequence`, `lane`, `flat`, `d
 |---|---|
 | `name`, `burst`, `of`, `frames`, `format` | what was asked for and how many frames were captured |
 | `dropped_frames`, `stopped_early`, `duration_s` | losses and why a recording ended early (null when fine) |
+| `filter`, `filter_turn_s`, `lane` | the filter the wheel was at (read back) and the seconds the wheel took to turn to it before the burst (null when it did not turn); a lane's name. `filter` is also at the top level of the note, with `filter_wheel` (model, slot, slots), and in `calibration_key` |
 | `stack` | when the burst was stacked from memory: the stack's file and numbers |
 | `disc_track` | prominence lane with the coronagraph: one `[x, y, radius]` per frame, in pixels of the recorded frame, from the Sun model; radius 0 where the Sun was not in view. Frame *i* of the SER is entry *i* |
 
@@ -66,7 +67,9 @@ The stacker reads `controls.exposure_us` and `controls.gain` to pick the matchin
 
 ## Lane session `session.json`
 
-Same top-level keys as a notes file; `details.kind` is `hdr` or `prominence`, `details.cycles`, and `details.lanes[]` with `name`, `exposure_us`, `gain`, `frames`, `seconds` and `mask_disc` (the lane that carries `disc_track`).
+Same top-level keys as a notes file; `details.kind` is `hdr` or `prominence`, `details.cycles`, and `details.lanes[]` with `name`, `exposure_us`, `gain`, `frames`, `seconds`, `filter` (the lane's filter, null when none was chosen) and `mask_disc` (the lane that carries `disc_track`).
+
+With a filter chosen, the FITS header has `FILTER` and the file names carry it after the time: `seq_100901_Ha_name.ser`, `lane-corona1/corona1_Ha_c001.ser`; a flat's name carries it after the optical setup. See [ADR 0042](../adr/0042-filter-per-recording-and-per-lane-and-flats-by-filter.md).
 
 ## Stacks `stack_*.fits`
 

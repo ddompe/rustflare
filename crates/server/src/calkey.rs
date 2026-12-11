@@ -28,6 +28,10 @@ pub struct CalKey {
     /// The camera's binning (1 = none). Older notes do not have it.
     #[serde(default)]
     pub binning: Option<u32>,
+    /// The filter in the light path (its name on the wheel) when the recording or the flat was taken. `None`: no wheel, or none recorded (every
+    /// master from before filters). A flat belongs to a filter; a dark does not (it is taken in the dark), see ADR 0042.
+    #[serde(default)]
+    pub filter: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +44,18 @@ fn close(a: Option<f64>, b: Option<f64>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => (a - b).abs() <= 0.01 * a.abs().max(b.abs()).max(1.0),
         _ => true, // not known on one side: nothing to compare
+    }
+}
+
+/// Whether a flat taken through `taken` does not fit a picture taken through `now` (ADR 0042). Two names differ when they are not the same
+/// (case aside). A picture with NO filter (no wheel, or none recorded) takes every flat: what is not known on one side is not a difference, as for
+/// the other settings, so a master from before filters keeps working on a camera without a wheel. A picture through a filter does NOT take a flat
+/// with none recorded: it could be the flat of any other one.
+fn filter_differs(taken: Option<&str>, now: Option<&str>) -> bool {
+    match (taken, now) {
+        (Some(a), Some(b)) => !a.trim().eq_ignore_ascii_case(b.trim()),
+        (None, Some(_)) => true,
+        _ => false,
     }
 }
 
@@ -81,6 +97,9 @@ pub fn differences(taken: &CalKey, now: &CalKey, kind: Kind) -> Vec<&'static str
                     d.push("optical setup");
                 }
             }
+            if filter_differs(taken.filter.as_deref(), now.filter.as_deref()) {
+                d.push("filter");
+            }
         }
     }
     d
@@ -97,7 +116,7 @@ mod tests {
     use super::*;
 
     fn key() -> CalKey {
-        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(8000.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(18.0), setup: Some("c11-barlow2x".into()), binning: Some(1) }
+        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(8000.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(18.0), setup: Some("c11-barlow2x".into()), binning: Some(1), filter: None }
     }
 
     #[test]
@@ -134,6 +153,24 @@ mod tests {
         assert_eq!(differences(&key(), &now, Kind::Flat), vec!["optical setup"]);
         now.camera = "Player One Apollo-M MINI".into();
         assert_eq!(differences(&key(), &now, Kind::Flat), vec!["camera", "optical setup"]);
+    }
+
+    #[test]
+    fn a_flat_belongs_to_its_filter_and_a_dark_does_not() {
+        let mut through_ha = key();
+        through_ha.filter = Some("Ha".into());
+        let mut now = key();
+        now.filter = Some("OIII".into());
+        assert_eq!(differences(&through_ha, &now, Kind::Flat), vec!["filter"]);
+        assert!(differences(&through_ha, &now, Kind::Dark).is_empty(), "a dark is taken in the dark");
+        now.filter = Some(" ha".into());
+        assert!(differences(&through_ha, &now, Kind::Flat).is_empty(), "the same name, case and spaces aside");
+        // no filter recorded on the master (old, or no wheel): it still serves a picture with no filter, but not one through a filter
+        let old = key();
+        assert!(differences(&old, &key(), Kind::Flat).is_empty());
+        assert_eq!(differences(&old, &now, Kind::Flat), vec!["filter"]);
+        // a master through a filter, a picture with the wheel absent or turning: not known, not a difference
+        assert!(differences(&through_ha, &key(), Kind::Flat).is_empty());
     }
 
     #[test]

@@ -109,6 +109,19 @@ pub fn session_folder(target: &str, camera_tag: &str, setup_tag: Option<&str>) -
     }
 }
 
+/// A filter's tag in a file name: `Ha`, `OIII`, `Slot-3`, no spaces, at most 12 characters; `None` for a name with nothing usable in it.
+pub fn filter_tag(name: &str) -> Option<String> {
+    Some(slug(name, 12)).filter(|t| !t.is_empty())
+}
+
+/// A recording's file stem: `burst_100901_Ha_sun`: the kind, the local time, the filter when one was chosen, and the name typed.
+pub fn recording_stem(kind: &str, time: &str, filter: Option<&str>, suffix: &str) -> String {
+    match filter.and_then(filter_tag) {
+        Some(f) => format!("{kind}_{time}_{f}{suffix}"),
+        None => format!("{kind}_{time}{suffix}"),
+    }
+}
+
 /// `10ms`, `800us`, `1p5s`: an exposure in a file name (no dots).
 pub fn exposure_label(us: f64) -> String {
     let trim = |v: f64| format!("{:.1}", v).trim_end_matches('0').trim_end_matches('.').replace('.', "p");
@@ -150,6 +163,7 @@ pub fn dark_name(key: &CalKey, sensor: Option<(u32, u32)>, date: &str, time: &st
 pub fn flat_name(key: &CalKey, setup_tag: Option<&str>, sensor: Option<(u32, u32)>, date: &str, time: &str) -> String {
     let mut p = vec!["flat".to_string()];
     if let Some(s) = setup_tag.filter(|s| !s.is_empty()) { p.push(s.into()); }
+    if let Some(f) = key.filter.as_deref().and_then(filter_tag) { p.push(f); }
     if let Some(g) = key.gain { p.push(format!("g{}", g.round() as i64)); }
     if let Some(o) = key.offset { p.push(format!("o{}", o.round() as i64)); }
     if let Some(b) = key.bit16 { p.push(if b { "16bit" } else { "8bit" }.into()); }
@@ -164,7 +178,7 @@ mod tests {
     use super::*;
 
     fn key() -> CalKey {
-        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(10278.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(-10.2), setup: Some("C11 + Barlow 2x".into()), binning: Some(1) }
+        CalKey { camera: "ZWO ASI533MC Pro".into(), roi: Some([1248, 1248, 512, 512]), exposure_us: Some(10278.0), gain: Some(100.0), offset: Some(30.0), bit16: Some(true), temp_c: Some(-10.2), setup: Some("C11 + Barlow 2x".into()), binning: Some(1), filter: None }
     }
 
     #[test]
@@ -226,6 +240,20 @@ mod tests {
         assert_eq!(dark_name(&full, Some((3008, 3008)), "2026-11-28", "155306"), "dark_g100_o30_10p3ms_8bit_full_p18C_20261128_155306");
         assert_eq!(flat_name(&key(), Some("c11-barlow2x"), Some((3008, 3008)), "2026-11-28", "155306"), "flat_c11-barlow2x_g100_o30_16bit_roi512_20261128_155306");
         assert_eq!(flat_name(&full, None, None, "2026-11-28", "155306"), "flat_g100_o30_8bit_roi3008_20261128_155306");
+        // a flat is named for its filter, a dark is not (it is taken in the dark)
+        let mut ha = key();
+        ha.filter = Some("H alpha".into());
+        assert_eq!(flat_name(&ha, Some("c11-barlow2x"), Some((3008, 3008)), "2026-11-28", "155306"), "flat_c11-barlow2x_H-alpha_g100_o30_16bit_roi512_20261128_155306");
+        assert_eq!(dark_name(&ha, Some((3008, 3008)), "2026-11-28", "155306"), dark_name(&key(), Some((3008, 3008)), "2026-11-28", "155306"));
+    }
+
+    #[test]
+    fn a_recording_carries_its_filter_when_one_was_chosen() {
+        assert_eq!(recording_stem("burst", "100901", Some("Ha"), "_sun"), "burst_100901_Ha_sun");
+        assert_eq!(recording_stem("seq", "100901", Some("Slot 3"), ""), "seq_100901_Slot-3");
+        assert_eq!(recording_stem("seq", "100901", None, "_sun"), "seq_100901_sun");
+        assert_eq!(recording_stem("seq", "100901", Some("  "), ""), "seq_100901");
+        assert_eq!(filter_tag("Ha 7nm / 3.5"), Some("Ha-7nm-3-5".into()));
     }
 
     #[test]
