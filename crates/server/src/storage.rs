@@ -287,7 +287,8 @@ impl Storage {
     fn mark_internal(&self, i: &mut Info, dir: &Path, mounts: &[Mount]) {
         if dir == self.internal_dir && i.mount_point.is_none() {
             i.internal = true;
-            i.reserve_bytes = self.reserve_bytes();
+            // never more than a quarter of the disk: a small filesystem (a 4 GB tmpfs, a 16 GB card) would otherwise refuse every recording
+            i.reserve_bytes = i.total.map_or(self.reserve_bytes(), |t| self.reserve_bytes().min(t / 4));
             i.label = internal_label(mounts).into();
         }
     }
@@ -726,7 +727,7 @@ mod tests {
         let s = Storage::load(d.join("cfg.json"), d.join("captures"));
         let c = s.candidates();
         let i = c.iter().find(|i| i.internal).expect("the internal disk is a candidate");
-        assert_eq!(i.reserve_bytes, 8_000_000_000);
+        assert_eq!(i.reserve_bytes, i.total.map_or(8_000_000_000, |t| 8_000_000_000u64.min(t / 4)));
         assert!(s.info().internal, "the default folder is the internal disk");
         s.set_reserve_gb(12.0).unwrap();
         assert_eq!(s.reserve_bytes(), 12_000_000_000);

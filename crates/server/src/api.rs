@@ -162,7 +162,28 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/ui", get(ui_get).put(ui_put))
         .route("/api/preview", get(preview_get).put(preview_put))
         .fallback_service(spa)
+        .layer(axum::middleware::from_fn(no_stale_pages))
         .with_state(state)
+}
+
+/// The page itself (index.html and anything that is not a hashed file under /assets/, an API route or a file download) is never served from
+/// a browser's cache or answered 304: every file of a package carries the same fixed date, so a browser that kept yesterday's index.html
+/// (Brave did, 2026-12-10) got 304 for today's, found its script gone (404) and showed a black page until a hard reload. The conditional
+/// request headers are dropped and no validator is sent, so the page is always read again; hashed files keep their normal caching.
+async fn no_stale_pages(mut req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let path = req.uri().path();
+    let page = !(path.starts_with("/api/") || path.starts_with("/files/") || path.starts_with("/assets/"));
+    if page {
+        req.headers_mut().remove(header::IF_MODIFIED_SINCE);
+        req.headers_mut().remove(header::IF_NONE_MATCH);
+    }
+    let mut res = next.run(req).await;
+    if page {
+        res.headers_mut().remove(header::LAST_MODIFIED);
+        res.headers_mut().remove(header::ETAG);
+        res.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-cache, no-store, must-revalidate"));
+    }
+    res
 }
 
 type Res = Response;
@@ -1250,5 +1271,32 @@ mod cooler_body_tests {
     fn the_retired_immediate_field_is_ignored() {
         let b: CoolerBody = serde_json::from_value(json!({ "on": false, "immediate": true })).unwrap();
         assert_eq!(b.on, Some(false));
+    }
+}
+
+#[cfg(test)]
+mod page_cache_tests {
+    use super::*;
+    use tower_http::services::ServeDir;
+
+    #[tokio::test]
+    async fn the_page_is_never_answered_304_or_cached_but_hashed_files_keep_their_caching() {
+        let d = std::env::temp_dir().join(format!("rf-pagecache-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("assets")).unwrap();
+        std::fs::write(d.join("index.html"), "<html>new</html>").unwrap();
+        std::fs::write(d.join("assets/index-abc.js"), "x").unwrap();
+        let app = || Router::new().fallback_service(ServeDir::new(&d)).layer(axum::middleware::from_fn(no_stale_pages));
+        // what a browser sends when it kept yesterday's page: the date of the file itself
+        let lm = ServeDir::new(&d).oneshot(axum::http::Request::get("/index.html").body(Body::empty()).unwrap()).await.unwrap().headers().get(header::LAST_MODIFIED).cloned().unwrap();
+        let get = |p: &str| axum::http::Request::get(p).header(header::IF_MODIFIED_SINCE, lm.clone()).body(Body::empty()).unwrap();
+        for p in ["/", "/index.html"] {
+            let r = app().oneshot(get(p)).await.unwrap();
+            assert_eq!(r.status(), StatusCode::OK, "{p} must be read again, not 304");
+            assert!(r.headers().get(header::LAST_MODIFIED).is_none() && r.headers().get(header::ETAG).is_none());
+            assert!(r.headers()[header::CACHE_CONTROL].to_str().unwrap().contains("no-store"));
+        }
+        let r = app().oneshot(get("/assets/index-abc.js")).await.unwrap();
+        assert_eq!(r.status(), StatusCode::NOT_MODIFIED, "a hashed file keeps its conditional caching");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
