@@ -80,6 +80,10 @@ curl -X POST localhost:8080/api/capture/lanes -H 'content-type: application/json
 !!! note "Status"
     Built and tested on the simulator. Exposure-switch latency on a real camera and behaviour at full rate on a USB stick have not yet been measured.
 
+## Filters
+
+A recording (or a lane) can be taken through a filter of the filter wheel ([ADR 0042](../adr/0042-filter-per-recording-and-per-lane-and-flats-by-filter.md)). The filter is in the FITS `FILTER` card, in the note (`filter`, `filter_wheel`, `details.filter`, `details.filter_turn_s` and `calibration_key.filter`), in the lane's entry of `session.json` and in the file name after the time: `seq_100901_Ha_name.ser`, `lane-corona1/corona1_Ha_c001.ser`, `flat_c11_Ha_g100_...`. A flat belongs to its filter (the library compares it), a dark does not.
+
 ## Colour cameras
 
 Colour cameras (Player One and ZWO ASI colour models report their filter layout) are handled as raw Bayer sensors:

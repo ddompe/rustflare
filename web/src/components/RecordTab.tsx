@@ -9,6 +9,7 @@ import { AFTER_MODE_NAME } from '../vocab'
 import { FileManagerButton } from './FileManager'
 import { ProminencePair } from './ProminencePair'
 import { LaneEditor, parseLanes, PRESETS } from './BracketLanes'
+import { FilterPick } from './FilterPick'
 import { useSetting } from '../settings'
 import { profileOf, why } from '../profile'
 import { setPlanProblem } from '../messages'
@@ -28,6 +29,7 @@ export function RecordTab({ status, goto, openFiles, toCamera }: { status: Statu
   const [factor, setFactor] = useSetting('capture.promvid_factor', '8')
   const [mask, setMask] = useSetting('capture.promvid_mask', false)
   const [home, setHome] = useSetting('capture.home_when_done', false)
+  const [filter, setFilter] = useSetting('capture.filter', '')
   const [lanesJson, setLanesJson] = useSetting('capture.lanes', JSON.stringify(PRESETS['Partial phase']))
   const { err, run } = useAction()
   const [sheet, setSheet] = useState<SheetId | null>(null)
@@ -91,6 +93,8 @@ export function RecordTab({ status, goto, openFiles, toCamera }: { status: Statu
     ? `${every.trim() ? `a cycle every ${every.trim()} s` : 'cycles back to back'}, ${reps ? `${reps} cycles` : 'until stopped'}`
     : repeating ? `every ${every.trim()} s, ${reps ? `${reps} times` : 'until stopped'}` : 'once'
   const kindName = kind === 'plain' ? 'Sequence' : kind === 'prominence' ? '+ Prominence' : `HDR lanes (${lanes.length})`
+  const laneFilters = [...new Set(lanes.map((l) => l.filter?.trim()).filter(Boolean))].join(' / ')
+  const filterText = kind === 'hdr' ? laneFilters : filter.trim()
   const afterName = status.after_burst ? AFTER_MODE_NAME[status.after_burst.mode] : '—'
   const drive = storage?.current
   const open = (id: SheetId) => () => setSheet(id)
@@ -112,7 +116,7 @@ export function RecordTab({ status, goto, openFiles, toCamera }: { status: Statu
           </div>
         )}
         <ul className="rec-rows" aria-label="Recording setup">
-          <Row title="What to record" value={`${kindName}${nm ? ` · ${nm}` : ''}`} tour="row-what" onClick={open('what')} />
+          <Row title="What to record" value={`${kindName}${nm ? ` · ${nm}` : ''}${filterText ? ` · ${filterText}` : ''}`} tour="row-what" onClick={open('what')} />
           <Row title="How much and how often" value={`${perBurst} · ${howOften}`} tour="row-amount" onClick={open('amount')} />
           <Row title="After each burst" value={afterName} tour="after-burst" onClick={open('after')} />
           <Row title="Saving to" value={drive ? (drive.available ? `${drive.label} · ${drive.free != null ? `${(drive.free / 1e9).toFixed(drive.free >= 1e10 ? 0 : 1)} GB free` : ''}` : `${drive.label} · not available`) : '…'} tag={drive?.link_mbps != null && drive.link_mbps >= 5000 ? 'USB 3' : drive?.link_mbps != null ? 'USB 2' : undefined} onClick={open('saving')} />
@@ -127,7 +131,8 @@ export function RecordTab({ status, goto, openFiles, toCamera }: { status: Statu
         <Sheet title="What to record" onClose={() => setSheet(null)}>
           <Segmented label="What to record" value={kind} onChange={setKind} options={[{ id: 'plain', label: 'Sequence' }, { id: 'prominence', label: '+ Prominence', off: why(profileOf(status), 'prominence') }, { id: 'hdr', label: 'HDR lanes', off: why(profileOf(status), 'lanes') }]} />
           <Field label="Name (optional)">{(id) => <input id={id} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. AR3842" />}</Field>
-          {kind === 'hdr' && <LaneEditor lanes={lanes} onChange={(l) => setLanesJson(JSON.stringify(l))} />}
+          {kind !== 'hdr' && <FilterPick status={status} label="Filter" value={filter} onChange={setFilter} />}
+          {kind === 'hdr' && <LaneEditor lanes={lanes} status={status} onChange={(l) => setLanesJson(JSON.stringify(l))} />}
           {kind === 'prominence' && (
             <>
               <Field label="Prominence exposure (times the disc exposure)">{(id) => <input id={id} inputMode="decimal" value={factor} onChange={(e) => setFactor(e.target.value)} />}</Field>

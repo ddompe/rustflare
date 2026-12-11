@@ -52,6 +52,9 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 **Exposure**
 :   How long the sensor collects light for each frame. Longer is brighter but slower. For the Sun and planets it is usually a few milliseconds.
 
+**Filter wheel**
+:   A motorised wheel of filters in front of the camera. A recording or each HDR lane can name its filter: the wheel turns to it before the first frame, and a flat is taken, and used, per filter.
+
 **Flat**
 :   A frame of an evenly lit surface. It records vignetting and dust shadows so they can be divided out.
 

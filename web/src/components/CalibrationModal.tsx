@@ -16,7 +16,7 @@ interface LibraryFile {
   /** The individual frames are still on the drive (an older entry, or the setting keeps them). */
   frames_kept?: boolean
   frame_bytes?: number
-  settings: { exposure_us: number | null; gain: number | null; setup: string | null }
+  settings: { exposure_us: number | null; gain: number | null; setup: string | null; /** the filter a flat was taken through; none when no wheel was open or the master is older than filters */ filter?: string | null }
   /** A flat: the exposure it was taken at (its settings carry the imaging exposure restored afterwards) and the dark that goes with it. */
   flat_exposure_us?: number | null
   flat_dark?: { file: string | null; match: 'exact' | 'temperature' | 'nearest' | 'none'; differs: string[] } | null
@@ -96,7 +96,7 @@ function Rows({ kind, lib }: { kind: 'dark' | 'flat'; lib: Library | null }) {
                 {f.in_live_view && <span className="tag">In the live view</span>}
                 {kind === 'dark' && f.flat_for && <span className="tag">Flat dark</span>}
               </div>
-              <div className="hint-text">{f.written_utc ? f.written_utc.slice(0, 10) : ''}{f.frames != null ? (f.master ? ` · master of ${f.frames} frames` : ` · ${f.frames} frames, not yet saved as a master`) : ''}{f.master && f.frames_kept ? ` · the frames are kept too (${mb(f.frame_bytes ?? 0)})` : ''}{kind === 'dark' && ms(f.settings.exposure_us) ? ` · ${ms(f.settings.exposure_us)}` : ''}{f.settings.gain != null ? ` · gain ${Math.round(f.settings.gain)}` : ''}{kind === 'flat' && f.settings.setup ? ` · ${f.settings.setup}` : ''}{kind === 'flat' && ms(f.flat_exposure_us ?? null) ? ` · taken at ${ms(f.flat_exposure_us ?? null)}` : ''}</div>
+              <div className="hint-text">{f.written_utc ? f.written_utc.slice(0, 10) : ''}{f.frames != null ? (f.master ? ` · master of ${f.frames} frames` : ` · ${f.frames} frames, not yet saved as a master`) : ''}{f.master && f.frames_kept ? ` · the frames are kept too (${mb(f.frame_bytes ?? 0)})` : ''}{kind === 'dark' && ms(f.settings.exposure_us) ? ` · ${ms(f.settings.exposure_us)}` : ''}{f.settings.gain != null ? ` · gain ${Math.round(f.settings.gain)}` : ''}{kind === 'flat' && f.settings.setup ? ` · ${f.settings.setup}` : ''}{kind === 'flat' ? (f.settings.filter ? ` · through ${f.settings.filter}` : ' · no filter recorded') : ''}{kind === 'flat' && ms(f.flat_exposure_us ?? null) ? ` · taken at ${ms(f.flat_exposure_us ?? null)}` : ''}</div>
               {kind === 'flat' && <FlatDarkLine f={f} />}
             </li>
           ))}

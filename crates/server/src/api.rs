@@ -468,9 +468,9 @@ async fn capture_single(s: State<AppState>, Json(b): Json<Single>) -> Res {
 }
 
 #[derive(Deserialize)]
-struct Sequence { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, format: Option<String>, on_full: Option<String>, #[serde(default)] home_when_done: bool }
+struct Sequence { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, format: Option<String>, on_full: Option<String>, #[serde(default)] home_when_done: bool, filter: Option<String> }
 async fn capture_sequence(s: State<AppState>, Json(b): Json<Sequence>) -> Res {
-    run(s, Command::CaptureBursts { name: b.name, frames: b.frames, seconds: b.seconds, interval_s: None, bursts: None, format: b.format, on_full: b.on_full, home_when_done: b.home_when_done }).await
+    run(s, Command::CaptureBursts { name: b.name, frames: b.frames, seconds: b.seconds, interval_s: None, bursts: None, format: b.format, on_full: b.on_full, home_when_done: b.home_when_done, filter: b.filter }).await
 }
 
 #[derive(Deserialize)]
@@ -481,9 +481,9 @@ async fn capture_lanes(s: State<AppState>, Json(b): Json<LanesBody>) -> Res {
 }
 
 #[derive(Deserialize)]
-struct Bursts { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, interval_s: f64, bursts: Option<u32>, format: Option<String>, on_full: Option<String>, #[serde(default)] home_when_done: bool }
+struct Bursts { name: Option<String>, frames: Option<u32>, seconds: Option<f64>, interval_s: f64, bursts: Option<u32>, format: Option<String>, on_full: Option<String>, #[serde(default)] home_when_done: bool, filter: Option<String> }
 async fn capture_bursts(s: State<AppState>, Json(b): Json<Bursts>) -> Res {
-    run(s, Command::CaptureBursts { name: b.name, frames: b.frames, seconds: b.seconds, interval_s: Some(b.interval_s), bursts: b.bursts, format: b.format, on_full: b.on_full, home_when_done: b.home_when_done }).await
+    run(s, Command::CaptureBursts { name: b.name, frames: b.frames, seconds: b.seconds, interval_s: Some(b.interval_s), bursts: b.bursts, format: b.format, on_full: b.on_full, home_when_done: b.home_when_done, filter: b.filter }).await
 }
 
 async fn capture_after_burst(s: State<AppState>, Json(b): Json<serde_json::Value>) -> Res {
