@@ -35,11 +35,14 @@ pub struct Startup {
     pub mount: Option<(String, Option<String>)>,  // (driver, serial device)
     pub focuser: Option<(String, String)>,        // (driver, id)
     pub filter_wheel: Option<(String, String)>,   // (driver, id)
+    /// The identity (serial number) of that wheel, when it has one: the id the SDK gives changes when the wheel is plugged in again (a ZWO
+    /// EFW was 0, then 1), so the wheel is found again by this (`engine/wheel.rs`, `find_wheel`).
+    pub filter_wheel_identity: Option<String>,
     pub flat_cover: Option<(String, String)>,     // (driver, id)
 }
 
 impl Default for Startup {
-    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None, filter_wheel: None, flat_cover: None } }
+    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None, filter_wheel: None, filter_wheel_identity: None, flat_cover: None } }
 }
 
 /// Observer site, saved in the settings file under `site`. Longitude is east-positive.

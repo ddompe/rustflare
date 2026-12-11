@@ -162,7 +162,7 @@ impl Sdk {
     }
 
     /// The wheel's serial number as hex, `None` when the library or the firmware has none (the call fails, or it reads all zeros or all 0xff).
-    /// A wheel without one has no identity (the engine then falls back to `driver/id/name`).
+    /// A wheel without one has no identity (the engine then falls back to `driver/name`).
     fn serial(&self, id: c_int) -> Option<String> {
         let f = self.api.serial?;
         let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
