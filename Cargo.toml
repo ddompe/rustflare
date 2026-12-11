@@ -18,6 +18,7 @@ rustflare-camera = { path = "crates/camera" }
 rustflare-mount = { path = "crates/mount" }
 rustflare-focuser = { path = "crates/focuser" }
 rustflare-filterwheel = { path = "crates/filterwheel" }
+rustflare-rotator = { path = "crates/rotator" }
 rustflare-cover = { path = "crates/cover" }
 rustflare-tracking = { path = "crates/tracking" }
 rustflare-capture = { path = "crates/capture" }

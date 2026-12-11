@@ -18,6 +18,7 @@ export async function resetSimulators(page: Page) {
   await post('/guiding/stop'); await post('/tracking/stop')
   await expect.poll(async () => (await (await page.request.get('/api/status')).json()).guiding?.state, { timeout: 15_000 }).not.toBe('calibrating')
   await put('/storage/reserve', { gb: 2 }) // the test server records to its own disk: keep its reserve small (a CI runner has little free)
+  await post('/rotator/close') // the rail button of a rotator left connected by an earlier test would change the rail for every test after it
   await post('/camera/close'); await post('/mount/disconnect')
   await post('/camera/open', { driver: 'simulator', id: 'sim0' })
   await post('/mount/connect', { driver: 'simulator' })

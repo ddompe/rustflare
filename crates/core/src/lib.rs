@@ -11,6 +11,7 @@ pub mod focuser;
 pub mod frame;
 pub mod geom;
 pub mod mount;
+pub mod rotator;
 pub mod sim;
 pub mod vendorlib;
 
@@ -21,4 +22,5 @@ pub use filterwheel::{FilterWheel, FilterWheelDriver, FilterWheelInfo};
 pub use focuser::{Focuser, FocuserDriver, FocuserInfo, FocuserSettings, FocuserState};
 pub use frame::{BayerPattern, ChannelStats, Frame, FrameStats, PixelFormat};
 pub use geom::{Mat2, Vec2};
+pub use rotator::{Rotator, RotatorDriver, RotatorInfo, RotatorState};
 pub use mount::{Axis, LinkInfo, Mount, MountSiteTime, MountState, ParkState, RadPerSec, SiteTime, SlewSpeed, TrackingRate, SIDEREAL_RATE};

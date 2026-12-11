@@ -1624,6 +1624,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustflare-rotator"
+version = "0.21.0"
+dependencies = [
+ "libloading",
+ "log",
+ "rustflare-core",
+]
+
+[[package]]
 name = "rustflare-server"
 version = "0.21.0"
 dependencies = [
@@ -1646,6 +1655,7 @@ dependencies = [
  "rustflare-focuser",
  "rustflare-mount",
  "rustflare-ring",
+ "rustflare-rotator",
  "rustflare-stack",
  "rustflare-tracking",
  "rustls",

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react'
 
 /**
- * Cards on the picture (plate solve, Go to, slew pad, focuser): only one is open at a time, so the picture is never covered twice. Opening one
+ * Cards on the picture (plate solve, Go to, slew pad, focuser, rotator): only one is open at a time, so the picture is never covered twice. Opening one
  * closes the other. Closing a card never stops anything that is running; a chip on the picture opens it again.
  */
-export type CardId = 'solve' | 'goto' | 'slew' | 'focus' | 'tools' | 'widgets' | 'display'
+export type CardId = 'solve' | 'goto' | 'slew' | 'focus' | 'rotator' | 'tools' | 'widgets' | 'display'
 let current: CardId | null = null
 const listeners = new Set<() => void>()
 const emit = () => listeners.forEach((l) => l())

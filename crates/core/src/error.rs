@@ -8,6 +8,8 @@ pub enum Error {
     Mount(String),
     #[error("focuser: {0}")]
     Focuser(String),
+    #[error("rotator: {0}")]
+    Rotator(String),
     #[error("flat cover: {0}")]
     Cover(String),
     #[error("unsupported: {0}")]

@@ -15,6 +15,11 @@ pub struct FitsMeta {
     pub object: Option<String>,
     /// The filter in the light path (from the filter wheel): `FILTER`.
     pub filter: Option<String>,
+    /// The rotator's own (mechanical) angle in degrees when the frame (or burst) started: `ROTATANG`. `None` without a rotator, or while it turns.
+    pub rotator_angle_deg: Option<f64>,
+    /// The sky position angle of the picture in degrees (the angle plus the offset the owner synced): `OBJCTROT`, the card MaxIm DL, SGP and
+    /// NINA write for the field rotation.
+    pub rotator_pa_deg: Option<f64>,
     /// Sensor temperature in degrees Celsius when the frame (or burst) started: `CCD-TEMP`. Dark frames only match light frames taken at the same temperature.
     pub sensor_temp_c: Option<f64>,
     /// The cooler's target in degrees Celsius, only while the cooler is on: `SET-TEMP`.
@@ -97,6 +102,12 @@ pub fn encode(frame: &Frame, meta: &FitsMeta) -> Vec<u8> {
     }
     if let Some(f) = &meta.filter {
         cards.push(text_card("FILTER", f));
+    }
+    if let Some(a) = meta.rotator_angle_deg {
+        cards.push(card("ROTATANG", &format!("{a:.2}"), "rotator mechanical angle, degrees"));
+    }
+    if let Some(p) = meta.rotator_pa_deg {
+        cards.push(card("OBJCTROT", &format!("{p:.2}"), "sky position angle, degrees"));
     }
     if let Some(e) = meta.exposure_us {
         cards.push(card("EXPTIME", &format!("{:.6}", e / 1e6), "exposure, seconds"));
@@ -195,6 +206,18 @@ mod tests {
         let b = encode(&f, &FitsMeta::default());
         assert!(std::str::from_utf8(&b[..2880]).unwrap().contains("BITPIX  =                    8"));
         assert_eq!(&b[2880..2882], &[7, 9]);
+    }
+
+    #[test]
+    fn the_rotator_angles_are_in_the_header_only_when_known() {
+        let f = Frame::new(2, 2, PixelFormat::Mono8, vec![1, 2, 3, 4]);
+        let b = encode(&f, &FitsMeta { rotator_angle_deg: Some(123.456), rotator_pa_deg: Some(10.0), ..Default::default() });
+        let head = std::str::from_utf8(&b[..2880]).unwrap();
+        assert!(head.contains("ROTATANG=") && head.contains("123.46 / rotator mechanical angle, degrees"), "{head}");
+        assert!(head.contains("OBJCTROT=") && head.contains("10.00 / sky position angle, degrees"), "{head}");
+        let none = encode(&f, &FitsMeta::default());
+        let head = std::str::from_utf8(&none[..2880]).unwrap();
+        assert!(!head.contains("ROTATANG") && !head.contains("OBJCTROT"));
     }
 
     #[test]

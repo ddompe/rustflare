@@ -15,6 +15,8 @@ toupcam = ["rustflare-camera/toupcam", "rustflare-filterwheel/toupcam"]
 eaf = ["rustflare-focuser/eaf"]
 # ZWO EFW filter wheels: libEFWFilter (libasi package) is loaded at run time
 efw = ["rustflare-filterwheel/efw"]
+# ZWO CAA rotators: libCAA (bundled in /opt/rustflare/lib) is loaded at run time
+caa = ["rustflare-rotator/caa"]
 ble = ["rustflare-mount/ble"]
 
 [dependencies]
@@ -23,6 +25,7 @@ rustflare-camera.workspace = true
 rustflare-mount.workspace = true
 rustflare-focuser.workspace = true
 rustflare-filterwheel.workspace = true
+rustflare-rotator.workspace = true
 rustflare-cover.workspace = true
 rustflare-tracking.workspace = true
 rustflare-capture.workspace = true

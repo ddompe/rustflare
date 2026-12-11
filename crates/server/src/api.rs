@@ -41,6 +41,13 @@ pub fn router(state: AppState, web_dir: PathBuf) -> Router {
         .route("/api/filter-wheel/close", post(|s| run(s, Command::CloseFilterWheel)))
         .route("/api/filter-wheel/select", post(filter_wheel_select))
         .route("/api/filter-wheel/settings", put(filter_wheel_settings))
+        .route("/api/rotators", get(|s: State<AppState>| run(s, Command::ListRotators)))
+        .route("/api/rotator/open", post(rotator_open))
+        .route("/api/rotator/close", post(|s| run(s, Command::CloseRotator)))
+        .route("/api/rotator/move", post(rotator_move))
+        .route("/api/rotator/halt", post(|s| run(s, Command::RotatorHalt)))
+        .route("/api/rotator/settings", put(rotator_settings))
+        .route("/api/rotator/sync", post(rotator_sync))
         .route("/api/flat-covers", get(|s: State<AppState>| run(s, Command::ListFlatCovers)))
         .route("/api/flat-cover/connect", post(flat_cover_connect))
         .route("/api/flat-cover/disconnect", post(|s| run(s, Command::CloseFlatCover)))
@@ -245,6 +252,31 @@ struct WheelSelectBody { slot: Option<u32>, name: Option<String> }
 /// Turns the filter wheel to a slot (from 0) or to a filter by name; it returns at once and the status follows the turn.
 async fn filter_wheel_select(s: State<AppState>, Json(b): Json<WheelSelectBody>) -> Res {
     run(s, Command::FilterWheelSelect { slot: b.slot, name: b.name }).await
+}
+
+#[derive(Deserialize)]
+struct OpenRotatorBody { driver: String, id: String }
+async fn rotator_open(s: State<AppState>, Json(b): Json<OpenRotatorBody>) -> Res {
+    run(s, Command::OpenRotator { driver: b.driver, id: b.id }).await
+}
+
+#[derive(Deserialize)]
+struct RotatorMoveBody { to: Option<f64>, by: Option<f64>, sky: Option<f64> }
+/// Turns the rotator to an angle (`to`), a sky angle (`sky`) or by an amount (`by`); it returns at once and the status follows the move.
+async fn rotator_move(s: State<AppState>, Json(b): Json<RotatorMoveBody>) -> Res {
+    run(s, Command::RotatorMove { to: b.to, by: b.by, sky: b.sky }).await
+}
+
+#[derive(Deserialize)]
+struct RotatorSettingsBody { reverse: Option<bool>, label: Option<String> }
+async fn rotator_settings(s: State<AppState>, Json(b): Json<RotatorSettingsBody>) -> Res {
+    run(s, Command::RotatorSettings { reverse: b.reverse, label: b.label }).await
+}
+
+#[derive(Deserialize)]
+struct RotatorSyncBody { sky: f64 }
+async fn rotator_sync(s: State<AppState>, Json(b): Json<RotatorSyncBody>) -> Res {
+    run(s, Command::RotatorSync { sky_deg: b.sky }).await
 }
 
 #[derive(Deserialize)]

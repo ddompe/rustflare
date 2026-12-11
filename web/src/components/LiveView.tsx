@@ -15,6 +15,7 @@ import { SolveOverlay } from './SolveOverlay'
 import { GotoCard } from './GotoCard'
 import { SlewPad } from './SlewPad'
 import { FocusCard } from './FocusCard'
+import { RotatorCard } from './RotatorCard'
 import { Rail } from './Rail'
 import { Stage } from './Stage'
 
@@ -82,7 +83,7 @@ export function LiveView({ status, display, setDisplay, resetDisplay, anchorPick
       region={{ why: regionWhy(status), start: region.start }} />
   )
   const widgetsCard = <><WidgetsCard hud={hud} /><DisplayCard status={status} display={display} setDisplay={setDisplay} reset={resetDisplay} /></>
-  const cards = <Stage opacity={hud.opacity} full={full}>{!!cam && !selecting && <HudLayer status={status} api={hud} previewFps={d.fps} />}<SolveOverlay status={status} /><GotoCard status={status} /><SlewPad status={status} /><FocusCard status={status} />{widgetsCard}</Stage>
+  const cards = <Stage opacity={hud.opacity} full={full}>{!!cam && !selecting && <HudLayer status={status} api={hud} previewFps={d.fps} />}<SolveOverlay status={status} /><GotoCard status={status} /><SlewPad status={status} /><FocusCard status={status} /><RotatorCard status={status} />{widgetsCard}</Stage>
   if (!cam) return <div className="live-row">{rail}<div className="live-main"><div className="placeholder"><div><b>No camera open</b><br />Open a camera to see the {noun(profileOf(status))}.</div></div>{cards}</div></div>
   const W = cam.width, H = cam.height
   const stroke = Math.max(1.5, W / 500) / d.zoom

@@ -14,6 +14,7 @@ import { RegionApi } from './RegionPanel'
 import { ColourControl } from './ColourControl'
 import { CoolerPanel } from './CoolerPanel'
 import { FilterWheelPanel } from './FilterWheelPanel'
+import { RotatorPanel } from './RotatorPanel'
 import { FlatCoverPanel } from './FlatCoverPanel'
 import { CameraCatalog, useDatasheet } from '../datasheet'
 import { regionLabel } from '../region'
@@ -252,6 +253,9 @@ export function CameraTab({ status, region, next, setup, openOptics, openCalibra
       </Disclosure>
       <Disclosure tour="filter-wheel" title="Filter wheel" summary={status?.filter_wheel ? (status.filter_wheel.moving ? 'turning…' : status.filter_wheel.filter ?? '') : 'none'}>
         <FilterWheelPanel status={status} />
+      </Disclosure>
+      <Disclosure tour="rotator" title="Rotator" summary={status?.rotator ? (status.rotator.moving ? 'turning…' : `${status.rotator.sky_pa_deg.toFixed(0)}°`) : 'none'}>
+        <RotatorPanel status={status} />
       </Disclosure>
       <Disclosure tour="flat-cover" title="Flat cover" summary={status?.flat_cover ? (status.flat_cover.cap === 'moving' || status.flat_cover.target_open != null ? 'moving…' : `${status.flat_cover.cap}${status.flat_cover.light_on ? ' · light on' : ''}`) : 'none'}>
         <FlatCoverPanel status={status} />

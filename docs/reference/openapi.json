@@ -2828,6 +2828,104 @@
         ],
         "type": "object"
       },
+      "RotatorStatus": {
+        "description": "An open rotator (a camera angle adjuster): where it is, in its own (mechanical) degrees and as a sky position angle. See ADR 0045.",
+        "properties": {
+          "angle_deg": {
+            "description": "Where it is in the rotator's own degrees (0 to 360 for a CAA).",
+            "format": "double",
+            "type": "number"
+          },
+          "driver": {
+            "type": "string"
+          },
+          "firmware": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "hand_control": {
+            "description": "It is being turned with its hand control: it cannot be stopped from here.",
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          },
+          "identity": {
+            "description": "The rotator's own serial number (what its settings are saved under); `null` when it has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "label": {
+            "description": "The name the owner gave it (saved under its identity); `null` when none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "max_deg": {
+            "format": "double",
+            "type": "number"
+          },
+          "min_deg": {
+            "description": "The lowest and highest angle it can reach.",
+            "format": "double",
+            "type": "number"
+          },
+          "moving": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          },
+          "offset_deg": {
+            "description": "Added to the angle to get the sky position angle.",
+            "format": "double",
+            "type": "number"
+          },
+          "reverse": {
+            "description": "The motor runs the other way (`null`: this rotator has no such setting).",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "sky_pa_deg": {
+            "description": "The sky position angle the picture is at: the angle plus the offset the owner synced (`sync`), 0 to 360.",
+            "format": "double",
+            "type": "number"
+          },
+          "stuck": {
+            "description": "Moving for longer than it should (the limit grows with the distance): it may never say it arrived; disconnecting and connecting it again clears it.",
+            "type": "boolean"
+          },
+          "target_deg": {
+            "description": "Where it was last sent (in its own degrees), until it is there.",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "angle_deg",
+          "driver",
+          "hand_control",
+          "id",
+          "max_deg",
+          "min_deg",
+          "moving",
+          "name",
+          "offset_deg",
+          "sky_pa_deg",
+          "stuck"
+        ],
+        "type": "object"
+      },
       "SdkProblem": {
         "description": "One camera that is on the USB bus and cannot be used for want of its vendor library.",
         "properties": {
@@ -3550,6 +3648,17 @@
               }
             ],
             "description": "Region of interest of the open camera (None: no camera or not supported)."
+          },
+          "rotator": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RotatorStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The rotator (camera angle adjuster), when one is open."
           },
           "seq": {
             "format": "uint64",
@@ -8636,6 +8745,289 @@
           "settings"
         ],
         "x-safety": "settings"
+      }
+    },
+    "/api/rotator/close": {
+      "post": {
+        "description": "Disconnects the rotator and forgets it (it is not reconnected by itself until it is connected again).",
+        "operationId": "post_api_rotator_close",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Disconnects the rotator.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/rotator/halt": {
+      "post": {
+        "description": "Stops the rotator where it is. Allowed while a recording runs (a stop is never refused). A rotator turned with its hand control cannot be stopped from here.",
+        "operationId": "post_api_rotator_halt",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Stops the rotator where it is.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/rotator/move": {
+      "post": {
+        "description": "Turns the rotator: to a mechanical angle `{\"to\": 120}`, to a sky position angle `{\"sky\": 30}` (the offset set by sync is applied) or by an amount from where it is, or was last sent, `{\"by\": -10}`; exactly one of the three. It returns at once and `status.rotator` follows the move. A CAA cannot turn through the end stop at 0/360: an angle outside its range is refused. Refused while a recording runs and while the rotator is turned with its hand control.",
+        "operationId": "post_api_rotator_move",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Turns the rotator: {to} a mechanical angle, {sky} a sky angle or {by} an amount in degrees; refused while a recording runs.",
+        "tags": [
+          "moves"
+        ],
+        "x-safety": "moves"
+      }
+    },
+    "/api/rotator/open": {
+      "post": {
+        "description": "Connects a rotator `{\"driver\", \"id\"}`. It is remembered and reconnected by itself after a start or a USB drop, found again by its serial number when the SDK has renumbered it. Its sky angle offset, direction and name are kept per rotator (by serial number).",
+        "operationId": "post_api_rotator_open",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Connects a rotator: {driver, id}.",
+        "tags": [
+          "session"
+        ],
+        "x-safety": "session"
+      }
+    },
+    "/api/rotator/settings": {
+      "put": {
+        "description": "The motor direction `{\"reverse\": true}` (written into the rotator and applied again every time it connects; refused while it moves) and the owner's name for it `{\"label\": \"Main\"}` (24 characters). Saved in the settings file under the rotator's serial number.",
+        "operationId": "put_api_rotator_settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "The motor direction {reverse} and the owner's name {label} for the open rotator.",
+        "tags": [
+          "settings"
+        ],
+        "x-safety": "settings"
+      }
+    },
+    "/api/rotator/sync": {
+      "post": {
+        "description": "Says that the picture is NOW at the sky position angle `{\"sky\": 30}` (degrees): the difference to the rotator's angle is kept under its serial number and added to every sky angle shown or written (FITS `OBJCTROT`, the recording's note). Nothing moves. Refused while the rotator moves.",
+        "operationId": "post_api_rotator_sync",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          },
+          "description": "A JSON object; the description of the operation says which fields it takes.",
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Says the picture is at the sky angle {sky} now: the offset is kept per rotator.",
+        "tags": [
+          "settings"
+        ],
+        "x-safety": "settings"
+      }
+    },
+    "/api/rotators": {
+      "get": {
+        "description": "Lists the rotators (camera angle adjusters) found: `driver`, `id`, `name`. The id the SDK gives changes when a rotator is plugged in again.",
+        "operationId": "get_api_rotators",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "JSON; the description says what it holds."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Refused: the reason is in `error`."
+          }
+        },
+        "summary": "Lists the rotators found (a ZWO CAA, the simulator).",
+        "tags": [
+          "read"
+        ],
+        "x-safety": "read"
       }
     },
     "/api/session-log": {

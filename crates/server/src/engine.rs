@@ -24,6 +24,9 @@ pub type Reply = Result<Value, String>;
 
 mod solve;
 mod wheel;
+mod rotator;
+#[cfg(test)]
+mod rotator_tests;
 mod cover;
 
 /// What to reconnect at startup. Saved in the settings file under `startup`.
@@ -38,11 +41,14 @@ pub struct Startup {
     /// The identity (serial number) of that wheel, when it has one: the id the SDK gives changes when the wheel is plugged in again (a ZWO
     /// EFW was 0, then 1), so the wheel is found again by this (`engine/wheel.rs`, `find_wheel`).
     pub filter_wheel_identity: Option<String>,
+    /// The rotator to reconnect, and its identity (the SDK id changes when it is plugged in again: `engine/rotator.rs`, ADR 0045).
+    pub rotator: Option<(String, String)>,         // (driver, id)
+    pub rotator_identity: Option<String>,
     pub flat_cover: Option<(String, String)>,     // (driver, id)
 }
 
 impl Default for Startup {
-    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None, filter_wheel: None, filter_wheel_identity: None, flat_cover: None } }
+    fn default() -> Self { Startup { enabled: true, camera: None, mount: None, focuser: None, filter_wheel: None, filter_wheel_identity: None, rotator: None, rotator_identity: None, flat_cover: None } }
 }
 
 /// Observer site, saved in the settings file under `site`. Longitude is east-positive.
@@ -178,6 +184,16 @@ pub enum Command {
     FilterWheelSelect { slot: Option<u32>, name: Option<String> },
     /// Filter names by slot and, for a wheel that takes it, its slot count.
     FilterWheelSettings { names: Option<Vec<String>>, slots: Option<u32> },
+    ListRotators,
+    OpenRotator { driver: String, id: String },
+    CloseRotator,
+    /// Turn the rotator: to a mechanical angle (`to`), to a sky position angle (`sky`) or by an amount from where it is (`by`); exactly one.
+    RotatorMove { to: Option<f64>, by: Option<f64>, sky: Option<f64> },
+    RotatorHalt,
+    /// The direction and the name of the open rotator.
+    RotatorSettings { reverse: Option<bool>, label: Option<String> },
+    /// Says the picture is NOW at this sky position angle: the offset between the rotator's angle and the sky is kept.
+    RotatorSync { sky_deg: f64 },
     ListFlatCovers,
     OpenFlatCover { driver: String, id: String },
     CloseFlatCover,
@@ -741,6 +757,14 @@ pub struct Engine {
     wheel_settings: wheel::WheelSettings,
     last_wheel_poll: Instant,
     last_wheel_try: Instant,
+    rotator_drivers: Vec<Box<dyn rustflare_core::RotatorDriver>>,
+    rotator: Option<rotator::OpenRotator>,
+    rotator_settings: rotator::RotatorSettings,
+    last_rotator_poll: Instant,
+    /// The next time the remembered rotator is looked for, and how many tries in a row have failed (the wait grows).
+    rotator_retry: rotator::Retry,
+    /// When the last "stopped answering" notice was shown (a rotator that comes and goes does not fill the screen with them).
+    last_rotator_notice: Option<Instant>,
     cover_drivers: Vec<Box<dyn rustflare_core::FlatCoverDriver>>,
     cover: Option<cover::OpenCover>,
     last_cover_poll: Instant,
@@ -1108,6 +1132,12 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         wheel_settings: wheel::WheelSettings::default(), // loaded per wheel when it opens
         last_wheel_poll: Instant::now(),
         last_wheel_try: Instant::now(),
+        rotator_drivers: rustflare_rotator::drivers(),
+        rotator: None,
+        rotator_settings: rotator::RotatorSettings::default(), // loaded per rotator when it opens
+        last_rotator_poll: Instant::now(),
+        rotator_retry: rotator::Retry::default(),
+        last_rotator_notice: None,
         cover_drivers: rustflare_cover::drivers(),
         cover: None,
         last_cover_poll: Instant::now(),
@@ -1440,6 +1470,7 @@ impl Engine {
             self.poll_mount();
             self.poll_focuser();
             self.poll_wheel();
+            self.poll_rotator();
             self.poll_cover();
             self.step_autofocus();
             self.step_rehearsal();
@@ -2636,6 +2667,13 @@ impl Engine {
             Command::CloseFilterWheel => self.cmd_close_filter_wheel(),
             Command::FilterWheelSelect { slot, name } => self.cmd_filter_wheel_select(slot, name),
             Command::FilterWheelSettings { names, slots } => self.cmd_filter_wheel_settings(names, slots),
+            Command::ListRotators => self.cmd_list_rotators(),
+            Command::OpenRotator { driver, id } => self.cmd_open_rotator(driver, id),
+            Command::CloseRotator => self.cmd_close_rotator(),
+            Command::RotatorMove { to, by, sky } => self.cmd_rotator_move(to, by, sky),
+            Command::RotatorHalt => self.cmd_rotator_halt(),
+            Command::RotatorSettings { reverse, label } => self.cmd_rotator_settings(reverse, label),
+            Command::RotatorSync { sky_deg } => self.cmd_rotator_sync(sky_deg),
             Command::ListFlatCovers => self.cmd_list_flat_covers(),
             Command::OpenFlatCover { driver, id } => self.cmd_open_flat_cover(driver, id),
             Command::CloseFlatCover => self.cmd_close_flat_cover(),
@@ -6649,6 +6687,7 @@ impl Engine {
             "calibration_key": self.cal_key(),
             "filter": self.current_filter(),
             "filter_wheel": self.wheel.as_ref().map(|w| json!({ "name": w.dev.name(), "slot": w.position, "slots": w.dev.slots() })),
+            "rotator": self.rotator_note(),
             "camera": cam.map(|c| &c.name),
             "controls": cam.map(|c| c.controls.iter().map(|c| (c.id.clone(), c.value)).collect::<std::collections::BTreeMap<_, _>>()),
             "mount": self.mount.as_ref().map(|m| m.info()),
@@ -6681,7 +6720,7 @@ impl Engine {
             Job::Single { stem, fits } => {
                 let path = stem.with_extension(if fits { "fits" } else { "png" });
                 let ctl = |id: &str| self.status.camera.as_ref().and_then(|c| c.controls.iter().find(|c| c.id == id)).map(|c| c.value);
-                let meta = rustflare_capture::FitsMeta { instrument: self.status.camera.as_ref().map(|c| c.name.clone()), exposure_us: ctl(CTRL_EXPOSURE_US), gain: ctl("gain"), object: crate::status::profile_object(self.status.profile), filter: self.current_filter(), sensor_temp_c: self.sensor_temps().0, set_temp_c: self.sensor_temps().1, comments: self.astrometry_comments(&frame), wcs: self.astrometry_wcs(&frame) };
+                let meta = rustflare_capture::FitsMeta { instrument: self.status.camera.as_ref().map(|c| c.name.clone()), exposure_us: ctl(CTRL_EXPOSURE_US), gain: ctl("gain"), object: crate::status::profile_object(self.status.profile), filter: self.current_filter(), rotator_angle_deg: self.rotator_angles().map(|a| a.0), rotator_pa_deg: self.rotator_angles().map(|a| a.1), sensor_temp_c: self.sensor_temps().0, set_temp_c: self.sensor_temps().1, comments: self.astrometry_comments(&frame), wcs: self.astrometry_wcs(&frame) };
                 let gains = { let c = self.colour.lock().unwrap(); match c.mode { "off" => [1.0; 3], "manual" => [c.r, 1.0, c.b], _ => frame.bayer.map(|p| rustflare_capture::debayer::auto_white_balance(&frame, p)).unwrap_or([1.0; 3]) } };
                 let r = std::fs::create_dir_all(path.parent().unwrap()).map_err(s).and_then(|_| {
                     if fits {
@@ -6790,6 +6829,8 @@ impl Engine {
                 gain: ctl("gain"),
                 object: crate::status::profile_object(self.status.profile),
                 filter: self.current_filter(),
+                rotator_angle_deg: self.rotator_angles().map(|a| a.0),
+                rotator_pa_deg: self.rotator_angles().map(|a| a.1),
                 sensor_temp_c: self.sensor_temps().0,
                 set_temp_c: self.sensor_temps().1,
                 comments: vec![format!("flat applied to preview only: {}", if self.status.flats.applied { "yes" } else { "no" }), "frames are raw".into()],
