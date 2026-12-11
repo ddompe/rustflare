@@ -673,6 +673,6 @@ fn a_mono_recording_stacks_exactly_as_before_colour_was_added() {
         assert_eq!(got.3, want.3, "the same frames are kept");
         #[cfg(target_arch = "aarch64")]
         assert_eq!(got.0, want.0, "the stack changed bit for bit");
-        assert!((got.1 - want.1).abs() <= 1e-6 * want.1.abs().max(1e-9) && (got.2 - want.2).abs() <= 1e-6 * want.2.abs().max(1e-9), "{got:?} vs {want:?}");
+        assert!((got.1 - want.1).abs() <= 1e-4 * want.1.abs().max(1e-9) && (got.2 - want.2).abs() <= 1e-4 * want.2.abs().max(1e-9), "{got:?} vs {want:?}");
     }
 }

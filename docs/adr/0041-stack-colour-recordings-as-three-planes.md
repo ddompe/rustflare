@@ -18,7 +18,7 @@ The stacker refused every one-shot-colour recording (SER ColorID 8 to 11, or the
 6. **The manifest says so**: `colour: true` and `bayer` (`RGGB`, `GRBG`, `GBRG`, `BGGR`) on the entry (absent for mono), and a note ("colour: RGGB mosaic stacked as three planes ... not white balanced ..."). The file view shows a *Colour* tag and a colour thumbnail (`/api/stack/thumb/...` makes an RGB PNG for a three-plane file).
 7. **Memory is bounded by threads.** The full-size passes hold seven full-size float planes per thread at the most; `pass_threads` allows only as many threads as 700 MB of them permit (no change at 9 MP and below for two threads; one thread at 26 MP), and the merge of the per-thread sums starts from the first one instead of from zeros. A burst that "would not be finished before the next burst" falls back to video exactly as before (the engine's estimate follows the measured seconds per frame).
 
-Mono recordings are not touched: a test pins a mono stack bit for bit (three configurations: multi-point, global with a second pass, global with sigma clipping) against the code before this change, on aarch64 (the Pi and a Mac); other architectures round the vectorised sums differently and the test compares the measures to six digits there.
+Mono recordings are not touched: a test pins a mono stack bit for bit (three configurations: multi-point, global with a second pass, global with sigma clipping) against the code before this change, on aarch64 (the Pi and a Mac); other architectures round the vectorised sums differently and the test compares the measures to four digits there.
 
 ## Alternatives considered
 
