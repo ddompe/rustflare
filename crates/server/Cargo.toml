@@ -13,6 +13,8 @@ asi = ["rustflare-camera/asi"]
 # ToupTek cameras and EFW filter wheels: libtoupcam (INDI package) is loaded at run time
 toupcam = ["rustflare-camera/toupcam", "rustflare-filterwheel/toupcam"]
 eaf = ["rustflare-focuser/eaf"]
+# ZWO EFW filter wheels: libEFWFilter (libasi package) is loaded at run time
+efw = ["rustflare-filterwheel/efw"]
 ble = ["rustflare-mount/ble"]
 
 [dependencies]

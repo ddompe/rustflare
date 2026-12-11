@@ -45,7 +45,7 @@ export function messagesFor(status: Status | null, storage: StorageInfo | null, 
   const cam = status.camera
   if (status.error && !(lost && /^tracking lost/i.test(status.error))) out.push({ id: 'error', sig: status.error, severity: 'bad', text: explainStatus(status.error) })
   // a camera that is plugged in and cannot be listed for want of its library: the worst kind of silent failure, so it is first
-  for (const p of status.camera_sdk ?? []) out.push({ id: `sdk.${p.driver}`, sig: `${p.kind}|${p.product}`, severity: 'bad', text: p.kind === 'missing' ? `${p.vendor} camera found: its SDK is not installed` : `${p.vendor} camera found: its SDK would not load`, detail: p.detail, action: { label: 'Camera', go: 'camera' } })
+  for (const p of status.camera_sdk ?? []) out.push({ id: `sdk.${p.driver}`, sig: `${p.kind}|${p.product}`, severity: 'bad', text: p.kind === 'missing' ? `${p.vendor} ${p.driver === 'efw' ? 'filter wheel' : 'camera'} found: its SDK is not installed` : `${p.vendor} ${p.driver === 'efw' ? 'filter wheel' : 'camera'} found: its SDK would not load`, detail: p.detail, action: { label: 'Camera', go: 'camera' } })
   if (status.auto_flip?.message && (status.auto_flip.stage === 'flipping' || status.auto_flip.stage === 'done')) out.push({ id: 'flip', sig: status.auto_flip.stage, severity: 'warn', text: status.auto_flip.message }) // an active flip explains everything else
   if (c.stopped_early) out.push({ id: 'recording.early', sig: c.stopped_early, severity: 'bad', text: c.stopped_early })
   if (c.frames_lost) out.push({ id: 'frames.lost', sig: c.frames_lost, severity: 'bad', text: c.frames_lost })

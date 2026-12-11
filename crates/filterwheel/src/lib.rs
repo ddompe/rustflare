@@ -1,6 +1,8 @@
 //! Filter wheel drivers. Add a new wheel by implementing `FilterWheelDriver` / `FilterWheel` from `rustflare-core` and registering it in
 //! [`drivers`]. The ToupTek EFW lives in the camera crate's `toupcam` module, as it is driven through the same vendor library.
 
+#[cfg(feature = "efw")]
+pub mod efw;
 pub mod simulator;
 
 use rustflare_core::FilterWheelDriver;
@@ -10,6 +12,8 @@ pub fn drivers() -> Vec<Box<dyn FilterWheelDriver>> {
     let mut v: Vec<Box<dyn FilterWheelDriver>> = Vec::new();
     #[cfg(feature = "toupcam")]
     v.push(Box::new(rustflare_camera::toupcam::ToupWheelDriver));
+    #[cfg(feature = "efw")]
+    v.push(Box::new(efw::EfwDriver));
     v.push(Box::new(simulator::SimulatorDriver));
     v
 }
