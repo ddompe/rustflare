@@ -51,7 +51,7 @@ export function FlatCoverPanel({ status }: { status: Status | null }) {
   const shown = level ?? String(c.brightness ?? '')
   return (
     <div className="flatcover">
-      {c.driver === 'gemini' && <p className="hint-text" role="note">Beta: this driver for the Gemini flip-flat has been tried on one unit only. Watch the first moves.</p>}
+      {c.driver === 'gemini' && <p className="hint-text" role="note">This driver for the Gemini flip-flat has been tried on one unit only. Watch the first moves.</p>}
       <p className="hint-text" aria-live="polite">
         Cap: <b>{moving && c.target_open != null ? (c.target_open ? 'Opening…' : 'Closing…') : CAP[c.cap] ?? c.cap}</b>
         {c.has_light && <> · light <b>{c.light_on ? 'on' : 'off'}</b>{c.brightness != null ? <> ({c.brightness} of {c.brightness_max})</> : null}</>}

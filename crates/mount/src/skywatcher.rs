@@ -1,5 +1,5 @@
 //! Sky-Watcher mounts through their motor controller protocol (the one EQMOD and INDI's EQMod speak): the Wave 100i and 150i, the EQ6-R, HEQ5, AZ-EQ6 and
-//! relatives, over a USB serial port. **A beta driver**: written from Sky-Watcher's *Motor Controller Command Set*, tested against a mock port, and
+//! relatives, over a USB serial port. The driver was written from Sky-Watcher's *Motor Controller Command Set*, tested against a mock port, and
 //! tried on one real mount, an unloaded Wave 150i on the advanced set (2026-12-09 and 10: pad, tracking, a Go to, home; see
 //! `docs/project/2026-12-10-skywatcher-wave-150i-trial.md`). The classic set has not met a real board. Equatorial (German equatorial) use only.
 //!
@@ -49,7 +49,7 @@ const DEC_SIGN: f64 = -1.0;
 const TRACK_DIR: char = '0';
 /// GSS: boards that answer `:e1` above this take the advanced command set.
 const ADVANCED_FROM: u32 = 0x03_2200;
-/// Targets lower than this above the horizon are refused (a beta driver does not point a mount at the ground).
+/// Targets lower than this above the horizon are refused (the driver does not point a mount at the ground).
 const MIN_ALTITUDE_DEG: f64 = 5.0;
 const SIDEREAL_DAY_S: f64 = 86_164.090_65;
 /// Manual slew speeds offered, as multiples of sidereal. The mount's top speed is not assumed.
@@ -521,7 +521,7 @@ impl<P: Port> SkyWatcher<P> {
 impl<P: Port> Mount for SkyWatcher<P> {
     fn link(&self) -> Option<LinkInfo> { Some(LinkInfo { kind: "usb", up: true }) }
 
-    fn info(&self) -> String { format!("{} on {} ({} command set, beta)", self.model, self.device, if self.adv.is_some() { "advanced" } else { "classic" }) }
+    fn info(&self) -> String { format!("{} on {} ({} command set)", self.model, self.device, if self.adv.is_some() { "advanced" } else { "classic" }) }
 
     fn slew_speeds(&self) -> Vec<f64> { self.speeds() }
 
@@ -562,7 +562,7 @@ impl<P: Port> Mount for SkyWatcher<P> {
         let lst = self.lst_hours().ok_or_else(|| Error::Mount("no time yet: send the site and time first".into()))?;
         let alt = altitude_deg(lat, (lst - ra_hours).rem_euclid(24.0), dec_deg);
         if alt < MIN_ALTITUDE_DEG {
-            return Err(Error::Mount(format!("the target is at {alt:.0} degrees altitude: this beta driver refuses to point below {MIN_ALTITUDE_DEG:.0}")));
+            return Err(Error::Mount(format!("the target is at {alt:.0} degrees altitude: this driver refuses to point below {MIN_ALTITUDE_DEG:.0}")));
         }
         let now = (self.counts(1)?, self.counts(2)?);
         let (t1, t2) = self.counts_for(ra_hours, dec_deg, now).ok_or_else(|| Error::Mount("no site or time to point from".into()))?;
