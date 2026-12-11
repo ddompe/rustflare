@@ -112,12 +112,10 @@ export function SlewPad({ status }: { status: Status | null }) {
   const why = parked ? 'The mount is parked.' : going ? 'A Go to is running: its card has STOP.' : null
   return (
     <>
-      <div hidden={!open}>
-        <PictureCard id="slew" title="Slew" label="Slew pad" testId="slew-card" home="left" escape={open} onClose={closeIt}>
-          <Pad status={status} locked={!!why} />
-          {why && <p className="gate-why hint-text" role="note">{why}</p>}
-        </PictureCard>
-      </div>
+      <PictureCard id="slew" title="Slew" label="Slew pad" testId="slew-card" home="left" escape={open} hidden={!open} onClose={closeIt}>
+        <Pad status={status} locked={!!why} />
+        {why && <p className="gate-why hint-text" role="note">{why}</p>}
+      </PictureCard>
     </>
   )
 }

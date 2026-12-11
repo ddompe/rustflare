@@ -18,3 +18,10 @@ export function useCard(id: CardId): [boolean, () => void, () => void] {
   useEffect(() => { const l = () => force((n) => n + 1); listeners.add(l); return () => { listeners.delete(l) } }, [])
   return [current === id, () => openCard(id), () => closeCard(id)]
 }
+
+/** Is any card open? (The "Set up" chip steps aside while one is, so it is never drawn on top of a card.) */
+export function useAnyCard(): boolean {
+  const [, force] = useState(0)
+  useEffect(() => { const l = () => force((n) => n + 1); listeners.add(l); return () => { listeners.delete(l) } }, [])
+  return current !== null
+}

@@ -125,13 +125,13 @@ test('the rotator does not turn during a recording and says why, but Halt stays'
   await expect(card.getByRole('button', { name: 'Turn by 10 degrees' })).toBeEnabled()
 })
 
-// The narrow phone fixes (#326, #334): the card fits the screen, stays inside the picture's area and does not cover the Start strip.
+// The narrow phone fixes (#326, #334, #348): the card fits the screen and the room between the header and the tab bar; its content scrolls inside it.
 for (const [w, h] of [[320, 556], [360, 640], [412, 780]] as const) {
   test.describe(`${w} x ${h} portrait phone`, () => {
     test.use({ viewport: { width: w, height: h }, hasTouch: true, isMobile: true })
     test.beforeEach(async ({}, info) => { test.skip(info.project.name !== 'phone', 'the phone layout only') })
 
-    test('the rotator card fits the stage and leaves the Start strip uncovered', async ({ page }) => {
+    test('the rotator card fits the screen, its handle is at its left edge, and its controls are reachable', async ({ page }) => {
       await openSim(page)
       await page.goto('/')
       await expect(railButton(page)).toBeVisible()
@@ -141,13 +141,14 @@ for (const [w, h] of [[320, 556], [360, 640], [412, 780]] as const) {
       const card = page.getByRole('dialog', { name: 'Rotator' })
       await expect(card).toBeVisible()
       const c = (await card.boundingBox())!
-      const stage = (await page.locator('.stage').boundingBox())!
-      const quick = (await page.locator('.quick-rec').boundingBox())!
-      expect(c.x).toBeGreaterThanOrEqual(stage.x - 1)
+      const top = (await page.locator('.top').boundingBox())!
+      const tabs = (await page.locator('.tabs').boundingBox())!
+      expect(c.x).toBeGreaterThanOrEqual(0)
       expect(c.x + c.width).toBeLessThanOrEqual(w)
-      expect(c.y).toBeGreaterThanOrEqual(stage.y - 1)
-      expect(c.y + c.height).toBeLessThanOrEqual(stage.y + stage.height + 1)
-      expect(c.y + c.height).toBeLessThanOrEqual(quick.y + 1) // above the Start strip, never over it
+      expect(c.y).toBeGreaterThanOrEqual(top.y + top.height - 1)
+      expect(c.y + c.height).toBeLessThanOrEqual(tabs.y + 1) // never over the tab bar
+      const strip = (await card.locator('.card-strip').boundingBox())!
+      expect(Math.abs(strip.x - c.x)).toBeLessThan(2) // the title and Close are at the card's left edge
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
       // the controls that matter are all reachable on the card: the title, a step button and Go to angle (the card scrolls inside if it is tall)
       await expect(card.getByRole('button', { name: 'Turn by 10 degrees' })).toBeVisible()

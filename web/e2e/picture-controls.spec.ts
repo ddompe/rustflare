@@ -118,38 +118,37 @@ test.describe('Controls on the picture', () => {
     }
   })
 
-  test('a card can be dragged over the stage, outside the picture box, never over the panel or the tab bar, and is kept after a reload', async ({ page }) => {
+  test('a card can be dragged over the whole page, never over the header, the tab bar or the status line, and is kept after a reload', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await page.goto('/')
-    await page.evaluate(() => localStorage.removeItem('rf.cardpos.slew'))
+    await page.evaluate(() => localStorage.removeItem('rf.card.slew'))
     await page.reload()
     await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
     const card = page.getByRole('dialog', { name: 'Slew pad' })
     await expect(card).toBeVisible()
-    const stage = (await page.locator('.stage').boundingBox())!
-    const live = (await page.locator('.live').boundingBox())!
-    const head = (await card.locator('.solve-head').boundingBox())!
-    // far past the stage's left edge and top: it is stopped at the edge of the stage
-    await page.mouse.move(head.x + 40, head.y + head.height / 2)
+    const head = (await card.locator('.card-strip').boundingBox())!
+    const header = (await page.locator('.top').boundingBox())!
+    const sbar = (await page.locator('.sbar').boundingBox())!
+    // far past the left edge and the top: it is stopped at the edge of the screen, below the header
+    await page.mouse.move(head.x + 20, head.y + 60)
     await page.mouse.down()
-    await page.mouse.move(stage.x - 400, stage.y - 400, { steps: 8 })
+    await page.mouse.move(-400, -400, { steps: 8 })
     await page.mouse.up()
     const box = (await card.boundingBox())!
-    expect(box.x).toBeGreaterThanOrEqual(stage.x - 1)
-    expect(box.y).toBeGreaterThanOrEqual(stage.y - 1)
-    expect(box.x, 'the stage is at least as wide as the picture box').toBeLessThanOrEqual(live.x + 1)
-    const panel = (await page.locator('.panel').boundingBox())!
-    const tabs = (await page.locator('.tabs').boundingBox())!
-    const hit = (r: { x: number; y: number; width: number; height: number }) => box.x < r.x + r.width && box.x + box.width > r.x && box.y < r.y + r.height && box.y + box.height > r.y
-    expect(hit(panel), 'the card does not cover the panel').toBe(false)
-    expect(hit(tabs), 'the card does not cover the tab bar').toBe(false)
-    // the panel and the tab bar are drawn above anything on the stage
-    const top = await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest('.panel, .tabs') != null, { x: panel.x + 20, y: panel.y + 20 })
-    expect(top).toBe(true)
+    expect(box.x).toBeGreaterThanOrEqual(0)
+    expect(box.y).toBeGreaterThanOrEqual(header.y + header.height - 1)
+    // over the tab panel on the right is allowed (the whole page), the status line and the tab bar are not covered
+    await page.mouse.move(box.x + 20, box.y + 60)
+    await page.mouse.down()
+    await page.mouse.move(1500, 1500, { steps: 8 })
+    await page.mouse.up()
+    const far = (await card.boundingBox())!
+    expect(far.x + far.width).toBeLessThanOrEqual(1281)
+    expect(far.y + far.height).toBeLessThanOrEqual(sbar.y + 1)
     await page.reload()
     await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
     const again = (await page.getByRole('dialog', { name: 'Slew pad' }).boundingBox())!
-    expect(Math.abs(again.x - box.x)).toBeLessThan(2)
+    expect(Math.abs(again.x - far.x)).toBeLessThan(2)
   })
 
   test('the record button is still while nothing records (also in Still mode), and Region steps out of Hide controls', async ({ page }) => {

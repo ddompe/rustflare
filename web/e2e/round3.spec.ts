@@ -99,14 +99,14 @@ test.describe('P1b: the Aim picture keeps its size', () => {
       await expect(page.locator('.chip.notes')).toHaveCount(0)
       const after = await live()
       expect(after.height, 'picture height after the note clears').toBeCloseTo(before.height, 0)
-      // the five pad buttons are on the picture (Slew opens the pad over it), no scrolling
       await page.getByRole('button', { name: 'Slew pad', exact: true }).click()
-      const pic = (await page.locator('.stage').boundingBox())!
+      // the five pad buttons are on screen (the card floats over the page; the picture keeps its size), no scrolling
       for (const b of await page.locator('.pad button').all()) {
         const r = (await b.boundingBox())!
-        expect(r.y, 'pad button top').toBeGreaterThanOrEqual(pic.y - 0.5)
-        expect(r.y + r.height, 'pad button bottom').toBeLessThanOrEqual(pic.y + pic.height + 0.5)
+        expect(r.y, 'pad button top').toBeGreaterThanOrEqual(0)
+        expect(r.y + r.height, 'pad button bottom').toBeLessThanOrEqual(page.viewportSize()!.height)
       }
+      expect((await live()).height, 'picture height with the pad open').toBeCloseTo(before.height, 0)
       await page.keyboard.press('Escape')
       expect((await live()).height, 'picture height with the pad open and closed').toBeCloseTo(before.height, 0)
       await put(page, '/mount/auto-site-time', { enabled: true })

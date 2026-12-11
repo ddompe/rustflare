@@ -15,6 +15,7 @@ import { OpticalSetupsModal } from './components/OpticalSetups'
 import { CalibrationModal } from './components/CalibrationModal'
 import { ToneIcon, Tone } from './components/ui'
 import { SetupStrip, SetupStepId } from './components/SetupStrip'
+import { useAnyCard } from './pictureCard'
 import { useHold } from './hold'
 import { useSaved } from './saved'
 import { useStorage } from './components/Storage'
@@ -36,6 +37,7 @@ const TABS: { id: TabId; label: string }[] = [
 export function App() {
   const { status, connected } = useStatus()
   const { data: storage } = useStorage()
+  const cardOpen = useAnyCard()
   const [anchorPick, setAnchorPick] = useState(false)
   const [filesOpen, setFilesOpen] = useState(false)
   const [opticsOpen, setOpticsOpen] = useState(false)
@@ -155,7 +157,7 @@ export function App() {
         <div className="live-slot">
           <LiveView full={full} status={status} display={display} setDisplay={setDisplay} resetDisplay={resetDisplay} anchorPick={anchorPick} onPicked={() => setAnchorPick(false)} region={region} />
         </div>
-        <StatusStrip status={status} storage={storage?.current ?? null} goto={goto} onStop={stopCapture} clockOpen={clockOpen && tab === 'aim'} hide={tab === 'aim' ? ['sun'] : []} setup={tab !== 'camera' ? <SetupStrip status={status} onStep={onSetupStep} variant="pill" /> : undefined} />
+        <StatusStrip status={status} storage={storage?.current ?? null} goto={goto} onStop={stopCapture} clockOpen={clockOpen && tab === 'aim'} hide={tab === 'aim' ? ['sun'] : []} setup={tab !== 'camera' && !cardOpen ? <SetupStrip status={status} onStep={onSetupStep} variant="pill" /> : undefined} />
       </section>
 
       <nav className="tabs" role="tablist" aria-label="Session steps" data-tour="tabs" onKeyDown={onKey}>

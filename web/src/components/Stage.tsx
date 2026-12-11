@@ -1,8 +1,8 @@
-import { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
-/** The area the cards float in: the picture's slot beside the rail (the tab panel, the tab bar and the status line are outside it). */
-export const StageCtx = createContext<{ el: HTMLElement | null; compact: boolean }>({ el: null, compact: false })
+/** The picture's slot beside the rail: where a card opens (it can then be dragged over the whole page, see PictureCard), and the one transparency every widget and card shares. */
+export const StageCtx = createContext<{ el: HTMLElement | null; compact: boolean; opacity?: number }>({ el: null, compact: false })
 export const useStage = () => useContext(StageCtx)
 
 /** Below this height (a phone in portrait) the cards use their compact form. */
@@ -20,6 +20,7 @@ export function Stage({ children, opacity, full }: { children: ReactNode; /** Hi
     ro.observe(el)
     return () => ro.disconnect()
   }, [full])
-  const node = <div className={`stage${full ? ' stage-full' : ''}`} ref={ref} style={opacity != null ? ({ '--hud-a': opacity } as React.CSSProperties) : undefined} data-compact={state.compact ? '1' : undefined}><StageCtx.Provider value={state}>{children}</StageCtx.Provider></div>
+  const ctx = useMemo(() => ({ ...state, opacity }), [state, opacity])
+  const node = <div className={`stage${full ? ' stage-full' : ''}`} ref={ref} style={opacity != null ? ({ '--hud-a': opacity } as React.CSSProperties) : undefined} data-compact={state.compact ? '1' : undefined}><StageCtx.Provider value={ctx}>{children}</StageCtx.Provider></div>
   return full ? createPortal(node, document.body) : node
 }
