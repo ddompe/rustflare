@@ -8,8 +8,9 @@ pub trait FrameSource: Sync {
     fn width(&self) -> usize;
     fn height(&self) -> usize;
     fn frames(&self) -> usize;
-    /// A colour-filter mosaic (not supported yet).
-    fn is_mosaic(&self) -> bool { false }
+    /// The colour-filter pattern when the frames are a mosaic (a one-shot colour camera's raw frames), else `None` (mono).
+    fn bayer(&self) -> Option<crate::colour::Bayer> { None }
+    fn is_mosaic(&self) -> bool { self.bayer().is_some() }
     /// Capture time of the first frame, seconds since the Unix epoch, if known.
     fn first_timestamp(&self) -> Option<f64> { None }
     /// Frame `i` as 16-bit values. A source whose memory can be overwritten (the ring) returns an error rather than a torn frame.
@@ -26,6 +27,8 @@ pub struct MemFrames {
     pub height: usize,
     pub frames: Vec<Vec<u16>>,
     pub first_timestamp: Option<f64>,
+    /// The colour-filter pattern when the frames are a colour camera's raw mosaic.
+    pub bayer: Option<crate::colour::Bayer>,
 }
 
 impl FrameSource for MemFrames {
@@ -33,6 +36,7 @@ impl FrameSource for MemFrames {
     fn height(&self) -> usize { self.height }
     fn frames(&self) -> usize { self.frames.len() }
     fn first_timestamp(&self) -> Option<f64> { self.first_timestamp }
+    fn bayer(&self) -> Option<crate::colour::Bayer> { self.bayer }
     fn read_frame(&self, i: usize) -> Result<Cow<'_, [u16]>, String> {
         self.frames.get(i).map(|f| Cow::Borrowed(&f[..])).ok_or_else(|| format!("frame {i} is past the end ({} frames)", self.frames.len()))
     }
@@ -69,7 +73,7 @@ impl FrameSource for RingFrames {
     fn width(&self) -> usize { self.consumer.ring().geometry().width as usize }
     fn height(&self) -> usize { self.consumer.ring().geometry().height as usize }
     fn frames(&self) -> usize { self.count }
-    fn is_mosaic(&self) -> bool { (8..=11).contains(&self.consumer.ring().geometry().format) }
+    fn bayer(&self) -> Option<crate::colour::Bayer> { crate::colour::Bayer::from_id(self.consumer.ring().geometry().format) }
     fn first_timestamp(&self) -> Option<f64> { self.consumer.frame_at(self.first_seq).map(|f| f.ts_ns as f64 / 1e9) }
     fn read_frame(&self, i: usize) -> Result<Cow<'_, [u16]>, String> {
         if i >= self.count {

@@ -182,7 +182,7 @@ fn main() {
     let raw = frame(1);
     let flat: Vec<f32> = (0..W * H).map(|i| 0.7 + 0.5 * (((i % W) as f32 - 972.0).abs() / 972.0).min(1.0) * 0.0 + 0.3 * ((i / W) as f32 / H as f32)).collect();
     let inv_flat: Vec<f32> = flat.iter().map(|f| 1.0 / f).collect();
-    let cal = Calibration { width: W, height: H, dark: None, flat: Some(Arc::new(flat.clone())), inv_flat: Some(Arc::new(inv_flat.clone())), flat_dark_applied: false };
+    let cal = Calibration { width: W, height: H, dark: None, flat: Some(Arc::new(flat.clone())), inv_flat: Some(Arc::new(inv_flat.clone())), flat_dark_applied: false, ..Default::default() };
     let valid = vec![true; (W / 2) * (H / 2)];
     let n = 10;
     println!("pass A per frame (calibrate flat, 2x2 bin, sharpness), {W}x{H} u16:");

@@ -36,6 +36,12 @@ pub struct Entry {
     /// How useful the stack is, measured once (see `measure`); stacks made before it was added get it from `rustflare-stack measure`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub measure: Option<crate::measure::Measure>,
+    /// A colour stack: three planes, red, green, blue, not white balanced (ADR 0041). Absent for a mono stack.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub colour: bool,
+    /// The colour-filter pattern of the recording a colour stack was made from (`RGGB`, `GRBG`, `GBRG`, `BGGR`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bayer: Option<String>,
 }
 
 /// Recordings under `root`, oldest name first. Calibration recordings, `_partN` continuations and the output folder are left out.
@@ -103,6 +109,9 @@ pub fn stack_source(root: &Path, out: &Path, name: &Path, src: &dyn crate::sourc
     if cal.flat.is_some() {
         notes.push(if cal.flat_dark_applied { "flat: dark-corrected with a dark taken at the flat's own exposure (FLATDARK = T)".to_string() } else { "flat: not dark-corrected, it carries the dark current of its own exposure (FLATDARK = F; take flat darks in the Camera tab)".to_string() });
     }
+    if let Some(b) = src.bayer() {
+        notes.push(format!("colour: {} mosaic stacked as three planes (R, G, B), debayered {} after the dark and the flat; not white balanced (the stack keeps the sensor's colours); ranked and measured on the luminance", b.name(), crate::colour::DEMOSAIC));
+    }
     let t0 = std::time::Instant::now();
     let mut stacked = crate::stack::stack_frames(src, opts, &cal)?;
     // prominence lanes: find the disc in the stack and, if asked, black it out (the frames themselves are raw)
@@ -147,6 +156,8 @@ pub fn stack_source(root: &Path, out: &Path, name: &Path, src: &dyn crate::sourc
         phases: r.phases.clone(),
         disc: stacked.disc.clone(),
         measure: stacked.measure,
+        colour: stacked.colour.is_some(),
+        bayer: r.bayer.clone(),
     };
     Ok((entry, stacked.report.score.clone()))
 }
@@ -257,7 +268,7 @@ mod manifest_tests {
     use super::*;
 
     fn entry(source: &str) -> Entry {
-        Entry { source: source.into(), output: format!("{source}.fits"), frames: 100, kept: 25, signal: 1.0, shift_rms_px: 0.5, refine_change_px: 0.1, clipped_fraction: 0.0, exposure_us: None, gain: None, dark_applied: false, flat_applied: false, flat_dark_applied: false, notes: vec![], seconds: 2.0, phases: vec![], disc: None, measure: None }
+        Entry { source: source.into(), output: format!("{source}.fits"), frames: 100, kept: 25, signal: 1.0, shift_rms_px: 0.5, refine_change_px: 0.1, clipped_fraction: 0.0, exposure_us: None, gain: None, dark_applied: false, flat_applied: false, flat_dark_applied: false, notes: vec![], seconds: 2.0, phases: vec![], disc: None, measure: None, colour: false, bayer: None }
     }
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("rustflare-manifest-{name}-{}", std::process::id()));

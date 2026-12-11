@@ -34,6 +34,14 @@ pub fn write_fits(target: &Path, s: &Stacked, source: &Path, opts: &Options, flo
         ("FLATDARK".into(), flag(r.flat_dark_applied), "flat was dark-corrected (dark at the flat's exposure)".into()),
         ("ORIGFILE".into(), fits::quoted(&source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), "source recording".into()),
     ];
+    if let Some(c) = &s.colour {
+        extra.push(("BAYERPAT".into(), fits::quoted(c.bayer.name()), "colour filter pattern of the source recording".into()));
+        extra.push(("COLORTYP".into(), fits::quoted("RGB"), "three planes: red, green, blue".into()));
+        extra.push(("CTYPE3".into(), fits::quoted("RGB"), "planes are R, G, B".into()));
+        extra.push(("DEMOSAIC".into(), fits::quoted(crate::colour::DEMOSAIC), "each stacked frame is debayered after dark and flat".into()));
+        extra.push(("WBALANCE".into(), "F".into(), "not white balanced: the sensor's own colours".into()));
+        extra.push(("LUMINANC".into(), fits::quoted("(R+2G+B)/4"), "what STKLEVEL and the other STK cards measure".into()));
+    }
     if let Some(d) = &s.disc {
         extra.push(("DISCX".into(), format!("{:.2}", d.x), "Sun disc centre x in this stack, pixels from 0".into()));
         extra.push(("DISCY".into(), format!("{:.2}", d.y), "Sun disc centre y in this stack, pixels from 0".into()));
@@ -59,5 +67,8 @@ pub fn write_fits(target: &Path, s: &Stacked, source: &Path, opts: &Options, flo
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    fits::write(target, s.width, s.height, &s.data, float, &extra)
+    match &s.colour {
+        Some(c) => fits::write_planes(target, s.width, s.height, &[&c.planes[0], &c.planes[1], &c.planes[2]], float, &extra),
+        None => fits::write(target, s.width, s.height, &s.data, float, &extra),
+    }
 }
