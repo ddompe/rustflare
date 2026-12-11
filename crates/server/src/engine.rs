@@ -101,6 +101,8 @@ struct FlipState {
 }
 
 /// The target out of view this long after the slew and the flip stops waiting for it.
+/// A camera that opened and failed without one picture this many times in a row is not reconnected any more (issue #329).
+const MAX_EMPTY_OPENS: u32 = 3;
 const FLIP_NOT_IN_VIEW_S: u64 = 20;
 /// An automatic flip that did not turn the mount over tries again this much later, up to `FLIP_ATTEMPTS` times in all.
 const FLIP_RETRY_S: u64 = 120;
@@ -248,6 +250,8 @@ pub enum Command {
     /// Test hook, simulator only: what the simulated mount holds as its site and clock.
     /// Test hook, simulated camera only: the camera drops as if unplugged.
     SimCameraDrop,
+    /// Test hook (no route): while on, the engine does not read frames from the simulated camera, so it opens and gives no picture.
+    SimCameraSilent { on: bool },
     /// Resume an interrupted sequence by itself: the switch and the window (minutes) a plan may wait (issue #299).
     SetSequenceResume { enabled: Option<bool>, window_min: Option<u32> },
     /// Cancels a resume that is pending ("Resuming in N s"): the plan is forgotten.
@@ -1019,6 +1023,12 @@ pub struct Engine {
     drive_link: Option<(Instant, Option<u32>)>,
     /// USB trouble seen (unix seconds, `camera` or `drive`): the status carries the counts, the last hour apart.
     usb_events: Vec<(u64, &'static str)>,
+    /// Issue #329: the camera now open has delivered a frame; openings in a row that failed without one; the reconnecting was given up (until a manual Open).
+    frame_since_open: bool,
+    empty_opens: u32,
+    camera_gave_up: bool,
+    /// Test hook: no frame is read.
+    sim_silent: bool,
     corona: preview::SharedCorona,
     /// Auto-stretch to the brightest part of the frame instead of the 99.8th percentile (the planet profile: a planet covers well under 0.2 % of the frame).
     peak_stretch: Arc<std::sync::atomic::AtomicBool>,
@@ -1282,6 +1292,10 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         catalog_pending: Default::default(),
         drive_link: None,
         usb_events: Vec::new(),
+        frame_since_open: false,
+        empty_opens: 0,
+        camera_gave_up: false,
+        sim_silent: false,
         corona,
         colour,
         demand,
@@ -1449,10 +1463,20 @@ impl Engine {
             // the camera only counts as failed when no frame has come for twice the exposure and ten seconds. The slice must stay well above the time a
             // frame takes to come over the cable: the Player One SDK answers "operation failed" when a wait ends in the middle of a transfer (seen with
             // 250 ms on a USB 2 port, where a full frame takes about 200 ms), which is why it is not shorter.
+            if self.sim_silent && self.status.camera.as_ref().is_some_and(|c| c.driver == "simulator") {
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(r) => self.dispatch(r),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return self.shutdown(),
+                }
+                continue;
+            }
             match self.camera.as_mut().unwrap().capture(Duration::from_millis(1000)) {
                 Err(Error::Timeout) if self.frame_wait.elapsed() < Duration::from_secs_f64((self.exposure() / 1e6) * 2.0 + 10.0) => {}
                 Ok(mut frame) => {
                     self.frame_wait = Instant::now();
+                    self.frame_since_open = true;
+                    self.empty_opens = 0; // a camera that gives pictures between its drops is reconnected as long as it comes back
                     let was_manual = self.expose_pending;
                     frame.bayer = self.camera.as_ref().and_then(|c| c.bayer());
                     if let Some(c) = self.status.camera.as_mut() {
@@ -2816,6 +2840,10 @@ impl Engine {
             Command::OpenCamera { driver, id } => {
                 self.require_idle()?;
                 self.open_camera(&driver, &id)?;
+                // opened by hand: the count of empty openings starts again, and reconnecting by itself is allowed again
+                self.empty_opens = 0;
+                self.camera_gave_up = false;
+                self.status.camera_gave_up = None;
                 if driver != "simulator" {
                     self.startup.camera = Some((driver, id));
                     self.save_startup();
@@ -3454,6 +3482,10 @@ impl Engine {
                     return Err("this hook is for the simulated camera only".into());
                 }
                 self.camera_failed(Error::Camera("simulated drop".into()));
+                Ok(json!({}))
+            }
+            Command::SimCameraSilent { on } => {
+                self.sim_silent = on;
                 Ok(json!({}))
             }
             Command::SimMountClock { time_offset_s, latitude_deg, longitude_east_deg } => {
@@ -4462,6 +4494,7 @@ impl Engine {
         if let Some(c) = self.status.camera.as_mut() {
             c.usb = usb.map(|speed_mbps| crate::status::UsbLinkStatus { speed_mbps, slow: crate::storage::usb_link_is_slow(&c.name, speed_mbps) });
         }
+        self.frame_since_open = false;
         self.manual_exposure = false;
         self.expose_pending = false;
         self.measured_scale = None; // another camera, another pixel: what a plate solve measured is not carried over
@@ -4604,7 +4637,7 @@ impl Engine {
         }
         self.last_auto_try = Instant::now();
         let mut changed = false;
-        if self.camera.is_none() {
+        if self.camera.is_none() && !self.camera_gave_up {
             if let Some((driver, id)) = self.startup.camera.clone() {
                 match self.open_camera(&driver, &id) {
                     Ok(()) => { log::info!("reconnected camera {driver}/{id}"); changed = true; }
@@ -4648,7 +4681,7 @@ impl Engine {
                 }
             }
         }
-        let done = (self.camera.is_some() || self.startup.camera.is_none()) && (self.mount.is_some() || self.startup.mount.is_none()) && self.pending_mount.is_none();
+        let done = (self.camera.is_some() || self.startup.camera.is_none() || self.camera_gave_up) && (self.mount.is_some() || self.startup.mount.is_none()) && self.pending_mount.is_none();
         if done {
             self.auto_until = None;
         }
@@ -5245,6 +5278,28 @@ impl Engine {
         self.status.usb_trouble = Some(t);
     }
 
+    /// The camera opened and sent nothing `MAX_EMPTY_OPENS` times in a row (issue #329): it stays closed and ONE notice says why. A sequence that was
+    /// waiting for the camera is given up with its own notice (nothing starts into a closed camera, and nothing loops); tracking is not resumed either.
+    fn camera_given_up(&mut self, e: Error, stopped: &[&str]) {
+        let tries = self.empty_opens;
+        self.note_usb_trouble("camera", &format!("{e}"));
+        self.seq_after_drop();
+        self.abort_job("camera error");
+        self.close_camera();
+        self.resume_after_drop = None;
+        self.camera_gave_up = true;
+        self.auto_until = None;
+        self.status.camera_gave_up = Some(crate::status::CameraGaveUpStatus { last_error: format!("{e}"), tries, at: unix_now() });
+        self.event("camera_gave_up", json!({ "tries": tries, "last_error": format!("{e}") }));
+        self.seq_give_up("error", "the camera opened but sent no picture, so it was not reconnected".into());
+        self.status.error = Some(format!("camera error: {e}"));
+        self.notice("error", format!(
+            "The camera opened {tries} times in a row but sent no picture ({e}), so it is not reconnected any more.{} Check the USB cable, the port and any hub; on Linux a frame over 8 MiB also needs usbfs_memory_mb raised. The kernel log (dmesg) says what the USB link did. Open the camera again (Camera tab) to try again.",
+            if stopped.is_empty() { String::new() } else { format!(" Stopped with it: {}.", stopped.join(", ")) },
+        ));
+        self.publish();
+    }
+
     fn camera_failed(&mut self, e: Error) {
         log::error!("camera failed: {e}");
         // say what the drop took with it before it is gone: the recording, the tracker and the guiding all stop, and the Sun is no longer held
@@ -5254,12 +5309,17 @@ impl Engine {
             matches!(self.guide, GuideState::Guiding(_) | GuideState::Calibrating(_)).then_some("guiding"),
         ];
         let stopped: Vec<&str> = was.into_iter().flatten().collect();
-        let reconnect = self.startup.enabled && self.startup.camera.is_some();
+        // Issue #329: a camera that opens and never gives a picture is not reopened for ever. Openings in a row that failed without a frame are
+        // counted (a frame resets the count, and so does opening the camera by hand); the third one stops the reconnecting.
+        if !self.frame_since_open { self.empty_opens += 1; }
+        let give_up = self.startup.enabled && self.startup.camera.is_some() && self.empty_opens >= MAX_EMPTY_OPENS;
+        let reconnect = self.startup.enabled && self.startup.camera.is_some() && !give_up;
         // tracking (not an anchor, which needs a place) and guiding come back by themselves once the picture is back and the target is found
         let resume = self.status.tracking.as_ref().filter(|t| t.mode != "anchor").map(|t| {
             ResumeAfterDrop { since: Instant::now(), mode: t.mode, radius: t.radius, guide: self.guide_was_centred(), last_try: Instant::now() }
         });
         let seq_note = if matches!(self.job, Job::Capture(_)) && self.plan.is_some() && self.seq_on { " The sequence starts again by itself (the next burst, the numbering carried on) once the camera is back." } else { "" };
+        if give_up { return self.camera_given_up(e, &stopped); }
         let text = format!(
             "The camera stopped answering ({e}).{}{seq_note} {}",
             if stopped.is_empty() { String::new() } else { format!(" Stopped with it: {}.", stopped.join(", ")) },
@@ -8698,6 +8758,100 @@ mod sequence_resume_tests {
         until(&h, 20.0, "the limit is said", |s| s.notices.iter().any(|n| n.level == "error" && n.text.contains("6 times"))).await;
         assert_eq!(h.status.borrow().capture.state, "idle");
         assert!(plan_on_file(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Issue #329: an engine that remembers the simulated camera (so it reconnects it by itself after a drop).
+    fn engine_remembering_camera(name: &str) -> (Handle, PathBuf) {
+        engine_in(name, |d| {
+            crate::config::set(&d.join("cfg.json"), "startup", json!({ "enabled": true, "camera": ["simulator", "sim_cooled"] })).unwrap();
+        })
+    }
+
+    fn gave_up_notices(h: &Handle) -> usize {
+        h.status.borrow().notices.iter().filter(|n| n.text.contains("not reconnected any more")).count()
+    }
+
+    /// The camera is open and has delivered a picture.
+    fn has_picture(s: &Status) -> bool { s.camera.as_ref().is_some_and(|c| c.width > 0) }
+
+    #[tokio::test]
+    async fn three_openings_without_a_picture_stop_the_reconnecting_and_a_manual_open_starts_the_count_again() {
+        let (h, dir) = engine_remembering_camera("gaveup");
+        h.call(Command::SimCameraSilent { on: true }).await.unwrap();
+        open(&h).await;
+        for i in 1..=2 {
+            h.call(Command::SimCameraDrop).await.unwrap();
+            assert!(h.status.borrow().camera.is_none(), "drop {i}");
+            until(&h, 20.0, "the camera is reconnected by itself", |s| s.camera.is_some()).await;
+        }
+        assert_eq!(gave_up_notices(&h), 0);
+        h.call(Command::SimCameraDrop).await.unwrap();
+        {
+            let st = h.status.borrow();
+            let g = st.camera_gave_up.as_ref().expect("the status says it gave up");
+            assert_eq!((g.tries, g.last_error.contains("simulated drop")), (3, true));
+            assert!(st.camera.is_none());
+        }
+        assert_eq!(gave_up_notices(&h), 1);
+        let text = h.status.borrow().notices.iter().find(|n| n.text.contains("not reconnected any more")).unwrap().text.clone();
+        assert!(text.contains("usbfs_memory_mb") && text.contains("dmesg") && text.contains("simulated drop"), "{text}");
+        // it stays closed (the reconnecting looks every 5 s at first)
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        assert!(h.status.borrow().camera.is_none(), "no reconnecting after it gave up");
+        assert_eq!(gave_up_notices(&h), 1, "one notice, not one per try");
+        // by hand: the count starts again, so two more empty openings are still reconnected
+        open(&h).await;
+        assert!(h.status.borrow().camera_gave_up.is_none());
+        for _ in 0..2 {
+            h.call(Command::SimCameraDrop).await.unwrap();
+            until(&h, 20.0, "reconnected", |s| s.camera.is_some()).await;
+        }
+        assert!(h.status.borrow().camera_gave_up.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_camera_that_gives_pictures_between_its_drops_keeps_being_reconnected() {
+        let (h, dir) = engine_remembering_camera("frames");
+        open(&h).await;
+        for i in 1..=4 {
+            until(&h, 20.0, "a picture", has_picture).await;
+            h.call(Command::SimCameraDrop).await.unwrap();
+            until(&h, 20.0, &format!("reconnected after drop {i}"), |s| s.camera.is_some()).await;
+        }
+        assert!(h.status.borrow().camera_gave_up.is_none());
+        assert_eq!(gave_up_notices(&h), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_sequence_is_not_resumed_into_a_camera_that_was_given_up() {
+        let (h, dir) = engine_remembering_camera("gaveupseq");
+        open(&h).await;
+        start(&h, || bursts("gaveup")).await;
+        until(&h, 30.0, "a burst", |s| s.capture.burst.unwrap_or(0) >= 1).await;
+        h.call(Command::SimCameraSilent { on: true }).await.unwrap();
+        h.call(Command::SimCameraDrop).await.unwrap(); // this camera had pictures: not counted
+        assert!(h.status.borrow().capture.resume_pending.is_some());
+        for _ in 0..2 {
+            until(&h, 20.0, "reconnected", |s| s.camera.is_some()).await;
+            h.call(Command::SimCameraDrop).await.unwrap();
+        }
+        until(&h, 20.0, "reconnected", |s| s.camera.is_some()).await;
+        assert!(h.status.borrow().camera_gave_up.is_none());
+        h.call(Command::SimCameraDrop).await.unwrap();
+        {
+            let st = h.status.borrow();
+            assert!(st.camera_gave_up.is_some() && st.camera.is_none());
+            assert!(st.capture.resume_pending.is_none(), "nothing waits to resume");
+            assert!(st.notices.iter().any(|n| n.text.contains("was not started again") && n.text.contains("sent no picture")), "{:?}", st.notices.iter().map(|n| &n.text).collect::<Vec<_>>());
+        }
+        assert!(plan_on_file(&dir).is_none(), "the plan is forgotten");
+        h.call(Command::SimCameraSilent { on: false }).await.unwrap();
+        open(&h).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(h.status.borrow().capture.state, "idle", "a manual open does not start the sequence again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

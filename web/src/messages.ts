@@ -62,6 +62,9 @@ export function messagesFor(status: Status | null, storage: StorageInfo | null, 
     if (storage.max_file_bytes != null) out.push({ id: 'drive.fat32', recordOnly: true, sig: storage.label, severity: 'info', text: 'Drive is FAT32: files split at 4 GB', detail: 'A single file cannot exceed 4 GB on this drive, so a long recording is split into several files. Reformat it to exFAT or ext4 for long captures.', action: { label: 'Change', go: 'storage' } })
     if (storage.internal) out.push({ id: 'drive.sdcard', recordOnly: true, sig: storage.label, severity: 'info', text: 'Saving to the SD card: short bursts only', detail: 'The SD card writes at roughly 30 to 90 MB/s, so a full-rate recording fills the RAM buffer in seconds and then drops frames (or slows the camera, if you chose to wait for the disk). It suits a short, fast event up to the buffer size, and the stack-only and best-frames modes. The system keeps a reserve free: a recording stops before it would use it.', action: { label: 'Change', go: 'storage' } })
   }
+  const gu = status.camera_gave_up
+  if (gu) out.push({ id: 'camera.gave_up', sig: String(gu.at), severity: 'bad', text: 'Camera sends no picture: not reconnected',
+    detail: `The camera opened ${gu.tries} times in a row but sent no picture (last error: ${gu.last_error}), so it is left closed. Check the USB cable, the port and any hub. On Linux, a frame over 8 MiB also needs usbfs_memory_mb raised. The kernel log (dmesg) says what the USB link did. Open the camera again to try once more.`, action: { label: 'Camera', go: 'camera' } })
   const ut = status.usb_trouble
   if (ut && Date.now() / 1000 - ut.last_at < 3600 && (ut.camera_drops_hour > 0 || ut.drive_losses_hour > 0)) {
     const parts = [

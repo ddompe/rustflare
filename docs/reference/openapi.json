@@ -240,6 +240,33 @@
         ],
         "type": "object"
       },
+      "CameraGaveUpStatus": {
+        "description": "The engine stopped reconnecting a camera that opened but never gave a picture (issue #329). Present until the camera is opened again by hand.",
+        "properties": {
+          "at": {
+            "description": "Unix seconds when the engine stopped.",
+            "format": "uint64",
+            "minimum": 0.0,
+            "type": "integer"
+          },
+          "last_error": {
+            "description": "The last error the camera gave.",
+            "type": "string"
+          },
+          "tries": {
+            "description": "How many openings in a row gave no picture.",
+            "format": "uint32",
+            "minimum": 0.0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "at",
+          "last_error",
+          "tries"
+        ],
+        "type": "object"
+      },
       "CameraStatus": {
         "properties": {
           "bayer": {
@@ -3271,6 +3298,17 @@
                 "type": "null"
               }
             ]
+          },
+          "camera_gave_up": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CameraGaveUpStatus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set when the camera opened but gave no picture several times in a row and the app stopped reconnecting it (issue #329); cleared by opening the camera by hand."
           },
           "camera_sdk": {
             "description": "Cameras that are plugged in but cannot be used because the maker's library is not installed (or would not load), with what to do about it: said in the status bar instead of a camera that is silently not listed.",
