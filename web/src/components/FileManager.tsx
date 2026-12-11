@@ -4,7 +4,7 @@ import { ErrorLine } from './ui'
 import { Modal } from './Modal'
 import { useStorage } from './Storage'
 
-interface StackInfo { frames: number | null; kept: number | null; seconds: number | null; dark: boolean | null; flat: boolean | null; dark_note?: string | null; flat_note?: string | null }
+interface StackInfo { frames: number | null; kept: number | null; seconds: number | null; dark: boolean | null; flat: boolean | null; dark_note?: string | null; flat_note?: string | null; colour?: boolean; bayer?: string | null }
 interface Entry {
   name: string; path: string; dir: boolean; type: string; size: number; files: number; capped: boolean; modified: number | null
   stack?: { output: string; info: StackInfo }; from?: { source: string; info: StackInfo }
@@ -288,6 +288,7 @@ export function FileManagerScreen({ status, onClose }: { status: Status | null; 
               : <span className="fm-name">{f.name}</span>}
             {!['stack', 'recording', 'notes', 'file', 'image', 'fits', 'folder', 'day'].includes(f.type) && <span className="tag">{TYPE_LABEL[f.type] ?? f.type}</span>}
             {f.stack && <button type="button" className="tag ok linkish" onClick={() => go(parentOf(f.stack!.output))}>Stacked, show</button>}
+            {f.type === 'stack' && info?.colour && <span className="tag fm-colour" title={`A colour stack: three planes (red, green, blue)${info.bayer ? ` made from a ${info.bayer} mosaic` : ''}. The file is not white balanced; the picture here is, for display.`}>Colour</span>}
             {f.type === 'stack' && f.grade && f.grade !== 'good' && <span className={`tag warn fm-grade ${f.grade}`} title={f.reason}>{GRADE_WORD[f.grade]}</span>}
             {f.type === 'stack' && f.quality != null && <span className="muted fm-q" title={`Quality ${f.quality} of 100, against the other stacks of this folder${f.reason ? `: ${f.reason}` : ''}`}>{f.quality}</span>}
             {s?.mostly_dark && <span className="tag warn" title={`${Math.round(s.dark_fraction * 100)}% of sampled frames are dark`}>Mostly dark</span>}

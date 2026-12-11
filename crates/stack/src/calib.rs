@@ -4,7 +4,7 @@
 
 use crate::ser::Ser;
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Default, Clone)]
 pub struct Calibration {
@@ -17,6 +17,13 @@ pub struct Calibration {
     pub inv_flat: Option<Arc<Vec<f32>>>,
     /// The flat had a dark taken off before it was normalised (a flat dark: taken at the flat's own exposure).
     pub flat_dark_applied: bool,
+    /// 1 / flat for a mosaic (each of the four photosite positions of the 2x2 block normalised to its own mean), made the first time a
+    /// colour recording needs it and shared by every clone (the recorder's catalog keeps one calibration for a whole folder of bursts).
+    #[doc(hidden)]
+    pub cfa_inv: Arc<OnceLock<Arc<Vec<f32>>>>,
+    /// `inv_flat` is the mosaic one: `apply` multiplies by it (and `flat` is only there to say a flat is applied).
+    #[doc(hidden)]
+    pub inv_only: bool,
 }
 
 /// The mean image of a library entry: its saved master when there is one (`path` is the master FITS, or the raw recording whose master
@@ -69,7 +76,7 @@ impl Calibration {
             *v = ((*v as f64 / mean) as f32).max(0.1);
         }
         let inv_flat = Some(Arc::new(f.iter().map(|v| 1.0 / v).collect()));
-        Ok(Calibration { width: w, height: h, dark: None, flat: Some(Arc::new(f)), inv_flat, flat_dark_applied: true })
+        Ok(Calibration { width: w, height: h, dark: None, flat: Some(Arc::new(f)), inv_flat, flat_dark_applied: true, ..Default::default() })
     }
 
     /// `dark` and `flat` are raw recordings (SER) of dark frames (cap on) and of a flat field. The flat has the dark taken off
@@ -105,6 +112,20 @@ impl Calibration {
         Ok(c)
     }
 
+    /// The calibration for a colour (mosaic) recording. The dark is the same (it is a mosaic of the same pattern, subtracted pixel by pixel
+    /// in the Bayer domain, before anything is debayered); the flat is divided out of the mosaic with each of the four photosite
+    /// positions normalised to its own mean, so a flat never shifts the balance of red, green and blue. A mono calibration is
+    /// returned as it is.
+    pub fn for_mosaic(&self) -> Calibration {
+        let mut c = self.clone();
+        if let Some(flat) = self.flat.as_ref().filter(|f| f.len() == self.width * self.height && self.width % 2 == 0 && self.height % 2 == 0) {
+            let inv = self.cfa_inv.get_or_init(|| Arc::new(crate::colour::cfa_inverse_flat(flat, self.width, self.height)));
+            c.inv_flat = Some(inv.clone());
+            c.inv_only = true;
+        }
+        c
+    }
+
     /// Calibrate and bin a raw frame by `n` in one pass; for n = 2 (what ranking and alignment use) it is a vectorised kernel that
     /// never builds the full-size float frame.
     pub fn bin_calibrated(&self, raw: &[u16], w: usize, h: usize, n: usize) -> crate::image::Img {
@@ -124,7 +145,13 @@ impl Calibration {
                 *o = (*o - d).max(0.0);
             }
         }
-        if let Some(f) = &self.flat {
+        if self.inv_only {
+            if let Some(f) = &self.inv_flat {
+                for (o, f) in out.iter_mut().zip(f.iter()) {
+                    *o *= f;
+                }
+            }
+        } else if let Some(f) = &self.flat {
             for (o, f) in out.iter_mut().zip(f.iter()) {
                 *o /= f;
             }
@@ -201,7 +228,7 @@ fn matches(dark: Settings, rec: Settings) -> bool {
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock};
+use std::sync::Mutex;
 
 type DarkCache = Mutex<HashMap<PathBuf, Arc<Vec<f32>>>>;
 type FlatCache = Mutex<HashMap<(PathBuf, Option<PathBuf>), Calibration>>;

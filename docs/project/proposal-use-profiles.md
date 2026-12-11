@@ -36,7 +36,7 @@ Go to Moon (Aim tab, needs a saved site and a synchronised clock) slews and swit
 
 - Camera tab: pick the camera; **Colour** (if it is a colour model) set to **Manual** or **Off**; lower the exposure until the histogram stops at about 80 %. Ignore the red "No Sun found" chip.
 - Track tab: leave tracking **off**, or use **Feature** on a crater. "Disc edge" and "Full disc" are built on a Sun-sized detector and a solar expected radius (section 4) and will do something plausible only near full Moon.
-- Record: **Sequence**; keep **After each burst** on **Keep the video**. The stacker rejects a colour mosaic (`stack.rs:177-178`: "colour (mosaic) recordings are not supported yet"), so Stack only would fall back to video with a notice. Leave **Prominence view** off. Leave **automatic meridian flip** off (it would flip at the Sun's meridian time).
+- Record: **Sequence**; keep **After each burst** on **Keep the video**. (When this was written the stacker rejected a colour mosaic and Stack only fell back to video with a notice; since [ADR 0041](../adr/0041-stack-colour-recordings-as-three-planes.md) it stacks colour.) Leave **Prominence view** off. Leave **automatic meridian flip** off (it would flip at the Sun's meridian time).
 - Stack in AutoStakkert, PIPP or Siril; the SER is the raw RGGB mosaic with the pattern in the header, which is what they expect (`docs/reference/capture-formats.md:70`).
 
 ## 3. The colour question: what the live view does today

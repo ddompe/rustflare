@@ -185,10 +185,18 @@ pub async fn stack_thumb(State(st): State<AppState>, UrlPath(rel): UrlPath<Strin
     let made = tokio::task::spawn_blocking(move || -> Result<PathBuf, String> {
         let newer = |a: &Path, b: &Path| matches!((std::fs::metadata(a).and_then(|m| m.modified()), std::fs::metadata(b).and_then(|m| m.modified())), (Ok(x), Ok(y)) if x >= y);
         if !(thumb.exists() && newer(&thumb, &fits)) {
-            let (w, h, px) = rustflare_stack::fits::preview(&fits, 640)?;
+            // a colour stack (three planes, ADR 0041) gets a colour picture, white balanced for the picture only
+            let colour = rustflare_stack::fits::read_cards(&fits)?.iter().any(|(k, v)| k == "NAXIS3" && v == "3");
             std::fs::create_dir_all(thumb.parent().unwrap()).map_err(|e| e.to_string())?;
             let tmp = thumb.with_extension("png.tmp");
-            rustflare_capture::write_png(&tmp, &Frame::new(w as u32, h as u32, PixelFormat::Mono8, px)).map_err(|e| e.to_string())?;
+            if colour {
+                let (w, h, rgb) = rustflare_stack::fits::preview_rgb(&fits, 640)?;
+                let img = rustflare_capture::debayer::Rgb16 { width: w as u32, height: h as u32, data: rgb.iter().map(|&b| b as u16 * 257).collect() };
+                rustflare_capture::write_png_rgb(&tmp, &img).map_err(|e| e.to_string())?;
+            } else {
+                let (w, h, px) = rustflare_stack::fits::preview(&fits, 640)?;
+                rustflare_capture::write_png(&tmp, &Frame::new(w as u32, h as u32, PixelFormat::Mono8, px)).map_err(|e| e.to_string())?;
+            }
             std::fs::rename(&tmp, &thumb).map_err(|e| e.to_string())?;
         }
         Ok(thumb)

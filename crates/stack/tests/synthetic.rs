@@ -328,7 +328,7 @@ fn a_stack_from_memory_or_from_the_ring_is_the_same_computation_as_from_the_file
     let cal = Calibration::default();
     let o = Options { threads: 1, ..Options::default() }; // one thread: the order of the float sums is then fixed
     let from_file = stack_ser(&path, &o, &cal).unwrap();
-    let from_mem = stack_frames(&MemFrames { width: W, height: H, frames: frames.clone(), first_timestamp: None }, &o, &cal).unwrap();
+    let from_mem = stack_frames(&MemFrames { width: W, height: H, frames: frames.clone(), first_timestamp: None, bayer: None }, &o, &cal).unwrap();
     let (ring, _fd) = to_ring(&frames, 64);
     let consumer = ring.attach_consumer("stacker", false, false).unwrap();
     let from_ring = stack_frames(&RingFrames::new(consumer, 1, frames.len()).unwrap(), &o, &cal).unwrap();
