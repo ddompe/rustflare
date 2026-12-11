@@ -29,7 +29,7 @@ function mountRows(live: MountLive = {}, cat: MountCatalog | null | undefined): 
     title: cat?.model ? `${cat.vendor ? cat.vendor + ' ' : ''}${cat.model}` : live.model || 'Mount',
     facts,
     unit: [['Model', live.model], ['Port', portLabel(live.port)], ['Sky tracking', live.tracking === undefined ? undefined : live.tracking ? 'on' : 'off']],
-    spec: cat ? [['Maker', cat.vendor], ['Model', cat.model], ['Payload', has(cat.payload_kg) ? `${cat.payload_kg} kg` : undefined], ['Weight', has(cat.weight_kg) ? `${cat.weight_kg} kg` : undefined], ['Modes', list(cat.modes)], ['Guide rates', list(cat.guide_rates)], ['Tracking rates', list(cat.tracking_rates)], ['Power', cat.power], ['Ports', list(cat.ports)]] : [],
+    spec: cat ? [['Maker', cat.vendor], ['Model', cat.model], ['Payload', has(cat.payload_kg) ? `${cat.payload_kg} kg${has(cat.payload_with_counterweight_kg) ? ` (${cat.payload_with_counterweight_kg} kg with a counterweight)` : ''}` : undefined], ['Weight', has(cat.weight_kg) ? `${cat.weight_kg} kg` : undefined], ['Modes', list(cat.modes)], ['Guide rates', list(cat.guide_rates)], ['Tracking rates', list(cat.tracking_rates)], ['Power', cat.power], ['Ports', list(cat.ports)]] : [],
   }
 }
 
