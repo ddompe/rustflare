@@ -25,32 +25,14 @@ Then open `http://localhost:8080/` on the computer itself, or `http://<its name>
 
 ### The dependencies, by apt
 
-The package installs what it needs: `libusb-1.0-0`, `python3`, `curl`, `ca-certificates`. What you may want to add:
+The package installs what it needs: `libusb-1.0-0`, `libudev1`, `libstdc++6`, `python3`, `curl`, `ca-certificates`. **The camera libraries are part of the package**: ZWO's (cameras, EFW filter wheel, EAF focuser) are in `/opt/rustflare/lib/`, a private folder that is not in the system library path, and Player One's is next to the program. You install nothing for them, and a `libasi` from your distribution is not used (it is older: version 1.27 of December 2022 does not know the ASI462MM, which the bundled 1.42 does). What you may want to add:
 
 ```sh
 sudo apt install avahi-daemon        # the <name>.local address (recommended by the package)
 sudo apt install bluez               # a Bluetooth mount (the ZWO AM3 over Bluetooth)
-sudo apt install libasi              # ZWO cameras and the ZWO EAF focuser: see the next paragraph
 ```
 
-**`libasi` is not in the default sources of Debian or Ubuntu.** It is in Debian's **non-free** section and Ubuntu's **multiverse** (Ubuntu 24.04 has version 1.27). Enable the section first, then `sudo apt update && sudo apt install libasi`, and restart the app (`sudo systemctl restart rustflare`):
-
-```sh
-# Ubuntu
-sudo apt install software-properties-common   # gives the command add-apt-repository (a minimal install lacks it: "command not found")
-sudo add-apt-repository multiverse
-sudo apt update && sudo apt install libasi
-
-# Debian 12 (sources.list): append non-free to every deb line that lacks it
-sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sources.list
-sudo apt update && sudo apt install libasi
-
-# Debian 13 (deb822: /etc/apt/sources.list.d/debian.sources)
-sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources
-sudo apt update && sudo apt install libasi
-```
-
-The package prints these same steps when it is installed without `libasi`, the app's log and the camera self-test (`More > Send diagnostics`) repeat them when a ZWO camera is plugged in and the library is missing. Raspberry Pi OS has it enabled already. Without it a ZWO camera is not listed. Player One cameras need nothing: their library is part of the package.
+Only if the app says *the ZWO SDK is not installed* (a developer build without the bundled files, or a computer that is neither arm64 nor amd64) install `libasi` yourself (Debian *non-free*, Ubuntu *multiverse*; Raspberry Pi OS has it enabled): `sudo apt install libasi`, then `sudo systemctl restart rustflare`. To try another ZWO library on purpose, set `RUSTFLARE_ASI_LIB` (`RUSTFLARE_EFW_LIB`, `RUSTFLARE_EAF_LIB`) to its full path in `/etc/default/rustflare`: that is looked at before the bundled copy. The log and the camera self-test (`More > Send diagnostics`) say which file was loaded and its version (*ZWO SDK 1.42 loaded from /opt/rustflare/lib/libASICamera2.so (bundled with RustFlare)*). ToupTek's library (`libtoupcam`) is not part of the package (ToupTek's SDK has no licence text that lets us pass it on): see [the ToupTek note](../reference/hardware.md#touptek-cameras-beta).
 
 ## What is different from a Pi
 

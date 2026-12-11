@@ -6,7 +6,7 @@ anything that comes and goes is a chip or an overlay). Issue #31.
 
 ## What the hardware does (read on the real EAF, firmware 3.3.8, on the ASI533MC Pro's USB hub)
 
-- It is a **HID device** (USB 03c3:1f10, shown by `lsusb` as "ZWO EFF") that ZWO's library `libEAFFocuser.so` (the `libasi` package) reads through
+- It is a **HID device** (USB 03c3:1f10, shown by `lsusb` as "ZWO EFF") that ZWO's library `libEAFFocuser.so` (shipped in the package, ADR 0043) reads through
   `/dev/hidraw*`. Only root can open that node by default, so the package installs a udev rule (`packaging/99-rustflare.rules`) and `postinst`
   triggers it. Without it the focuser is found but `EAFOpen` answers 4 and every later call 9.
 - The library needs `libudev` without declaring it: the driver loads `libudev.so.1` first, globally.

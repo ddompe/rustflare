@@ -10,7 +10,7 @@ use rustflare_core::{Error, Focuser, FocuserDriver, FocuserInfo, FocuserSettings
 use std::os::raw::{c_char, c_float, c_int, c_uchar};
 use std::sync::{Arc, Mutex};
 
-const INSTALL_HINT: &str = "ZWO's EAF library (libEAFFocuser.so) was not found: install the libasi package, or set RUSTFLARE_EAF_LIB to its path";
+const INSTALL_HINT: &str = "ZWO's EAF library (libEAFFocuser.so) was not found: the copy that ships with RustFlare (/opt/rustflare/lib) is missing, so this build has none for this computer (a developer build, or an architecture ZWO's SDK does not cover). Install the libasi package or set RUSTFLARE_EAF_LIB to the library's path";
 
 #[repr(C)]
 struct EafInfo {
@@ -84,15 +84,16 @@ impl Sdk {
             #[cfg(not(unix))]
             { let _ = n; None }
         });
-        let mut names: Vec<String> = Vec::new();
-        if let Ok(p) = std::env::var("RUSTFLARE_EAF_LIB") { names.push(p); }
-        for n in ["libEAFFocuser.so", "libEAFFocuser.so.1", "libEAFFocuser.dylib"] { names.push(n.into()); }
+        let names = candidate_names(std::env::var("RUSTFLARE_EAF_LIB").ok(), &rustflare_core::vendorlib::bundled_dirs());
         let mut last = String::new();
         for n in &names {
             // SAFETY: loading a vendor shared library runs its initialisers; that is the point.
             match unsafe { Library::new(n) } {
-                Ok(l) => return Self::bind(l, udev),
-                Err(e) => last = e.to_string(),
+                Ok(l) => {
+                    log::info!("ZWO EAF library loaded from {n}{}", rustflare_core::vendorlib::origin_note(n));
+                    return Self::bind(l, udev);
+                }
+                Err(e) => last = format!("{n}: {e}"),
             }
         }
         Err(format!("{INSTALL_HINT} ({last})"))
@@ -135,6 +136,11 @@ impl Sdk {
     fn check(&self, what: &str, code: c_int) -> Result<()> {
         if code == 0 { Ok(()) } else { Err(Error::Focuser(format!("{what}: {} (code {code})", why(code)))) }
     }
+}
+
+/// The library names to try: the override, the copy that ships with RustFlare, then the system's.
+fn candidate_names(over: Option<String>, dirs: &[std::path::PathBuf]) -> Vec<String> {
+    rustflare_core::vendorlib::candidates(over, dirs, &["libEAFFocuser.so"], &["libEAFFocuser.so", "libEAFFocuser.so.1", "libEAFFocuser.dylib"])
 }
 
 fn sdk() -> Result<Arc<Sdk>> {
@@ -272,5 +278,24 @@ impl Focuser for Eaf {
         if self.state()?.moving { return Err(Error::Focuser("it is moving: stop it first".into())); }
         let r = self.call(|s, id| unsafe { (s.reset_position)(id, position as c_int) });
         self.sdk.check("EAFResetPostion", r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_search_order_is_override_then_bundled_then_system() {
+        let d = std::env::temp_dir().join(format!("rf-eaf-bundled-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("libEAFFocuser.so"), b"x").unwrap();
+        let c = candidate_names(Some("/x/over.so".into()), &[d.clone()]);
+        assert_eq!(c[0], "/x/over.so");
+        assert_eq!(c[1], d.join("libEAFFocuser.so").to_string_lossy());
+        assert_eq!(c[2], "libEAFFocuser.so");
+        // no bundled file: override, then the system names
+        assert_eq!(candidate_names(None, &[std::path::PathBuf::from("/nonexistent")])[0], "libEAFFocuser.so");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

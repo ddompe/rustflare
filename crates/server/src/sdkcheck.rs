@@ -1,6 +1,6 @@
 //! A camera that is plugged in but cannot be used because its vendor library is not installed: said in the status (so in the status bar), not only in a log.
 //!
-//! The libraries are loaded at run time (ADR 0014), so a machine without `libasi` simply lists no ZWO camera, and a person with a camera on the bus
+//! The libraries are loaded at run time (ADR 0014) and ship with the package in /opt/rustflare/lib (ADR 0043), so a build or machine without them (a developer build, an unsupported architecture) simply lists no ZWO camera, and a person with a camera on the bus
 //! has no way to know why. A small thread looks at the USB bus every few seconds (Linux: the files under /sys, no `lsusb`, no SDK) and, for a
 //! device of a vendor whose library is missing, publishes what is wrong and how to fix it. Nothing here opens a camera.
 
@@ -54,11 +54,11 @@ pub enum SdkState {
     Failed(String),
 }
 
-const STEPS: &str = "Install the package libasi, which is in a section of the archive that is off by default (Ubuntu: multiverse, Debian: non-free), then restart the app. \
+const STEPS: &str = "RustFlare's package ships ZWO's libraries in /opt/rustflare/lib, so this build has none for this computer or they were removed: reinstall the package (sudo apt install --reinstall rustflare) from the project's releases, or, for a developer build, install the package libasi, which is in a section of the archive that is off by default (Ubuntu: multiverse, Debian: non-free). \
 Ubuntu: sudo apt install software-properties-common && sudo add-apt-repository multiverse && sudo apt update && sudo apt install libasi. \
 Debian 12: sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sources.list && sudo apt update && sudo apt install libasi. \
 Debian 13: sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources && sudo apt update && sudo apt install libasi. \
-Then: sudo systemctl restart rustflare. (An old copy of the SDK put in /usr/lib by hand can be too old for a recent camera: remove it first.)";
+Or set RUSTFLARE_ASI_LIB (RUSTFLARE_EFW_LIB) to ZWO's library. Then: sudo systemctl restart rustflare. (An old copy of the SDK put in /usr/lib by hand is not used first any more, but a copy named by RUSTFLARE_ASI_LIB is: unset it if it is too old for a recent camera.)";
 
 /// A ZWO device that is a filter wheel (the EFW lists itself as "EFW" or "ZWO EFW"; the product string is the only thing read, as for cameras).
 /// Not confirmed on a real EFW; if the string differs the wheel is counted with the cameras, as before.
@@ -78,7 +78,7 @@ pub fn problems(devices: &[UsbDevice], zwo: &SdkState, efw: &SdkState) -> Vec<Sd
         let (kind, text, detail) = if missing {
             ("missing", format!("{what} is plugged in, but the ZWO SDK is not installed"), format!("{what} is on the USB bus, but the ZWO camera library (libASICamera2) was not found, so the camera cannot be listed or used. {STEPS}"))
         } else {
-            ("cannot_load", format!("{what} is plugged in, but the ZWO SDK would not load"), format!("{what} is on the USB bus, but the ZWO camera library (libASICamera2) could not be loaded: {why}. A library for another architecture, a missing dependency or an SDK too old for the app or the camera are the usual reasons: install the current one. {STEPS}"))
+            ("cannot_load", format!("{what} is plugged in, but the ZWO SDK would not load"), format!("{what} is on the USB bus, but the ZWO camera library (libASICamera2) could not be loaded: {why}. A library for another architecture, a missing dependency (libusb-1.0-0, libstdc++6) or a copy named by RUSTFLARE_ASI_LIB that is too old for the app or the camera are the usual reasons. {STEPS}"))
         };
         out.push(SdkProblem { driver: "asi".into(), vendor: "ZWO".into(), product, kind: kind.into(), text, detail });
     }
@@ -158,7 +158,7 @@ mod tests {
         let p = problems(&[dev(0x1d6b, "xHCI Host Controller"), dev(ZWO, "ASI715MC")], &missing, &SdkState::Loaded);
         assert_eq!(p.len(), 1);
         assert_eq!((p[0].driver.as_str(), p[0].kind.as_str(), p[0].product.as_str()), ("asi", "missing", "ASI715MC"));
-        assert!(p[0].text.contains("ASI715MC") && p[0].detail.contains("multiverse") && p[0].detail.contains("non-free") && p[0].detail.contains("systemctl restart"), "{:?}", p[0]);
+        assert!(p[0].text.contains("ASI715MC") && p[0].detail.contains("/opt/rustflare/lib") && p[0].detail.contains("multiverse") && p[0].detail.contains("non-free") && p[0].detail.contains("systemctl restart"), "{:?}", p[0]);
         // no ZWO device: a machine without a ZWO camera is not told about a library it does not need
         assert!(problems(&[dev(0x1d6b, "hub")], &missing, &SdkState::Loaded).is_empty());
         // the library loaded: nothing to say
