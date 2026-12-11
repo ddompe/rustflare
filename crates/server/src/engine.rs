@@ -1096,7 +1096,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         focuser: None,
         wheel_drivers: rustflare_filterwheel::drivers(),
         wheel: None,
-        wheel_settings: wheel::wheel_settings(&storage),
+        wheel_settings: wheel::WheelSettings::default(), // loaded per wheel when it opens
         last_wheel_poll: Instant::now(),
         last_wheel_try: Instant::now(),
         cover_drivers: rustflare_cover::drivers(),
@@ -8685,6 +8685,57 @@ mod sequence_resume_tests {
     async fn open_wheel_named(h: &Handle) {
         h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "0".into() }).await.unwrap();
         h.call(Command::FilterWheelSettings { names: Some(vec!["L".into(), "Ha".into(), "OIII".into(), "SII".into(), "R".into()]), slots: None }).await.unwrap();
+    }
+
+    async fn wheel_status(h: &Handle) -> crate::status::FilterWheelStatus { h.status.borrow().filter_wheel.clone().unwrap() }
+
+    fn saved_wheels(dir: &std::path::Path) -> Value { crate::config::read(&dir.join("cfg.json")).get("filter_wheel").cloned().unwrap() }
+
+    #[tokio::test]
+    async fn two_wheels_keep_their_own_names_and_slot_counts_and_a_wheel_gets_them_back() {
+        let (h, dir) = engine_in("wheel-two", |_| {});
+        let names = |v: &[&str]| Some(v.iter().map(|x| x.to_string()).collect::<Vec<_>>());
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "0".into() }).await.unwrap();
+        assert_eq!(wheel_status(&h).await.identity.as_deref(), Some("simulator-0"));
+        h.call(Command::FilterWheelSettings { names: names(&["L", "R", "G", "B", "Ha"]), slots: Some(7) }).await.unwrap();
+        // a second wheel starts with nothing: not the first one's names, not its slot count
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "1".into() }).await.unwrap();
+        let w = wheel_status(&h).await;
+        assert_eq!((w.identity.as_deref(), w.slots, w.filters[0].as_str()), (Some("simulator-1"), 5, "Slot 1"));
+        h.call(Command::FilterWheelSettings { names: names(&["Lum", "Red"]), slots: None }).await.unwrap();
+        // back to the first: its own names and its 7 slots
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "0".into() }).await.unwrap();
+        let w = wheel_status(&h).await;
+        assert_eq!((w.slots, w.filters[..5].join(",")), (7, "L,R,G,B,Ha".to_string()));
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "1".into() }).await.unwrap();
+        let w = wheel_status(&h).await;
+        assert_eq!((w.slots, w.filters[..2].join(",")), (5, "Lum,Red".to_string()));
+        // closed and opened again, and after a restart of the app: still there
+        h.call(Command::CloseFilterWheel).await.unwrap();
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "1".into() }).await.unwrap();
+        assert_eq!(wheel_status(&h).await.filters[0], "Lum");
+        let saved = saved_wheels(&dir);
+        assert_eq!(saved["simulator-0"]["names"][0], "L");
+        assert_eq!(saved["simulator-0"]["slots"], 7);
+        assert_eq!(saved["simulator-1"]["names"][1], "Red");
+        assert!(saved.get("names").is_none(), "the new layout is a map by wheel");
+    }
+
+    #[tokio::test]
+    async fn the_names_saved_in_the_old_layout_go_to_the_first_wheel_opened_and_are_saved_in_the_new_layout() {
+        let (h, dir) = engine_in("wheel-migrate", |d| {
+            crate::config::set(&d.join("cfg.json"), "filter_wheel", json!({ "names": ["L", "Ha", "OIII"], "slots": 7 })).unwrap();
+        });
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "0".into() }).await.unwrap();
+        let w = wheel_status(&h).await;
+        assert_eq!((w.slots, w.filters[..3].join(",")), (7, "L,Ha,OIII".to_string()));
+        let saved = saved_wheels(&dir);
+        assert_eq!(saved["simulator-0"]["names"][1], "Ha", "migrated at once: {saved}");
+        assert!(saved.get("names").is_none() && saved.get("slots").is_none());
+        // a wheel opened after that does not get them
+        h.call(Command::OpenFilterWheel { driver: "simulator".into(), id: "1".into() }).await.unwrap();
+        let w = wheel_status(&h).await;
+        assert_eq!((w.slots, w.filters[0].as_str()), (5, "Slot 1"));
     }
 
     fn lane(name: &str, filter: Option<&str>) -> LaneSpec {

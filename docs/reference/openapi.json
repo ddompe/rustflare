@@ -1136,6 +1136,13 @@
           "id": {
             "type": "string"
           },
+          "identity": {
+            "description": "The wheel's own serial number (what its filter names are saved under); `None` when it has none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "moving": {
             "type": "boolean"
           },

@@ -17,6 +17,10 @@ pub struct FilterWheelInfo {
 pub trait FilterWheel: Send {
     /// The model ("ToupTek EFW"): what it is called on the screen and in the logs.
     fn name(&self) -> String;
+    /// What tells THIS wheel from another one and stays the same when it is unplugged, plugged into another port or its USB index changes (the
+    /// serial number the maker put in it); `None` when the wheel has none. The filter names the owner chose are kept under it. A wheel
+    /// without one falls back to the key `driver/id/name` (`engine/wheel.rs`, ADR 0043).
+    fn identity(&self) -> Option<String> { None }
     /// How many slots it has.
     fn slots(&self) -> u32;
     /// The slot counts the wheel can be told it has (a ToupTek EFW is sold with 5, 7 or 8); empty when it knows by itself.

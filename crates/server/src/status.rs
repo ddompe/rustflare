@@ -431,6 +431,8 @@ pub struct FilterWheelStatus {
     pub driver: String,
     pub id: String,
     pub name: String,
+    /// The wheel's own serial number (what its filter names are saved under); `None` when it has none.
+    pub identity: Option<String>,
     pub slots: u32,
     /// The slot counts it can be set to (empty: it knows by itself).
     pub slot_choices: Vec<u32>,

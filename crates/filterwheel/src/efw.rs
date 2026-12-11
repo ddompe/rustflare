@@ -31,6 +31,8 @@ type FnId = unsafe extern "C" fn(c_int) -> c_int;
 type FnInfo = unsafe extern "C" fn(c_int, *mut EfwInfo) -> c_int;
 type FnGetInt = unsafe extern "C" fn(c_int, *mut c_int) -> c_int;
 type FnSetInt = unsafe extern "C" fn(c_int, c_int) -> c_int;
+/// `EFWGetSerialNumber(int ID, EFW_SN *pSN)`: `EFW_SN` is 8 bytes.
+type FnSerial = unsafe extern "C" fn(c_int, *mut [u8; 8]) -> c_int;
 type FnGetBool = unsafe extern "C" fn(c_int, *mut bool) -> c_int;
 
 /// The functions of the library that are used (the table the tests replace).
@@ -44,6 +46,8 @@ struct Api {
     position: FnGetInt,
     set_position: FnSetInt,
     direction: FnGetBool,
+    /// Missing from old libraries, so optional.
+    serial: Option<FnSerial>,
 }
 
 struct Sdk {
@@ -151,8 +155,20 @@ impl Sdk {
             position: sym!("EFWGetPosition", FnGetInt),
             set_position: sym!("EFWSetPosition", FnSetInt),
             direction: sym!("EFWGetDirection", FnGetBool),
+            // SAFETY: the signature matches EFW_filter.h.
+            serial: unsafe { lib.get::<FnSerial>(b"EFWGetSerialNumber\0") }.ok().map(|f| *f),
         };
         Ok(Sdk { api, _lib: Some(lib), _udev: udev, lock: Mutex::new(()) })
+    }
+
+    /// The wheel's serial number as hex, `None` when the library or the firmware has none (the call fails, or it reads all zeros or all 0xff).
+    /// A wheel without one has no identity (the engine then falls back to `driver/id/name`).
+    fn serial(&self, id: c_int) -> Option<String> {
+        let f = self.api.serial?;
+        let _g = self.lock.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sn = [0u8; 8];
+        let code = guard(|| Ok(unsafe { f(id, &mut sn) })).ok()?;
+        serial_hex(code, &sn)
     }
 
     /// Every wheel the library lists: (id, name, slots).
@@ -185,6 +201,11 @@ fn sdk() -> std::result::Result<Arc<Sdk>, String> {
 
 /// Why the library cannot be used, or `None` when it loads (the bus check in the server asks every few seconds).
 pub fn sdk_error() -> Option<String> { sdk().err() }
+
+fn serial_hex(code: c_int, sn: &[u8; 8]) -> Option<String> {
+    if code != 0 || sn.iter().all(|b| *b == 0) || sn.iter().all(|b| *b == 0xff) { return None; }
+    Some(sn.iter().map(|b| format!("{b:02x}")).collect())
+}
 
 fn name_of(raw: &[c_char; 64]) -> String {
     let bytes: Vec<u8> = raw.iter().take_while(|c| **c != 0).map(|c| *c as u8).collect();
@@ -235,6 +256,7 @@ pub struct Efw {
     id: c_int,
     name: String,
     slots: u32,
+    serial: Option<String>,
 }
 
 fn open_wheel(sdk: Arc<Sdk>, id: &str) -> Result<Efw> {
@@ -260,7 +282,9 @@ fn open_wheel(sdk: Arc<Sdk>, id: &str) -> Result<Efw> {
             None => log::info!("ZWO filter wheel {id}: {slots} slots, direction not readable"),
         }
     }
-    Ok(Efw { sdk, id: n, name: display_name(&raw), slots })
+    let serial = sdk.serial(n);
+    log::info!("ZWO filter wheel {id}: serial {}", serial.as_deref().unwrap_or("not readable"));
+    Ok(Efw { sdk, id: n, name: display_name(&raw), slots, serial })
 }
 
 impl Drop for Efw {
@@ -272,6 +296,7 @@ impl Drop for Efw {
 
 impl FilterWheel for Efw {
     fn name(&self) -> String { self.name.clone() }
+    fn identity(&self) -> Option<String> { self.serial.as_ref().map(|s| format!("efw-{s}")) }
     fn slots(&self) -> u32 { self.slots }
 
     fn position(&mut self) -> Result<Option<u32>> {
@@ -312,6 +337,8 @@ mod tests {
         removed: bool,
         opened: Vec<c_int>,
         closed: Vec<c_int>,
+        /// serial number answered (`None`: the call fails "not supported")
+        serial: Option<[u8; 8]>,
     }
     static FAKE: Mutex<Option<Fake>> = Mutex::new(None);
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -360,10 +387,13 @@ mod tests {
             0
         })
     }
+    unsafe extern "C" fn f_serial(_id: c_int, sn: *mut [u8; 8]) -> c_int {
+        with(|f| match f.serial { Some(s) => { *sn = s; 0 } None => 8 })
+    }
     unsafe extern "C" fn f_dir(_id: c_int, b: *mut bool) -> c_int { *b = true; 0 }
 
     fn fake_sdk() -> Arc<Sdk> {
-        let api = Api { num: f_num, get_id: f_id, open: f_open, close: f_close, info: f_info, position: f_position, set_position: f_set, direction: f_dir };
+        let api = Api { num: f_num, get_id: f_id, open: f_open, close: f_close, info: f_info, position: f_position, set_position: f_set, direction: f_dir, serial: Some(f_serial) };
         Arc::new(Sdk { api, _lib: None, _udev: None, lock: Mutex::new(()) })
     }
 
@@ -403,6 +433,23 @@ mod tests {
             assert_eq!(f.opened, vec![3]);
             assert_eq!(f.closed, vec![3]);
         });
+    }
+
+    #[test]
+    fn the_identity_is_the_serial_as_hex_and_none_when_the_call_fails_or_reads_nothing() {
+        let (_g, s) = setup(Fake { wheels: vec![(0, "EFW", 5)], serial: Some([0x12, 0xab, 0, 0, 0, 0, 0x01, 0xff]), ..Default::default() });
+        assert_eq!(open_wheel(s.clone(), "0").unwrap().identity().as_deref(), Some("efw-12ab0000000001ff"));
+        with(|f| f.serial = None);
+        assert_eq!(open_wheel(s.clone(), "0").unwrap().identity(), None, "the call fails: no identity, the engine falls back");
+        with(|f| f.serial = Some([0; 8]));
+        assert_eq!(open_wheel(s.clone(), "0").unwrap().identity(), None, "all zeros");
+        with(|f| f.serial = Some([0xff; 8]));
+        assert_eq!(open_wheel(s, "0").unwrap().identity(), None, "all ff");
+        // a library without the symbol
+        let mut api = fake_sdk().api;
+        api.serial = None;
+        let sdk = Arc::new(Sdk { api, _lib: None, _udev: None, lock: Mutex::new(()) });
+        assert_eq!(sdk.serial(0), None);
     }
 
     #[test]
