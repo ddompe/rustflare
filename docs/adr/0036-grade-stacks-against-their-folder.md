@@ -27,3 +27,7 @@ A palm tree threw shadows into the recordings. The stacker ranks the frames of a
 ## Consequences
 
 Stacks can be sorted and the poor ones picked for the usual Delete. A folder with fewer than three stacks of one kind is not graded. The thresholds are guesses from the owner's numbers (70 % of the median, a few near 0) and are untested on real stacks: look at the first real folder and move the constants. Measuring 600 old stacks reads 600 files of 11 MB once.
+
+## Amendment 2026-12-10: the sharpness is measured after a blur (method 2)
+
+On the day's 541 stacks, 102 graded `soft`, 46 of them in a row early in the morning, yet the owner could not tell them from the good ones. Two real stacks (one `soft` at 6 % of the folder's median, one `good`) had a raw Laplacian variance twenty times apart, but after a Gaussian blur of 1 px the ratio was 0.55, after 2 px 1.2, and a band-pass (DoG 2 to 6, 4 to 12, 8 to 24 px) was within 10 %: the raw Laplacian measured pixel-scale content (noise, the fixed pattern a flat or a dark leaves), not the detail the eye judges. `sharp` is now the Laplacian variance of the picture blurred about sigma 2 px (a 5x5 box twice), `STKSHVER = 2` marks the method and a stack with another version (or none) reads as not measured, so **Measure** redoes it. Re-measured, 15 old-`soft` and 15 `good` stacks of that day overlap completely (1.0 to 2.7e-6 and 0.9 to 3.0e-6). The 0.5 threshold is unchanged and still a guess; the synthetic tests now use texture a few pixels wide, not white noise.
