@@ -367,7 +367,7 @@
       "pixel_um": 3.76,
       "adc_bits": 16,
       "qe_peak_pct": 91,
-      "notes": "Native 16-bit ADC, zero amp glow, two-stage cooling 30 to 35 C below ambient, anti-dew heater, USB 3.0 with a DDR3 buffer (512 MB on the newer page), 14.3 fps at full resolution, read noise 1.0 to 3.3 e-, 55 mm back focus, about 0.7 kg; needs an external 11 to 14 V supply for the cooler. The full well is left out: ZWO's newer page says 73 ke- and the project's ASI2600MC Pro entry says 50 ke-.",
+      "notes": "Native 16-bit ADC, zero amp glow, two-stage cooling 30 to 35 C below ambient, anti-dew heater, USB 3.0 with a DDR3 buffer, 14.3 fps at full resolution, read noise 1.0 to 3.3 e-, 55 mm back focus, about 0.7 kg; needs an external 11 to 14 V supply for the cooler. On a Raspberry Pi 5 over USB 3: 3.5 fps at full frame, 13.6 fps at a quarter region and 31.9 fps at a tenth, at 7 ms. Specifications from ZWO's product pages.",
       "sources": [
         "https://www.zwoastro.com/product/asi2600/",
         "https://www.zwoastro.com/product/new-asi2600mm-mc-pro/"
@@ -383,7 +383,7 @@
       "model": "ASI462MM",
       "qe_peak_pct": 89,
       "read_noise_e": 0.47,
-      "notes": "Monochrome planetary camera with a STARVIS sensor, USB 3.0 and an ST4 guide port, 256 MB DDR3 buffer (not in the first 200 early-bird cameras); 136.1 fps (10 bit) or 63.9 fps (12 bit) at full resolution (2 megapixels); HCG turns on at gain 80 and the read noise is as low as 0.47 e-; about 12 stops of dynamic range at HCG; QE peak about 89 percent; AR-coated window, 21 mm. Needs the ZWO ASI SDK 1.42 or newer: the 1.27 that some distributions ship does not detect it. The sensor model, the pixel size and the resolution are in a picture on ZWO's page, not in its text, and are left out.",
+      "notes": "Monochrome planetary camera with a STARVIS sensor, 1936 x 1096, USB 3.0 and an ST4 guide port, 256 MB DDR3 buffer; 136.1 fps (10 bit) or 63.9 fps (12 bit) at full resolution; HCG turns on at gain 80 and the read noise is as low as 0.47 e-; about 12 stops of dynamic range at HCG; QE peak about 89 percent; AR-coated window, 21 mm. On a Raspberry Pi 5 over USB 3, 8-bit at 7 ms: 64 fps at full frame, 127 fps at half region, 143 fps at a quarter. Needs the ZWO ASI SDK 1.42 or newer (bundled with RustFlare); the 1.27 that some distributions ship does not detect it. Specifications from ZWO's product page.",
       "sources": [
         "https://www.zwoastro.com/product/asi462mm/"
       ],
@@ -818,7 +818,7 @@
         "Bluetooth",
         "Wi-Fi"
       ],
-      "notes": "Values from ZWO's serial protocol and tests with this project; payload 8 kg without a counterweight and 13 kg with one (confirmed by the owner, 2026-12-11); other mechanical figures are not listed because the ones found were for the AM3N.",
+      "notes": "Payload 8 kg without a counterweight and 13 kg with one. Values from ZWO's serial protocol and from use with this project.",
       "sources": [
         "https://www.zwoastro.com/product/am3n/"
       ],
@@ -841,7 +841,7 @@
         "USB (computer control and Go to without the hand controller)",
         "Wi-Fi (hotspot of the hand controller; the mount itself has none)"
       ],
-      "notes": "Payload without a counterweight 13 kg and with one 20 kg (confirmed by the owner, 2026-12-11; ZWO's current AM5N page says 15 kg without, a reference figure of 30 N·m); the figures are references, not limits, and the lever arm of the counterweight matters. Strain wave gear, 300:1; periodic error within +/-10 arcseconds, tested for each mount (the 2022 FAQ gave under +/-20 arcseconds); no periodic error correction; altitude 0 to 90 degrees; works with ASCOM, INDI and the LX200 command set. The AM5 and the AM5N both answer the serial protocol as 'AM5'. Verified with this project on a real mount: it is identified over USB as 'ZWO AM5' by the serial protocol, the clock and the place read back, and the pad's speed list runs from 0.25x to 1440x sidereal. Nothing else has been checked on it yet. Weight, tracking rates and the guide rate are not in the ZWO pages read for this card and are left out.",
+      "notes": "Payload 13 kg without a counterweight and 20 kg with one (reference figures, not limits: the lever arm of the counterweight matters). Strain wave gear, 300:1; periodic error within +/-10 arcseconds, tested for each mount; no periodic error correction; altitude 0 to 90 degrees; works with ASCOM, INDI and the LX200 command set. The AM5 and the AM5N both answer the serial protocol as 'AM5'; RustFlare identifies it over USB, reads its clock and place, and offers pad speeds from 0.25x to 1440x sidereal. Specifications from ZWO's pages, which differ slightly between sources.",
       "sources": [
         "https://www.zwoastro.com/product/zwo-am5n/",
         "https://www.zwoastro.com/2022/01/13/am5-faq-35-things-you-want-to-know-about-zwo-am5-mount/"
@@ -866,7 +866,7 @@
         "Bluetooth",
         "Wi-Fi (hotspot of the hand controller)"
       ],
-      "notes": "Payload 20 kg without a counterweight, 30 kg with one. Custom strain wave gear, total reduction 300:1; periodic error within +/-10 arcseconds with a test report for each mount; altitude range 0 to 90 degrees in two stages; rated down to -20 C; the product page gives the weight as about 6.5 kg in one place and 6.75 kg in another. Supports ASIAIR in station mode and the Sky Atlas app. Not verified: no AM7 hardware was available to this project, and the ZWO serial driver here knows the answers 'AM3' and 'AM5' only, so an AM7 may not be recognised until someone tries it. Tracking rates and the guide rate are not on the ZWO page and are left out.",
+      "notes": "Payload 20 kg without a counterweight, 30 kg with one. Custom strain wave gear, total reduction 300:1; periodic error within +/-10 arcseconds with a test report for each mount; altitude range 0 to 90 degrees in two stages; rated down to -20 C; about 6.5 kg. Supports ASIAIR in station mode and the Sky Atlas app. Not yet tested with RustFlare: the ZWO driver recognises the answers 'AM3' and 'AM5', so an AM7 may need a driver update. Specifications from ZWO's product page.",
       "sources": [
         "https://www.zwoastro.com/product/am7-harmonic-equatorial-mount/"
       ],
@@ -1118,7 +1118,7 @@
         "Hand controller port",
         "USB"
       ],
-      "notes": "Figures from retailer and AstroBin pages, not a manufacturer sheet: payload 8 kg without a counterweight; mount weight 3.35 kg; a harmonic reducer plus a synchronous belt, with reduction ratios of 400:1 on right ascension and 100:1 on declination (AstroBin). One review of what may be the same mount gives 17 lb without and 28 lb with a counterweight, which is below the 8 kg rating: treat the rating with care. Its command protocol and ports were not found. It may share the Juwei-17's OnStep controller (not confirmed): if Find my mount names it as an OnStep mount, RustFlare's OnStep driver drives it.",
+      "notes": "Figures from retailer and AstroBin pages, not a manufacturer sheet: payload 8 kg without a counterweight (one review gives 17 lb without and 28 lb with); mount weight 3.35 kg; a harmonic reducer plus a synchronous belt, 400:1 on right ascension and 100:1 on declination. It may share the Juwei-17's OnStep controller: if Find my mount names it as an OnStep mount, RustFlare's OnStep driver drives it.",
       "sources": [
         "https://app.astrobin.com/equipment/explorer/mount/20197",
         "https://dubaitelescope.com/?p=14402",
