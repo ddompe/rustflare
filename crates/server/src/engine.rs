@@ -214,7 +214,7 @@ pub enum Command {
     SolverDownload { action: String },
     /// Arm or disarm powering the Pi off when a recording finishes by itself (never when it is stopped, and never with the cooler on).
     SetPowerOff { enabled: bool },
-    /// Arm or disarm switching the camera's cooler off (with its gentle warm-up) when a recording finishes by itself.
+    /// Arm or disarm switching the camera's cooler off when a recording finishes by itself.
     SetCoolerOffWhenDone { enabled: bool },
     /// Rehearse an eclipse on the simulated camera: `start` (mode `total` with a totality of `totality_s`, or `partial` with a maximum cover of
     /// `depth_pct`; `speed` times faster than real) or `stop`.
@@ -224,8 +224,8 @@ pub enum Command {
     OpenCamera { driver: String, id: String },
     CloseCamera,
     SetControl { id: String, value: f64 },
-    /// Cooler on/off, target temperature, fan, anti-dew heater. Switching off a cold sensor ramps unless `immediate`.
-    SetCooler { req: rustflare_core::CoolerRequest, immediate: bool },
+    /// Cooler on/off, target temperature, fan, anti-dew heater. Switching off is immediate (ADR 0040).
+    SetCooler { req: rustflare_core::CoolerRequest },
     ConnectMount { driver: String, device: Option<String> },
     DisconnectMount,
     /// `enabled: None` with a rate changes the rate only and leaves tracking as it is (on or off)
@@ -662,12 +662,10 @@ struct PowerOff {
 }
 
 #[derive(Copy, Clone, PartialEq)]
-enum PowerOffPhase { Armed, WaitingCooler, WaitingMount, WaitingStacker, Countdown }
+enum PowerOffPhase { Armed, WaitingMount, WaitingStacker, Countdown }
 
 const POWER_OFF_ARMED_FOR: Duration = Duration::from_secs(24 * 3600);
 const POWER_OFF_MOUNT_WAIT: Duration = Duration::from_secs(10 * 60);
-/// The gentle warm-up of a cold sensor (a degree every 15 s) can take this long before the cooler is off and the Pi may power off.
-const POWER_OFF_COOLER_WAIT: Duration = Duration::from_secs(45 * 60);
 const POWER_OFF_STACKER_WAIT: Duration = Duration::from_secs(3 * 3600);
 /// The countdown before the power-off: 60 s (2 s in tests; `RUSTFLARE_POWER_OFF_COUNTDOWN_S` sets it, for the browser tests).
 fn power_off_countdown() -> Duration {
@@ -751,7 +749,6 @@ pub struct Engine {
     power_off: Option<PowerOff>,
     /// Switching the cooler off when a recording finishes by itself is armed (since when), and its notice is due when the cooler is off.
     cooler_off_armed: Option<Instant>,
-    cooler_off_notify: bool,
     autofocus: Option<AutoFocus>,
     autofocus_result: Option<AutofocusStatus>,
     last_focuser_try: Instant,
@@ -767,6 +764,8 @@ pub struct Engine {
     /// Where the mount said it points, and when it was asked.
     mount_pointing: Option<((f64, f64), Instant)>,
     last_pointing_read: Option<Instant>,
+    /// How long the last position read took (ms): a mount that answers `:GEP#` in tens of milliseconds can be asked every second while the pad moves it.
+    pointing_read_ms: Option<u128>,
     /// What the mount said about its own site and clock, with the Pi's clock when it said it and when (Unix seconds) it was read. Compared with the Pi's saved site at publish time.
     mount_site_time: Option<(rustflare_core::MountSiteTime, f64, i64)>,
     last_site_time_read: Option<Instant>,
@@ -866,6 +865,8 @@ pub struct Engine {
     last_resume_save: Instant,
     /// Power: the sampler's snapshot, the settings, the awake lock and the state of the rules that read the battery and the supply (power.rs).
     power_src: Arc<Mutex<crate::power::Snapshot>>,
+    /// What the bus check says about cameras whose library is missing (the thread of `sdkcheck`).
+    sdk_src: Arc<Mutex<Vec<crate::sdkcheck::SdkProblem>>>,
     power_override: Option<crate::power::Snapshot>,
     power_settings: crate::power::PowerSettings,
     awake: Option<crate::power::AwakeLock>,
@@ -1027,8 +1028,6 @@ pub struct Engine {
     last_preview: Instant,
     last_publish: Instant,
     last_temp: Instant,
-    /// Set while a cold sensor is being warmed before the cooler goes off: when the target was last raised.
-    cooler_warmup: Option<Instant>,
     fps_ema: f64,
     last_frame_at: Option<Instant>,
 }
@@ -1096,7 +1095,6 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         sync_ha_ref: None,
         power_off: None,
         cooler_off_armed: None,
-        cooler_off_notify: false,
         autofocus: None,
         autofocus_result: None,
         last_focuser_try: Instant::now(),
@@ -1109,6 +1107,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_mount_poll: Instant::now(),
         mount_pointing: None,
         last_pointing_read: None,
+        pointing_read_ms: None,
         mount_site_time: None,
         last_site_time_read: None,
         auto_sync_done: false,
@@ -1167,6 +1166,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         resume_after_drop: load_resume(&storage),
         last_resume_save: Instant::now(),
         power_src: if cfg!(test) { Arc::new(Mutex::new(crate::power::Snapshot::default())) } else { crate::power::spawn() },
+        sdk_src: if cfg!(test) { Arc::new(Mutex::new(vec![])) } else { crate::sdkcheck::spawn() },
         power_override: None,
         power_settings: load_power_settings(&storage),
         awake: None,
@@ -1289,7 +1289,6 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         last_preview: Instant::now(),
         last_publish: Instant::now(),
         last_temp: Instant::now(),
-        cooler_warmup: None,
         fps_ema: 0.0,
         last_frame_at: None,
     };
@@ -2855,24 +2854,14 @@ impl Engine {
                 }
                 Ok(json!({}))
             }
-            Command::SetCooler { mut req, immediate } => {
+            Command::SetCooler { req } => {
                 let cam = self.camera.as_mut().ok_or("no camera open")?;
-                let cur = cam.cooler().ok_or("this camera has no cooler")?;
+                cam.cooler().ok_or("this camera has no cooler")?;
                 let temp = cam.temperature_c();
-                let ramp = req.on == Some(false) && !immediate && crate::cooler::needs_ramp(cur.on, temp);
-                if ramp {
-                    // warm the sensor first: the target, the fan and the on/off state are the warm-up's to move
-                    req = rustflare_core::CoolerRequest { heater: req.heater, ..Default::default() };
-                    self.cooler_warmup = Some(Instant::now() - crate::cooler::STEP_EVERY); // the first step is due now
-                } else if req.on.is_some() || req.target_c.is_some() {
-                    self.cooler_warmup = None; // the user took over
-                }
-                let cam = self.camera.as_mut().ok_or("no camera open")?;
                 cam.set_cooler(&req).map_err(s)?;
                 if let Some(c) = self.status.camera.as_mut() { c.temperature_c = temp.or(c.temperature_c); }
                 self.refresh_cooler();
-                self.step_warmup();
-                Ok(json!({ "warming_up": ramp }))
+                Ok(json!({}))
             }
             Command::ConnectMount { driver, device } => {
                 self.connect_mount(&driver, device.as_deref())?;
@@ -4112,21 +4101,28 @@ impl Engine {
 
     /// Reads the mount's real state every couple of seconds: it can be changed from outside (its own park
     /// button, another app), so the app must not assume it is still doing what we last told it.
-    /// Asks the mount where it points: every 5 s (2 s while it slews), every 30 s for a mount that takes 300 to 600 ms to answer (an
-    /// iOptron), because the engine thread waits for the reply.
+    /// Asks the mount where it points: every 5 s (2 s while it slews). An iOptron's stop and tracking commands take 300 to 600 ms, but its position
+    /// read (`:GEP#`) answered in 14 to 30 ms on a real HAE69C (2026-12-10): it is asked every second while the pad moves it (and for 3 s after
+    /// the stop), every 5 s while it slews and every 10 s at rest, and every 30 s only if a read takes longer than 150 ms, because the engine
+    /// thread waits for the reply. (Every 30 s it showed a stale position: a 1 degree pad move looked like no move at all.)
     fn read_mount_pointing(&mut self) {
-        let slow = self.mount.as_ref().is_some_and(|m| m.info().to_lowercase().contains("ioptron"));
-        let every = if slow { 30 } else if self.mount_state.slewing == Some(true) { 2 } else { 5 };
-        if self.last_pointing_read.is_some_and(|t| t.elapsed() < Duration::from_secs(every)) {
+        let ioptron = self.mount.as_ref().is_some_and(|m| m.info().to_lowercase().contains("ioptron"));
+        let pad = self.pad_axes.iter().any(|a| *a) || Instant::now() < self.manual_slew_until;
+        let slewing = self.mount_state.slewing == Some(true);
+        let slow_reply = self.pointing_read_ms.is_some_and(|ms| ms > 150);
+        let every_ms = pointing_every_ms(ioptron, pad, slewing, slow_reply);
+        if self.last_pointing_read.is_some_and(|t| t.elapsed() < Duration::from_millis(every_ms)) {
             return;
         }
         self.last_pointing_read = Some(Instant::now());
         // one failed read (a slow mount that answered late) keeps the last position, whose age grows; a driver that has none reports nothing
+        let t = Instant::now();
         match self.mount.as_mut().map(|m| m.equatorial()) {
             Some(Ok(p)) => self.mount_pointing = p.map(|p| (p, Instant::now())),
             Some(Err(_)) => {}
             None => self.mount_pointing = None,
         }
+        self.pointing_read_ms = Some(t.elapsed().as_millis());
         // with no camera, or in Still mode, nothing else publishes between commands: the new reading (and its age) would not reach the status
         if self.camera.is_none() || self.manual_exposure { self.publish(); }
     }
@@ -4470,7 +4466,6 @@ impl Engine {
         self.expose_pending = false;
         self.measured_scale = None; // another camera, another pixel: what a plate solve measured is not carried over
         self.camera = Some(cam);
-        self.cooler_warmup = None;
         self.refresh_roi();
         self.refresh_cooler();
         Ok(())
@@ -4479,54 +4474,14 @@ impl Engine {
     /// Reads the cooler into the status (an uncooled camera gets `available: false`).
     fn refresh_cooler(&mut self) {
         let st = self.camera.as_mut().and_then(|c| c.cooler());
-        let warming = self.cooler_warmup.is_some();
         let Some(c) = self.status.camera.as_mut() else { return };
         c.cooler = match st {
             Some(s) => CoolerView {
                 available: true, on: s.on, target_c: s.target_c, target_min_c: s.target_min_c, target_max_c: s.target_max_c,
-                power_pct: s.power_pct, temp_c: c.temperature_c, fan: s.fan, heater: s.heater, warming_up: warming && s.on,
+                power_pct: s.power_pct, temp_c: c.temperature_c, fan: s.fan, heater: s.heater,
             },
             None => CoolerView::default(),
         };
-    }
-
-    /// One move of the gentle switch-off (`cooler.rs`), when one is due.
-    fn step_warmup(&mut self) {
-        use crate::cooler::*;
-        let Some(last) = self.cooler_warmup else { return };
-        let Some(v) = self.status.camera.as_ref().map(|c| c.cooler.clone()) else { return };
-        if !v.on {
-            self.cooler_warmup = None; // already off (by hand or by the camera)
-            self.refresh_cooler();
-            return;
-        }
-        if last.elapsed() < STEP_EVERY { return }
-        let (Some(temp), Some(target)) = (v.temp_c, v.target_c) else {
-            // no way to tell: a plain switch-off
-            self.finish_warmup();
-            return;
-        };
-        match warmup_step(temp, target, v.power_pct, v.target_max_c.unwrap_or(30.0)) {
-            Warmup::Finish => self.finish_warmup(),
-            Warmup::Raise(t) => {
-                let r = rustflare_core::CoolerRequest { target_c: Some(t), ..Default::default() };
-                if let Some(cam) = self.camera.as_mut() {
-                    if let Err(e) = cam.set_cooler(&r) { log::warn!("cooler warm-up: {e}"); }
-                }
-                self.cooler_warmup = Some(Instant::now());
-                self.refresh_cooler();
-            }
-            Warmup::Wait => {}
-        }
-    }
-
-    fn finish_warmup(&mut self) {
-        let r = rustflare_core::CoolerRequest { on: Some(false), ..Default::default() };
-        if let Some(cam) = self.camera.as_mut() {
-            if let Err(e) = cam.set_cooler(&r) { log::warn!("cooler switch-off: {e}"); }
-        }
-        self.cooler_warmup = None;
-        self.refresh_cooler();
     }
 
     fn connect_mount(&mut self, driver: &str, device: Option<&str>) -> Result<(), String> {
@@ -4762,17 +4717,15 @@ impl Engine {
     /// A recording finished by itself: if powering off is armed, the mount goes home (once, if the recording was not already asked to), and the Pi waits
     /// for it and for the stacking, then counts down. Not with the camera's cooler on.
     fn power_off_after_capture(&mut self, home_done: bool) {
-        // the cooler: when either the power-off or the cooler switch is armed, a cooler that is on is switched off with its gentle warm-up (a cold sensor is
-        // raised a degree every 15 s, so this can take minutes); the Pi waits for it
+        // the cooler: when either the power-off or the cooler switch is armed, a cooler that is on is switched off at once (ADR 0040)
         let cooler_on = self.status.camera.as_ref().is_some_and(|c| c.cooler.available && c.cooler.on);
         let cooler_only = self.cooler_off_armed.take().is_some();
         if (cooler_only || self.power_off.is_some()) && cooler_on {
-            let r = self.handle(Command::SetCooler { req: rustflare_core::CoolerRequest { on: Some(false), target_c: None, fan: None, heater: None }, immediate: false });
+            let r = self.handle(Command::SetCooler { req: rustflare_core::CoolerRequest { on: Some(false), target_c: None, fan: None, heater: None } });
             match r {
-                Ok(v) => {
-                    self.event("cooler_off_when_done", json!({ "warming_up": v["warming_up"] }));
-                    self.cooler_off_notify = true;
-                    self.notice("info", if v["warming_up"] == true { "The recording is finished: the camera's cooler is being switched off, with its gentle warm-up first (a degree every 15 s: this can take several minutes).".to_string() } else { "The recording is finished: the camera's cooler is switched off.".to_string() });
+                Ok(_) => {
+                    self.event("cooler_off_when_done", json!({}));
+                    self.notice("info", "The recording is finished: the camera's cooler is switched off.".to_string());
                 }
                 Err(e) => {
                     self.notice("error", format!("The recording is finished but the cooler could not be switched off: {e}"));
@@ -4780,35 +4733,22 @@ impl Engine {
                     return;
                 }
             }
-            self.cooler_off_done_check();
         }
         if self.power_off.is_none() { return; }
         let now = Instant::now();
-        let phase = if cooler_on && self.status.camera.as_ref().is_some_and(|c| c.cooler.on) {
-            if self.mount.is_some() && !home_done { self.home_after_capture(); }
-            PowerOffPhase::WaitingCooler
-        } else if self.mount.is_some() {
+        let phase = if self.mount.is_some() {
             if !home_done { self.home_after_capture(); }
             PowerOffPhase::WaitingMount
         } else {
             PowerOffPhase::WaitingStacker
         };
         if let Some(p) = self.power_off.as_mut() { p.phase = phase; p.since = now; }
-        self.event("power_off_waiting", json!({ "phase": match phase { PowerOffPhase::WaitingCooler => "cooler", PowerOffPhase::WaitingMount => "mount", _ => "stacker" } }));
+        self.event("power_off_waiting", json!({ "phase": match phase { PowerOffPhase::WaitingMount => "mount", _ => "stacker" } }));
         self.step_power_off();
-    }
-
-    /// Tells the owner once the cooler that was switched off by the app is off.
-    fn cooler_off_done_check(&mut self) {
-        if self.cooler_off_notify && !self.status.camera.as_ref().is_some_and(|c| c.cooler.on) {
-            self.cooler_off_notify = false;
-            self.notice("info", "The camera's cooler is off (it was warmed up gently first).".to_string());
-        }
     }
 
     /// Moves the power-off along: the cooler off, the mount home, the stacking done, the countdown, then the power-off itself.
     fn step_power_off(&mut self) {
-        self.cooler_off_done_check();
         if self.cooler_off_armed.is_some_and(|t| t.elapsed() > POWER_OFF_ARMED_FOR) {
             self.cooler_off_armed = None;
             self.notice("warning", "Switching the cooler off was armed for 24 hours and no recording finished: it is switched off again.".to_string());
@@ -4829,16 +4769,6 @@ impl Engine {
         }
         match phase {
             PowerOffPhase::Armed => {}
-            PowerOffPhase::WaitingCooler => {
-                let cold = self.status.camera.as_ref().is_some_and(|c| c.cooler.available && c.cooler.on);
-                if !cold {
-                    let next = if self.mount.is_some() { PowerOffPhase::WaitingMount } else { PowerOffPhase::WaitingStacker };
-                    if let Some(p) = self.power_off.as_mut() { p.phase = next; p.since = now; }
-                } else if now.duration_since(since) > POWER_OFF_COOLER_WAIT {
-                    self.power_off_disarm(Some("The cooler did not finish warming up in 45 minutes, so the Pi was not powered off."));
-                    return;
-                }
-            }
             PowerOffPhase::WaitingMount => {
                 let home = self.mount.is_none() || self.status.mount.as_ref().is_some_and(|m| m.at_home == Some(true) || matches!(m.park, Some(ParkState::Parked)));
                 if home {
@@ -4872,10 +4802,6 @@ impl Engine {
         let po = self.power_off.as_ref().unwrap();
         let st = match po.phase {
             PowerOffPhase::Armed => PowerOffStatus { phase: "armed", seconds_left: None, message: "Armed: when a recording finishes by itself the mount goes home, the stacking finishes and the Pi powers off.".into() },
-            PowerOffPhase::WaitingCooler => {
-                let temp = self.status.camera.as_ref().and_then(|c| c.cooler.temp_c);
-                PowerOffStatus { phase: "waiting_cooler", seconds_left: None, message: format!("The recording finished: warming the sensor gently before the cooler is switched off{} (a degree every 15 s). The Pi powers off after that.", temp.map_or(String::new(), |t| format!(", now {t:.1} °C"))) }
-            }
             PowerOffPhase::WaitingMount => PowerOffStatus { phase: "waiting_mount", seconds_left: None, message: "The recording finished: waiting for the mount to reach home.".into() },
             PowerOffPhase::WaitingStacker => PowerOffStatus { phase: "waiting_stacker", seconds_left: None, message: "Waiting for the stacking and the files to be written.".into() },
             PowerOffPhase::Countdown => {
@@ -5107,7 +5033,6 @@ impl Engine {
     fn close_camera(&mut self) {
         self.rehearsal = None;
         self.status.rehearsal = None;
-        self.cooler_warmup = None;
         self.sun_model.reset();
         self.occluder.reset();
         self.status.occluder = None;
@@ -5171,6 +5096,11 @@ impl Engine {
         self.last_power_step = Instant::now();
         let now = Instant::now();
         let snap = self.power_override.clone().unwrap_or_else(|| self.power_src.lock().map(|g| g.clone()).unwrap_or_default());
+        let sdk = self.sdk_src.lock().map(|g| g.clone()).unwrap_or_default();
+        if sdk != self.status.camera_sdk {
+            if let Some(p) = sdk.first() { self.event("camera_sdk_problem", json!({ "driver": p.driver, "kind": p.kind, "product": p.product })); }
+            self.status.camera_sdk = sdk;
+        }
         let recording = !matches!(self.job, Job::Idle);
 
         // the supply
@@ -5473,7 +5403,6 @@ impl Engine {
             }
             if refresh_temp {
                 self.refresh_cooler();
-                self.step_warmup();
             }
             // In a lane recording only the reference lane (the shortest exposure that is not coronagraph-masked) shows the
             // disc properly. The long prominence frames are saturated: measuring the Sun on them gives a wrong circle, which
@@ -7333,7 +7262,9 @@ impl Engine {
     fn load_calibration_for_camera(&mut self) {
         let Some(cs) = self.status.camera.as_ref() else { return };
         let (key, name) = (format!("{}/{}", cs.driver, cs.id), cs.name.clone());
-        if self.cal_camera.as_deref() != Some(key.as_str()) {
+        // a different camera that takes over the same driver and id (a 2600MC after a 533MC, both "asi/0") is a different camera: its live masters go too
+        let ident = format!("{key} ({name})");
+        if self.cal_camera.as_deref() != Some(ident.as_str()) {
             let mut s = self.flat.lock().unwrap();
             s.field = None;
             s.name = None;
@@ -7344,7 +7275,7 @@ impl Engine {
             s.dark_gain = None;
             drop(s);
             self.pending_cal.clear();
-            self.cal_camera = Some(key.clone());
+            self.cal_camera = Some(ident);
         }
         let cfg = crate::config::read(self.storage.config_file());
         let saved = cfg.get("calibration").and_then(|c| c.get(&key)).cloned();
@@ -7358,6 +7289,15 @@ impl Engine {
                 },
             };
             let Some(rel) = entry.get("master").and_then(|v| v.as_str()) else { continue };
+            // the choice is remembered under the driver and the id ("asi/0"), which a different camera of the same driver takes over (a 2600MC after a
+            // 533MC): a master whose note names another camera is not this camera's and is not put on its live view (2026-12-10: the 533MC's dark made
+            // the 2600MC's preview wrong and the sheet said "Dark applied, dark differs: camera, region, exposure, temperature")
+            if let Some(other) = self.master_note(rel).and_then(|n| n.get("camera").and_then(|c| c.as_str()).map(str::to_string)) {
+                if other != name {
+                    log::info!("{kind}: {rel} was made with {other}, not {name}: not loaded for {key}");
+                    continue;
+                }
+            }
             let p = PendingCal {
                 kind: if kind == "flat" { "flat" } else { "dark" },
                 rel: rel.to_string(),
@@ -8420,8 +8360,8 @@ mod poweroff_tests {
         assert_eq!(calls(), start + 1, "cancelled in the countdown");
         assert!(h.status.borrow().power_off.is_none());
 
+        let off = |target: f64| Command::SetCooler { req: rustflare_core::CoolerRequest { on: Some(true), target_c: Some(target), fan: None, heater: None } };
         let cooler_on = |h: &Handle| h.status.borrow().camera.as_ref().is_some_and(|c| c.cooler.on);
-        let off = |target: f64| Command::SetCooler { req: rustflare_core::CoolerRequest { on: Some(true), target_c: Some(target), fan: None, heater: None }, immediate: false };
 
         // the cooler is on with the sensor warm: when the recording finishes by itself it is switched off, and then the Pi powers off
         h.call(off(18.0)).await.unwrap();
@@ -8431,18 +8371,6 @@ mod poweroff_tests {
         until(&h, 20.0, "the cooler is switched off", |s| s.camera.as_ref().is_some_and(|c| !c.cooler.on) && s.notices.iter().any(|n| n.text.contains("cooler is switched off"))).await;
         until(&h, 20.0, "the power-off", |s| s.power_off.is_none()).await;
         assert_eq!(calls(), start + 2, "powered off after the cooler was switched off");
-
-        // a cold sensor: the cooler is warmed up gently and the Pi waits for it (and is not powered off while it does)
-        h.call(off(-5.0)).await.unwrap();
-        until(&h, 30.0, "the sensor is cold", |s| s.camera.as_ref().and_then(|c| c.cooler.temp_c).is_some_and(|t| t < 12.0)).await;
-        h.call(Command::SetPowerOff { enabled: true }).await.unwrap();
-        record(&h).await;
-        until(&h, 20.0, "waiting for the warm-up", |s| s.power_off.as_ref().is_some_and(|p| p.phase == "waiting_cooler")).await;
-        assert!(h.status.borrow().power_off.as_ref().unwrap().message.contains("warming the sensor"));
-        assert!(cooler_on(&h), "the cooler is still on while it warms up");
-        h.call(Command::SetPowerOff { enabled: false }).await.unwrap();
-        assert_eq!(calls(), start + 2, "not powered off while the sensor warms up");
-        h.call(Command::SetCooler { req: rustflare_core::CoolerRequest { on: Some(false), target_c: None, fan: None, heater: None }, immediate: true }).await.unwrap();
 
         // the cooler switch alone: the cooler is switched off when the recording finishes by itself, and the Pi is left on
         h.call(off(18.0)).await.unwrap();
@@ -8797,6 +8725,39 @@ mod sequence_resume_tests {
         let after = notes.iter().find(|(_, v)| v["burst"].as_u64() == Some(cut + 1)).unwrap();
         assert_eq!((after.1["resumed_after"].clone(), after.1["name"].clone()), (json!("pause"), json!("pausable")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// How often the mount is asked where it points, in ms (see `Engine::read_mount_pointing`): an iOptron whose position reads answer quickly is asked
+/// every second while the pad moves it, every 2 s while it slews and every 10 s at rest; one that is slow to answer every 5 s and 30 s; any other mount every 2 s while it slews and 5 s otherwise.
+fn pointing_every_ms(ioptron: bool, pad: bool, slewing: bool, slow_reply: bool) -> u64 {
+    if !ioptron {
+        return if slewing { 2_000 } else { 5_000 };
+    }
+    match (pad, slewing, slow_reply) {
+        (true, _, false) => 1_000,
+        (true, _, true) => 5_000,
+        (false, true, false) => 2_000,
+        (false, true, true) => 5_000,
+        (false, false, false) => 10_000,
+        (false, false, true) => 30_000,
+    }
+}
+
+#[cfg(test)]
+mod pointing_rate_tests {
+    use super::pointing_every_ms;
+
+    #[test]
+    fn an_ioptron_that_answers_fast_is_asked_every_second_while_the_pad_moves_it_and_a_slow_one_is_spared() {
+        assert_eq!(pointing_every_ms(true, true, false, false), 1_000, "pad held, fast mount");
+        assert_eq!(pointing_every_ms(true, true, false, true), 5_000, "pad held, slow replies");
+        assert_eq!(pointing_every_ms(true, false, true, false), 2_000, "slewing");
+        assert_eq!(pointing_every_ms(true, false, false, false), 10_000, "at rest, fast");
+        assert_eq!(pointing_every_ms(true, false, false, true), 30_000, "at rest, slow: the old rule");
+        // other mounts keep their old rates, whatever the pad does
+        assert_eq!(pointing_every_ms(false, true, false, false), 5_000);
+        assert_eq!(pointing_every_ms(false, false, true, false), 2_000);
     }
 }
 

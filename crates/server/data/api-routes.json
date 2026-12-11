@@ -165,7 +165,7 @@
   "path": "/api/cooler-off-when-done",
   "tag": "moves",
   "summary": "Arms or disarms switching the camera's cooler off when a recording finishes by itself.",
-  "description": "Cooler off when done: set. Body: `{\"enabled\": bool}`: arm or disarm switching the camera's cooler off (the gentle warm-up first) when a recording finishes by itself, without powering the Pi off (an error when the camera has no cooler); `status.cooler_off_when_done`. Armed for one recording, a day at most; a stop leaves the cooler as it is"
+  "description": "Cooler off when done: set. Body: `{\"enabled\": bool}`: arm or disarm switching the camera's cooler off (at once) when a recording finishes by itself, without powering the Pi off (an error when the camera has no cooler); `status.cooler_off_when_done`. Armed for one recording, a day at most; a stop leaves the cooler as it is"
  },
  {
   "method": "PUT",
@@ -227,8 +227,8 @@
   "method": "PUT",
   "path": "/api/camera/cooler",
   "tag": "moves",
-  "summary": "Any of {\"on\":bool,\"target_c\":number,\"fan\":bool,\"heater\":bool,\"immediate\":bool}; 400 when nothing is given, the camera has no cooler, or the control...",
-  "description": "any of `{\"on\":bool,\"target_c\":number,\"fan\":bool,\"heater\":bool,\"immediate\":bool}`; 400 when nothing is given, the camera has no cooler, or the control is missing. Switching **off** a cooler while the sensor is below 15 degrees does not switch it off at once: the target is raised 1 degree every 15 s first and the answer is `{\"warming_up\":true}`; `\"immediate\":true` skips that. A new `on` or `target_c` cancels a warm-up."
+  "summary": "Any of {\"on\":bool,\"target_c\":number,\"fan\":bool,\"heater\":bool}; 400 when nothing is given, the camera has no cooler, or the control...",
+  "description": "any of `{\"on\":bool,\"target_c\":number,\"fan\":bool,\"heater\":bool}`; 400 when nothing is given, the camera has no cooler, or the control is missing. Switching **off** is immediate (no warm-up); a body that still carries the retired `immediate` field is accepted and the field is ignored."
  },
  {
   "method": "GET",

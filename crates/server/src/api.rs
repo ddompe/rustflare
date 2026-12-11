@@ -266,7 +266,7 @@ async fn focuser_move(s: State<AppState>, Json(b): Json<FocuserMoveBody>) -> Res
 
 #[derive(Deserialize)]
 struct PowerOffBody { enabled: bool }
-/// Arms or disarms switching the camera's cooler off (the gentle warm-up first) when a recording finishes by itself.
+/// Arms or disarms switching the camera's cooler off when a recording finishes by itself.
 async fn cooler_off_put(s: State<AppState>, Json(b): Json<PowerOffBody>) -> Res {
     run(s, Command::SetCoolerOffWhenDone { enabled: b.enabled }).await
 }
@@ -360,8 +360,6 @@ struct CoolerBody {
     target_c: Option<f64>,
     fan: Option<bool>,
     heater: Option<bool>,
-    /// Switch off at once even when the sensor is cold (otherwise the target is raised step by step first).
-    immediate: Option<bool>,
 }
 async fn camera_cooler(s: State<AppState>, Json(b): Json<CoolerBody>) -> Res {
     if b.on.is_none() && b.target_c.is_none() && b.fan.is_none() && b.heater.is_none() {
@@ -371,7 +369,7 @@ async fn camera_cooler(s: State<AppState>, Json(b): Json<CoolerBody>) -> Res {
         return (StatusCode::BAD_REQUEST, Json(json!({ "error": "target_c must be a temperature in degrees Celsius" }))).into_response();
     }
     let req = rustflare_core::CoolerRequest { on: b.on, target_c: b.target_c, fan: b.fan, heater: b.heater };
-    run(s, Command::SetCooler { req, immediate: b.immediate.unwrap_or(false) }).await
+    run(s, Command::SetCooler { req }).await
 }
 
 #[derive(Deserialize)]
@@ -1289,5 +1287,16 @@ mod roi_body_tests {
         assert!(matches!(body(json!({ "x": 2, "y": 4, "width": 640, "height": 480 })), Ok(Command::SetRoi { fraction: None, region: Some(_) })));
         assert!(body(json!({ "x": 2, "width": 640 })).err().unwrap().contains("all of"));
         assert!(body(json!({ "fraction": 0.5, "x": 2, "y": 4, "width": 640, "height": 480 })).err().unwrap().contains("either"));
+    }
+}
+
+#[cfg(test)]
+mod cooler_body_tests {
+    use super::*;
+
+    #[test]
+    fn the_retired_immediate_field_is_ignored() {
+        let b: CoolerBody = serde_json::from_value(json!({ "on": false, "immediate": true })).unwrap();
+        assert_eq!(b.on, Some(false));
     }
 }

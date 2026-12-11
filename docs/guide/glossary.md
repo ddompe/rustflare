@@ -26,10 +26,10 @@ The words the app uses, in the same wording as the **i** bubbles in the app (the
 :   When the brightest pixels reach the sensor's maximum they turn pure white and their detail is lost. The histogram touching the right edge shows it.
 
 **Colour (Bayer) camera**
-:   A one-shot-colour camera puts a red, green or blue filter over each pixel. Raw recordings keep that mosaic and colour is built later.
+:   A one-shot-colour camera puts a red, green or blue filter over each pixel. Raw recordings keep that mosaic and colour is built later. The stacker makes a colour stack from it: three planes, not white balanced.
 
 **Cooler**
-:   A cooled camera holds its sensor at a set temperature to reduce noise. Switching it off warms the sensor gradually so it is not shocked.
+:   A cooled camera holds its sensor at a set temperature to reduce noise. Switching it off is immediate; if the maker recommends a gradual warm-up, raise the target in steps by hand first.
 
 **Coronagraph mask**
 :   Blocking out the bright disc so faint things beside it show. Here it only changes the display and the optional mask lane.

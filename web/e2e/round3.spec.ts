@@ -328,6 +328,24 @@ test.describe('P2c: failures say what to do', () => {
     await expect(page.locator('.sbar-btn')).toContainText('Ready')
   })
 
+  test('a camera on the USB bus whose SDK is missing is said in the status bar, with the steps, instead of being silently not listed', async ({ page }) => {
+    const sdk = { on: true }
+    await page.routeWebSocket(/\/api\/ws/, (ws) => {
+      const server = ws.connectToServer()
+      server.onMessage((m) => { try { const s = JSON.parse(String(m)); s.notices = []; s.error = null; s.camera_sdk = sdk.on ? [{ driver: 'asi', vendor: 'ZWO', product: 'ASI715MC', kind: 'missing', text: 'x', detail: 'A ZWO camera (ASI715MC) is on the USB bus, but the ZWO camera library (libASICamera2) was not found. Ubuntu: sudo apt install software-properties-common && sudo add-apt-repository multiverse. Debian 13: sudo sed -i s/^Components.*/non-free/ x. Then: sudo systemctl restart rustflare.' }] : []; ws.send(JSON.stringify(s)) } catch { ws.send(m) } })
+      ws.onMessage((m) => server.send(m))
+    })
+    await page.goto('/')
+    await page.evaluate(() => localStorage.removeItem('rf.msgGone'))
+    await page.reload()
+    await expect(page.locator('.sbar-btn')).toContainText('ZWO camera found: its SDK is not installed')
+    await page.locator('.sbar-btn').click() // opened: the steps are behind the tap
+    await expect(page.locator('.sbar-pop')).toContainText('multiverse')
+    await expect(page.locator('.sbar-pop')).toContainText('systemctl restart rustflare')
+    sdk.on = false // the library was installed and the app restarted: the message goes
+    await expect(page.locator('.sbar-btn')).not.toContainText('SDK', { timeout: 10_000 })
+  })
+
   for (const vp of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) test(`the status bar shows that it opens (${vp.width} px), and every message offers the same Dismiss`, async ({ page }) => {
     const sent = { notices: false }
     await page.routeWebSocket(/\/api\/ws/, (ws) => {

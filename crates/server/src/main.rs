@@ -4,6 +4,7 @@ mod api;
 mod openapi;
 mod platesolve;
 mod power;
+mod sdkcheck;
 mod solverdata;
 mod starfind;
 mod sampling;
@@ -15,7 +16,6 @@ mod calstore;
 mod catalog;
 mod asynclog;
 mod config;
-mod cooler;
 mod engine;
 mod occluder;
 #[cfg(test)]

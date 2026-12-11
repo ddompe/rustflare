@@ -72,11 +72,11 @@ The buffer size (default 1 GB) is set in More. The plan line names a burst large
 
 The **Power off the Pi when the recording finishes by itself** switch (Record tab, under the rows) is for a night when you go to bed before the recording ends. When a recording with a set number of repeats, cycles, frames or time finishes **by itself**: the mount goes home, the stacking and the writing of the files finish, a **60 second countdown** starts (a chip on the picture says *Power off in N s*, and switching the switch off cancels it) and the Pi powers off.
 
-There is also a separate switch, **Switch the camera's cooler off when the recording finishes by itself** (shown with a cooled camera): the same gentle warm-up and switch-off, and the Pi stays on. Pressing Stop leaves the cooler as it is.
+There is also a separate switch, **Switch the camera's cooler off when the recording finishes by itself** (shown with a cooled camera): the cooler is switched off at once, and the Pi stays on. Pressing Stop leaves the cooler as it is.
 
 - It is armed for **one** recording (and switches itself off after a day): it is not remembered, so a forgotten switch never powers the Pi off a week later.
 - It does **not** power off when you press **Stop**, when the recording fails (a camera that drops, a full drive) or when a new recording starts during the countdown; it says so.
-- **A cooler that is on is switched off first**, with the same gentle warm-up as the Camera tab's switch (a degree every 15 s while the sensor is cold, so it can take several minutes; the Pi waits up to 45 minutes for it, then stays on). The mount goes home while it warms.
+- **A cooler that is on is switched off first**, at once, like the Camera tab's switch (the Pi does not wait for the sensor to warm). The mount then goes home.
 - The mount goes home first even if *Send the mount home* is off (a Pi that powers off with the mount tracking is not what anyone wants); a parked mount counts as home. If the mount has not reached home in 10 minutes, the Pi stays on.
 - The Pi **cannot be switched on again from here**: use its power button (or the plug).
 - The switch needs the permission the package installs (a polkit rule for the recorder's account that allows powering off and nothing else: no reboot); without it the switch is greyed with the reason.
@@ -101,7 +101,7 @@ There is a single **Start** button, a round red record control with the **Video 
 
 ## Recording to the Pi's own SD card
 
-More > Storage > *Save to* lists **Internal storage (SD card)** next to your USB drives. It is useful when you need a short event at high speed without a drive, or when the drive misbehaves. It is slower than a good USB drive (roughly 30 to 90 MB/s), so a full-rate recording fills the RAM buffer in seconds and then drops frames or slows the camera; stack-only and best-frames modes need almost no disk. **Keep this much free** (8 GB by default) is never used by a recording: it will not start without it and stops itself before using it. Choosing a USB drive again switches back.
+More > Storage > *Save to* lists **Internal storage (SD card)** (on a computer that does not boot from an SD card, such as a mini PC, just **Internal storage**) next to your USB drives. It is useful when you need a short event at high speed without a drive, or when the drive misbehaves. It is slower than a good USB drive (roughly 30 to 90 MB/s), so a full-rate recording fills the RAM buffer in seconds and then drops frames or slows the camera; stack-only and best-frames modes need almost no disk. **Keep this much free** (8 GB by default) is never used by a recording: it will not start without it and stops itself before using it. Choosing a USB drive again switches back.
 
 ## Safe eject
 

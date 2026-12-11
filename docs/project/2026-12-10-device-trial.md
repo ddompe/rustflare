@@ -48,7 +48,7 @@ not checked: the camera's own memory buffer emptying the frames it held while th
 older than their arrival time.
 
 The cooler then worked: 17 °C to 0 °C in 2 min 40 s with no overshoot, -10 °C held at 17 % power (the owner sees 20 to 25 % at -10 °C with
-10 to 15 °C outside), and on switching off the target rose 1 °C every 15 s. The owner finds that warm-up unneeded on modern sensors.
+10 to 15 °C outside), and on switching off the target rose 1 °C every 15 s. The owner finds that warm-up unneeded on modern sensors; switching off has since been made immediate ([ADR 0040](../adr/0040-switch-the-cooler-off-at-once.md)).
 
 Open: after a few reconnections without a single frame, stop and say so rather than loop.
 

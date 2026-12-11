@@ -2,6 +2,7 @@
 //! from `rustflare-core` and registering it in [`drivers`].
 
 pub mod simulator;
+mod sdkguard;
 #[cfg(feature = "playerone")]
 pub mod playerone;
 #[cfg(feature = "asi")]

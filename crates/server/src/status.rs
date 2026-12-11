@@ -83,8 +83,6 @@ pub struct CoolerView {
     pub temp_c: Option<f64>,
     pub fan: Option<bool>,
     pub heater: Option<bool>,
-    /// The target is being raised step by step before the cooler is switched off (see `cooler.rs`).
-    pub warming_up: bool,
 }
 
 #[derive(Clone, Serialize, schemars::JsonSchema)]
@@ -806,7 +804,7 @@ pub struct Status {
     pub power: PowerStatus,
     /// The permission to power the Pi off is installed (the package's polkit rule): without it the switch is greyed with the reason.
     pub power_off_available: bool,
-    /// Switch the camera's cooler off (the gentle warm-up first) when a recording finishes by itself, without powering the Pi off.
+    /// Switch the camera's cooler off when a recording finishes by itself, without powering the Pi off.
     pub cooler_off_when_done: bool,
     /// A rehearsal of an eclipse on the simulated camera, while one runs.
     pub rehearsal: Option<RehearsalStatus>,
@@ -853,6 +851,8 @@ pub struct Status {
     pub notices: Vec<Notice>,
     /// USB trouble that was actually seen this session (a camera that stopped answering, a capture drive that vanished or failed a write): None until it happens.
     pub usb_trouble: Option<UsbTroubleStatus>,
+    /// Cameras that are plugged in but cannot be used because the maker's library is not installed (or would not load), with what to do about it: said in the status bar instead of a camera that is silently not listed.
+    pub camera_sdk: Vec<crate::sdkcheck::SdkProblem>,
     /// Last asynchronous error, shown by the UI until a new action succeeds.
     pub error: Option<String>,
     pub seq: u64,
@@ -907,6 +907,7 @@ impl Default for Status {
             memory: Default::default(),
             notices: Vec::new(),
             usb_trouble: None,
+            camera_sdk: vec![],
             error: None,
             seq: 0,
         }

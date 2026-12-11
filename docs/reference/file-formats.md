@@ -70,7 +70,7 @@ Same top-level keys as a notes file; `details.kind` is `hdr` or `prominence`, `d
 
 ## Stacks `stack_*.fits`
 
-Mono FITS images from `rustflare-stack`: 32-bit float (`BITPIX -32`) by default, or unsigned 16-bit (`BITPIX 16`, `BZERO 32768`) with `float: false`. Big-endian as FITS requires. **Rows run bottom-up** (`ROWORDER = 'BOTTOM-UP'`, the first row is the bottom of the picture, as in the recorder's FITS); tools that follow `ROWORDER`, such as Siril and PixInsight, show it upright. Values are on the camera's 16-bit scale (0 to 65535), averaged, with nothing stretched.
+FITS images from `rustflare-stack` (mono, or colour with three planes, below): 32-bit float (`BITPIX -32`) by default, or unsigned 16-bit (`BITPIX 16`, `BZERO 32768`) with `float: false`. Big-endian as FITS requires. **Rows run bottom-up** (`ROWORDER = 'BOTTOM-UP'`, the first row is the bottom of the picture, as in the recorder's FITS); tools that follow `ROWORDER`, such as Siril and PixInsight, show it upright. Values are on the camera's 16-bit scale (0 to 65535), averaged, with nothing stretched.
 
 | Key | Meaning |
 |---|---|
@@ -85,13 +85,15 @@ Mono FITS images from `rustflare-stack`: 32-bit float (`BITPIX -32`) by default,
 | `DISCMASK`, `DISCSCAL` | a black disc was drawn (T), and its radius as a multiple of `DISCR`. When F the picture is as recorded, disc included |
 | `SWCREATE` | `rustflare-stack` |
 
+**Colour stacks** (from a one-shot-colour camera, [ADR 0041](../adr/0041-stack-colour-recordings-as-three-planes.md)) have `NAXIS = 3` and `NAXIS3 = 3`: the planes are red, green, blue (each stored bottom-up like a mono stack), with `BAYERPAT` (the source recording's pattern: `RGGB`, `GRBG`, `GBRG` or `BGGR`), `COLORTYP = 'RGB'`, `CTYPE3 = 'RGB'`, `DEMOSAIC = 'bilinear'` (how each stacked frame was turned into colour, after the dark and the flat were applied to the mosaic), `WBALANCE = F` (not white balanced: the sensor's own colours) and `LUMINANC = '(R+2G+B)/4'`: the `STK*` and `KEPTBRIT` cards and the disc cards describe that luminance. A tool that reads only the first plane sees the red channel.
+
 The stack is a one-recording product: its frames can be recomputed any time from the SER, so deleting a stack loses no data (use **Re-stack** in Files to have it made again).
 
 ## `stacks/manifest.json`
 
-A JSON array, one object per stack: `source` and `output` (paths relative to the data folder and to `stacks/`), `frames`, `kept`, `signal`, `shift_rms_px`, `refine_change_px`, `clipped_fraction`, `exposure_us`, `gain`, `dark_applied`, `flat_applied`, `notes` (what was left out and why, for example "no dark matches …", "the disc's edge could not be found"), `seconds`, `phases` (time per step) and, for prominence lanes, `disc` (`x`, `y`, `r`, `how`, `masked`, `scale`). A recording with an entry is not stacked again, whether or not its FITS still exists. Do not edit it by hand: the app's Re-stack removes entries and files together.
+A JSON array, one object per stack: `source` and `output` (paths relative to the data folder and to `stacks/`), `frames`, `kept`, `signal`, `shift_rms_px`, `refine_change_px`, `clipped_fraction`, `exposure_us`, `gain`, `dark_applied`, `flat_applied`, `notes` (what was left out and why, for example "no dark matches …", "the disc's edge could not be found"), `seconds`, `phases` (time per step), `colour: true` and `bayer` (`RGGB`, `GRBG`, `GBRG`, `BGGR`) for a colour stack (both absent for mono) and, for prominence lanes, `disc` (`x`, `y`, `r`, `how`, `masked`, `scale`). A recording with an entry is not stacked again, whether or not its FITS still exists. Do not edit it by hand: the app's Re-stack removes entries and files together.
 
-A stack that has been measured (ADR 0036) also has `measure`: `{level, sharp, noise, gradient, masked, kept_brightness_rel?}` (absolute numbers; the grade is not stored). The same numbers are in the stack's FITS header as `STKLEVEL`, `STKSHARP`, `STKNOISE`, `STKGRAD` and `KEPTBRIT`. Deleting a stack leaves its entry in the manifest, so the stacker does not make it again.
+A stack that has been measured (ADR 0036) also has `measure`: `{level, sharp, noise, gradient, masked, kept_brightness_rel?}` (absolute numbers; the grade is not stored). The same numbers are in the stack's FITS header as `STKLEVEL`, `STKSHARP`, `STKSHVER` (the sharpness method, now 2: a stack with another version reads as not measured and **Measure** redoes it), `STKNOISE`, `STKGRAD` and `KEPTBRIT`. Deleting a stack leaves its entry in the manifest, so the stacker does not make it again.
 
 ## `stack.json` (stacker settings)
 

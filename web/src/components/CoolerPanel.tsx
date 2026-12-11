@@ -55,12 +55,12 @@ export function CoolerPanel({ cooler }: { cooler: Cooler }) {
   const cold = cooler.temp_c != null && cooler.temp_c < 15
 
   return (
-    <Disclosure title="Cooler" open={cooler.on || cooler.warming_up || undefined} summary={<>{cooler.on && <Snow />}{cooler.warming_up ? 'warming up' : cooler.on ? `on, target ${Math.round(target)} °C` : 'off'}{cooler.temp_c != null ? ` · ${cooler.temp_c.toFixed(1)} °C` : ''}{cooler.on && cooler.power_pct != null ? ` · ${Math.round(cooler.power_pct)} %` : ''}</>}>
+    <Disclosure title="Cooler" open={cooler.on || undefined} summary={<>{cooler.on && <Snow />}{cooler.on ? `on, target ${Math.round(target)} °C` : 'off'}{cooler.temp_c != null ? ` · ${cooler.temp_c.toFixed(1)} °C` : ''}{cooler.on && cooler.power_pct != null ? ` · ${Math.round(cooler.power_pct)} %` : ''}</>}>
       <Switch
         label="Cooler"
         checked={cooler.on}
         onChange={(on) => put({ on })}
-        hint={cooler.warming_up ? 'Warming the sensor before switching off…' : cooler.on ? 'Holding the sensor at the target.' : 'Off. Switching on cools the sensor towards the target.'}
+        hint={cooler.on ? 'Holding the sensor at the target.' : 'Off. Switching on cools the sensor towards the target.'}
       />
       <RangeField label="Target temperature" value={target} min={lo} max={hi} step={1} show={`${Math.round(target)} °C`} onChange={changeTarget} />
       <dl className="specs">
@@ -71,11 +71,10 @@ export function CoolerPanel({ cooler }: { cooler: Cooler }) {
       {cooler.fan != null && <Switch label="Fan" checked={cooler.fan} onChange={(fan) => put({ fan })} />}
       {cooler.heater != null && <Switch label="Anti-dew heater" checked={cooler.heater} onChange={(heater) => put({ heater })} hint="Warms the window so it does not mist up." />}
       <p className="hint-text">
-        Cooling a sensor 30 °C or more below the air takes a few minutes, and warming it up too fast stresses it and fogs the window. Switching the cooler off while the sensor is cold therefore raises the target 1 °C every 15 s first (about 4 °C a minute) and switches off when the sensor is near room temperature.
+        Switching the cooler off is immediate. If your camera's maker recommends warming the sensor gradually, raise the target in steps by hand first.
         Cooling does little for short planet or Sun exposures (a few milliseconds), so you may leave it off for those.
       </p>
-      {cooler.warming_up && <div className="btnrow"><button type="button" onClick={() => put({ on: false, immediate: true })} title="Cut the cooler now, without the gentle warm-up">Switch off now</button></div>}
-      {cold && !cooler.on && !cooler.warming_up && <p className="hint-text">The sensor is still cold: let it reach room temperature before opening the case or covering it, or the window will mist.</p>}
+      {cold && !cooler.on && <p className="hint-text">The sensor is still cold: let it reach room temperature before opening the case or covering it, or the window will mist.</p>}
       <ErrorLine error={err} />
     </Disclosure>
   )

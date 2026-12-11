@@ -8,7 +8,9 @@ The status bar at the bottom of the screen shows the last problem (tap it to rea
 
 - Still stuck, or the app crashes with a camera: open More, Send diagnostics, make the file and email it to us ([Sending us what we need](sending-diagnostics.md)).
 - Check the USB cable and port, then look at the camera list in the Camera tab. A Player One or ZWO ASI camera appears by its name.
-- ZWO ASI cameras need the `libasi` package: `sudo apt install libasi`. Without it no ASI camera is listed. On Debian it is in the **non-free** section and on Ubuntu in **multiverse**: enable it first (Raspberry Pi OS has it on already; see [A Linux computer](linux-computer.md#the-dependencies-by-apt)).
+- ZWO ASI cameras need the `libasi` package: `sudo apt install libasi`. Without it no ASI camera is listed. On Debian it is in the **non-free** section and on Ubuntu in **multiverse**: enable it first (Raspberry Pi OS has it on already). The exact commands for Ubuntu, Debian 12 and Debian 13 are in [A Linux computer](linux-computer.md#the-dependencies-by-apt); the package prints them when it is installed without `libasi`. The status bar says it too, in red, as soon as a ZWO camera is on the USB bus and the library is missing (*ZWO camera found: its SDK is not installed*; tap it for the commands), and the diagnostics file says "a ZWO device is plugged in but the ZWO SDK is not installed".
+- A ZWO SDK that is on the computer but "could not be loaded" is not the same as one that is missing: the message lists what the system said for every file name tried (wrong architecture, a library it needs that is not installed, an old copy). Install the current SDK from ZWO or the `libasi` package and remove the old copy. A camera that is on the USB bus but not listed, with an SDK that loaded, usually means an SDK too old for that model (a 2024 camera with a 2021 SDK, say). The camera self-test in the diagnostics file (`rustflare-diag`) says which SDK version was loaded, and from where.
+- A Player One SDK error that used to stop the whole app (after the camera dropped off the bus) now shows as a camera error beginning "Player One SDK:"; the app treats it as a dropped camera and reconnects.
 - The simulated camera is always there. If only that appears, the real camera is not visible to the computer (`lsusb` shows whether it is; in a virtual machine the USB device must be passed through).
 - A serial device (a mount's adapter, the Gemini focuser) that appears in `lsusb` but not in `/dev/ttyUSB*` on a desktop Linux: `brltty` may be claiming it (`sudo apt remove brltty`). See [A Linux computer](linux-computer.md#things-that-commonly-go-wrong-on-a-desktop-linux).
 
@@ -77,6 +79,8 @@ The AM3 stops tracking at its own limit past the meridian (about 19 minutes on 2
 ## Stacking from memory
 
 **It says "bursts are recorded as video and not stacked from memory".** The stacker was not running or not connected, a burst was too big for the RAM buffer, or a stack could not finish in time. The message in the status bar gives the reason; nothing was lost. Check `systemctl status rustflare-stack`, and More > RAM buffer.
+
+**A colour camera's bursts are always written as video.** Before 0.21 the stacker did not stack colour recordings and said so; now it does ([Stacking](stacking.md#colour-cameras)). If a colour burst still falls back to video, read the message: a colour stack takes about twice the time of a mono one, so "it would not be finished before the next burst overwrote it" is likelier with a big colour frame; use fewer frames per burst or a smaller region of interest.
 
 **"Stack only" is refused.** It needs the stacker, and there is no stacker connected: `sudo systemctl start rustflare-stack`.
 
