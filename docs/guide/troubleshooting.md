@@ -106,6 +106,12 @@ Signs: "camera error" now and then, a recording that stops, guiding that stops b
 
 What the app does when the camera drops: it stops the recording, says so in a notice that stays (with what it stopped), reconnects the camera by itself, and when the picture is back it starts **tracking and guiding** again (held where they were; within ten minutes of the drop). A sequence that was recording is started again by itself (the next burst, the numbers carry on, a countdown with Cancel; [Record](record.md#a-sequence-that-carries-on-by-itself)). Pressing Stop tracking or Stop guiding meanwhile cancels the automatic restart.
 
+### The camera opens but sends no picture
+
+After three openings in a row that never gave a single picture, RustFlare stops reconnecting the camera, leaves it closed and says so once, in a notice and in the status bar (red: *Camera sends no picture: not reconnected*; tap it for the last error). Before this it reopened the camera over and over and the page flickered each time. A camera that gives pictures between its drops is still reconnected as before.
+
+Likely causes: the USB link, cable, port or hub (`dmesg` or `journalctl -k` shows `USB disconnect` lines), and on Linux a limit on the memory USB may use: frames over 8 MiB need `usbfs_memory_mb` raised above its default of 16 (the package's udev rule does it). Fix it, then open the camera again in the Camera tab: that starts the count afresh. A sequence that was waiting for the camera is not started again in that case (a notice says so); start it again by hand once the picture is back.
+
 ### Raspberry Pi 5: the USB current limit
 
 Signs: the camera (or the capture drive) disconnects and comes back under load, sometimes every few minutes, while the Pi's input voltage looks normal; `usb usbN-portM: over-current change` lines in `journalctl -k` or `dmesg` (all ports at once means the Pi cut their power); `clear halt failed` from libusb; the camera dropping with a short cable and a good port.

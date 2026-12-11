@@ -47,6 +47,17 @@ pub struct CameraStatus {
     pub usb: Option<UsbLinkStatus>,
 }
 
+/// The engine stopped reconnecting a camera that opened but never gave a picture (issue #329). Present until the camera is opened again by hand.
+#[derive(Clone, Serialize, PartialEq, schemars::JsonSchema)]
+pub struct CameraGaveUpStatus {
+    /// The last error the camera gave.
+    pub last_error: String,
+    /// How many openings in a row gave no picture.
+    pub tries: u32,
+    /// Unix seconds when the engine stopped.
+    pub at: u64,
+}
+
 /// USB trouble that was seen (never predicted): counted per session, with the last hour apart.
 #[derive(Clone, Serialize, Default, schemars::JsonSchema)]
 pub struct UsbTroubleStatus {
@@ -851,6 +862,8 @@ pub struct Status {
     pub notices: Vec<Notice>,
     /// USB trouble that was actually seen this session (a camera that stopped answering, a capture drive that vanished or failed a write): None until it happens.
     pub usb_trouble: Option<UsbTroubleStatus>,
+    /// Set when the camera opened but gave no picture several times in a row and the app stopped reconnecting it (issue #329); cleared by opening the camera by hand.
+    pub camera_gave_up: Option<CameraGaveUpStatus>,
     /// Cameras that are plugged in but cannot be used because the maker's library is not installed (or would not load), with what to do about it: said in the status bar instead of a camera that is silently not listed.
     pub camera_sdk: Vec<crate::sdkcheck::SdkProblem>,
     /// Last asynchronous error, shown by the UI until a new action succeeds.
@@ -907,6 +920,7 @@ impl Default for Status {
             memory: Default::default(),
             notices: Vec::new(),
             usb_trouble: None,
+            camera_gave_up: None,
             camera_sdk: vec![],
             error: None,
             seq: 0,
