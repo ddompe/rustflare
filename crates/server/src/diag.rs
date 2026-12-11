@@ -47,6 +47,10 @@ pub fn run() -> i32 {
                     p.as_deref().unwrap_or("?")
                 )),
             }
+            if st.error.is_some() && list.is_empty() && rustflare_camera::asi::zwo_usb_present() {
+                say("driver asi: PROBLEM: a ZWO device is plugged in but the ZWO SDK could not be loaded, so no ZWO camera can be listed (the line above says why and what to do)".to_string());
+                problems += 1;
+            }
             if st.error.is_none() && list.is_empty() && rustflare_camera::asi::zwo_usb_present() {
                 say(format!(
                     "driver asi: a ZWO device is on the USB bus but SDK {} lists 0 cameras: the SDK may be too old for this model (newer cameras are unknown to an old SDK); install the current SDK from ZWO and remove the old copy",

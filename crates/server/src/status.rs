@@ -809,6 +809,8 @@ pub struct Status {
     pub notices: Vec<Notice>,
     /// USB trouble that was actually seen this session (a camera that stopped answering, a capture drive that vanished or failed a write): None until it happens.
     pub usb_trouble: Option<UsbTroubleStatus>,
+    /// Cameras that are plugged in but cannot be used because the maker's library is not installed (or would not load), with what to do about it: said in the status bar instead of a camera that is silently not listed.
+    pub camera_sdk: Vec<crate::sdkcheck::SdkProblem>,
     /// Last asynchronous error, shown by the UI until a new action succeeds.
     pub error: Option<String>,
     pub seq: u64,
@@ -861,6 +863,7 @@ impl Default for Status {
             memory: Default::default(),
             notices: Vec::new(),
             usb_trouble: None,
+            camera_sdk: vec![],
             error: None,
             seq: 0,
         }

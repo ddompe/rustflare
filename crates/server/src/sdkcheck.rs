@@ -1,0 +1,163 @@
+//! A camera that is plugged in but cannot be used because its vendor library is not installed: said in the status (so in the status bar), not only in a log.
+//!
+//! The libraries are loaded at run time (ADR 0014), so a machine without `libasi` simply lists no ZWO camera, and a person with a camera on the bus
+//! has no way to know why. A small thread looks at the USB bus every few seconds (Linux: the files under /sys, no `lsusb`, no SDK) and, for a
+//! device of a vendor whose library is missing, publishes what is wrong and how to fix it. Nothing here opens a camera.
+
+use schemars::JsonSchema;
+use serde::Serialize;
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// One camera that is on the USB bus and cannot be used for want of its vendor library.
+#[derive(Clone, Debug, PartialEq, Serialize, JsonSchema)]
+pub struct SdkProblem {
+    /// The driver that would have listed it (`asi`).
+    pub driver: String,
+    pub vendor: String,
+    /// The product string the device reports (`ASI715MC`), or empty.
+    pub product: String,
+    /// `missing` (no library found) or `cannot_load` (a library is there and could not be loaded).
+    pub kind: String,
+    /// One line, for the status bar.
+    pub text: String,
+    /// What to do, for the opened bar and the diagnostics.
+    pub detail: String,
+}
+
+/// A USB device as far as this check needs it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UsbDevice {
+    pub vendor: u16,
+    pub product: String,
+}
+
+/// Every USB device below `dir` (`/sys/bus/usb/devices`): its vendor id and product string. Interfaces (`1-2:1.0`) have no `idVendor` and are skipped.
+pub fn usb_devices(dir: &Path) -> Vec<UsbDevice> {
+    let mut out = vec![];
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        let Some(vendor) = std::fs::read_to_string(p.join("idVendor")).ok().and_then(|v| u16::from_str_radix(v.trim(), 16).ok()) else { continue };
+        let product = std::fs::read_to_string(p.join("product")).map(|s| s.trim().to_string()).unwrap_or_default();
+        out.push(UsbDevice { vendor, product });
+    }
+    out
+}
+
+const ZWO: u16 = 0x03c3;
+
+/// What the ZWO SDK says about itself: loaded, or the reason it was not.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SdkState {
+    Loaded,
+    Failed(String),
+}
+
+const STEPS: &str = "Install the package libasi, which is in a section of the archive that is off by default (Ubuntu: multiverse, Debian: non-free), then restart the app. \
+Ubuntu: sudo apt install software-properties-common && sudo add-apt-repository multiverse && sudo apt update && sudo apt install libasi. \
+Debian 12: sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sources.list && sudo apt update && sudo apt install libasi. \
+Debian 13: sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources && sudo apt update && sudo apt install libasi. \
+Then: sudo systemctl restart rustflare. (An old copy of the SDK put in /usr/lib by hand can be too old for a recent camera: remove it first.)";
+
+/// The problems the devices on the bus and the state of the ZWO SDK add up to. One entry per vendor (several cameras of one maker say it once).
+pub fn problems(devices: &[UsbDevice], zwo: &SdkState) -> Vec<SdkProblem> {
+    let mut out = vec![];
+    let SdkState::Failed(why) = zwo else { return out };
+    let zwo_devices: Vec<&UsbDevice> = devices.iter().filter(|d| d.vendor == ZWO).collect();
+    if zwo_devices.is_empty() {
+        return out;
+    }
+    let product = zwo_devices.iter().map(|d| d.product.as_str()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
+    let what = if product.is_empty() { "A ZWO camera".to_string() } else { format!("A ZWO camera ({product})") };
+    let missing = why.contains("not found");
+    let (kind, text, detail) = if missing {
+        ("missing", format!("{what} is plugged in, but the ZWO SDK is not installed"), format!("{what} is on the USB bus, but the ZWO camera library (libASICamera2) was not found, so the camera cannot be listed or used. {STEPS}"))
+    } else {
+        ("cannot_load", format!("{what} is plugged in, but the ZWO SDK would not load"), format!("{what} is on the USB bus, but the ZWO camera library (libASICamera2) could not be loaded: {why}. A library for another architecture, a missing dependency or an SDK too old for the app or the camera are the usual reasons: install the current one. {STEPS}"))
+    };
+    out.push(SdkProblem { driver: "asi".into(), vendor: "ZWO".into(), product, kind: kind.into(), text, detail });
+    out
+}
+
+/// The state of the ZWO SDK (this process tries to load it once and keeps the answer).
+#[cfg(feature = "asi")]
+fn zwo_state() -> SdkState {
+    match rustflare_camera::asi::sdk_error() {
+        None => SdkState::Loaded,
+        Some(e) => SdkState::Failed(e),
+    }
+}
+
+/// Without the `asi` feature the app has no ZWO driver at all: nothing to say.
+#[cfg(not(feature = "asi"))]
+fn zwo_state() -> SdkState {
+    SdkState::Loaded
+}
+
+/// Starts the thread that looks at the bus every 5 s and returns what it publishes.
+pub fn spawn() -> Arc<Mutex<Vec<SdkProblem>>> {
+    let shared: Arc<Mutex<Vec<SdkProblem>>> = Arc::new(Mutex::new(vec![]));
+    let out = shared.clone();
+    let _ = std::thread::Builder::new().name("sdkcheck".into()).spawn(move || loop {
+        let dir = Path::new("/sys/bus/usb/devices");
+        if dir.is_dir() {
+            let found = problems(&usb_devices(dir), &zwo_state());
+            if let Ok(mut g) = out.lock() {
+                if *g != found {
+                    *g = found;
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(5));
+    });
+    shared
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dev(vendor: u16, product: &str) -> UsbDevice {
+        UsbDevice { vendor, product: product.into() }
+    }
+
+    #[test]
+    fn a_zwo_camera_without_its_library_is_said_and_without_a_zwo_camera_nothing_is() {
+        let missing = SdkState::Failed("ZWO ASI SDK (libASICamera2) not found. Install the package `libasi` ...".into());
+        let p = problems(&[dev(0x1d6b, "xHCI Host Controller"), dev(ZWO, "ASI715MC")], &missing);
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].driver.as_str(), p[0].kind.as_str(), p[0].product.as_str()), ("asi", "missing", "ASI715MC"));
+        assert!(p[0].text.contains("ASI715MC") && p[0].detail.contains("multiverse") && p[0].detail.contains("non-free") && p[0].detail.contains("systemctl restart"), "{:?}", p[0]);
+        // no ZWO device: a machine without a ZWO camera is not told about a library it does not need
+        assert!(problems(&[dev(0x1d6b, "hub")], &missing).is_empty());
+        // the library loaded: nothing to say
+        assert!(problems(&[dev(ZWO, "ASI715MC")], &SdkState::Loaded).is_empty());
+    }
+
+    #[test]
+    fn a_library_that_is_there_but_would_not_load_says_why_and_two_cameras_are_one_message() {
+        let bad = SdkState::Failed("libASICamera2.so: wrong ELF class: ELFCLASS32".into());
+        let p = problems(&[dev(ZWO, "ASI533MC Pro"), dev(ZWO, "ASI120MM Mini")], &bad);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].kind, "cannot_load");
+        assert_eq!(p[0].product, "ASI533MC Pro, ASI120MM Mini");
+        assert!(p[0].detail.contains("wrong ELF class"));
+    }
+
+    #[test]
+    fn the_bus_is_read_from_sysfs_style_folders_and_interfaces_are_skipped() {
+        let d = std::env::temp_dir().join(format!("rf-sdkcheck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("2-3")).unwrap();
+        std::fs::write(d.join("2-3/idVendor"), "03c3\n").unwrap();
+        std::fs::write(d.join("2-3/product"), "ASI715MC\n").unwrap();
+        std::fs::create_dir_all(d.join("2-3:1.0")).unwrap(); // an interface: no idVendor
+        std::fs::create_dir_all(d.join("usb2")).unwrap();
+        std::fs::write(d.join("usb2/idVendor"), "1d6b\n").unwrap(); // a root hub with no product string
+        let mut found = usb_devices(&d);
+        found.sort_by_key(|x| x.vendor);
+        assert_eq!(found, vec![dev(0x03c3, "ASI715MC"), dev(0x1d6b, "")]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}

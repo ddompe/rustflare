@@ -17,7 +17,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 const DRIVER: &str = "asi";
-const INSTALL_HINT: &str = "ZWO ASI SDK (libASICamera2) not found; install it with: sudo apt install libasi";
+const INSTALL_HINT: &str = "ZWO ASI SDK (libASICamera2) not found. Install the package `libasi` (it is in the section that is off by default: Ubuntu \"multiverse\", Debian \"non-free\"). \
+Ubuntu: sudo apt install software-properties-common && sudo add-apt-repository multiverse && sudo apt update && sudo apt install libasi. \
+Debian 12: sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sources.list && sudo apt update && sudo apt install libasi. \
+Debian 13: sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources && sudo apt update && sudo apt install libasi. \
+Then restart the app: sudo systemctl restart rustflare";
 
 // ASI_CONTROL_TYPE values (ASICamera2.h)
 const ASI_GAIN: c_int = 0;
@@ -431,6 +435,11 @@ fn sdk() -> std::result::Result<Arc<dyn Sdk>, String> {
 
 // ------------------------------------------------------------------ driver
 
+/// Can the ZWO SDK (libASICamera2) be loaded?
+/// Why the ZWO SDK could not be loaded (the result of the first try is kept for the life of the process), or None when it loaded.
+pub fn sdk_error() -> Option<String> { sdk().err() }
+
+
 pub struct AsiDriver;
 
 impl CameraDriver for AsiDriver {
@@ -442,7 +451,13 @@ impl CameraDriver for AsiDriver {
             Err(e) => {
                 // Not an error for users without ZWO cameras: say it once, list nothing.
                 static WARNED: OnceLock<()> = OnceLock::new();
-                WARNED.get_or_init(|| log::info!("ASI driver disabled: {e}"));
+                WARNED.get_or_init(|| {
+                    if zwo_usb_present() {
+                        log::warn!("a ZWO device is plugged in but the ASI driver is disabled: {e}");
+                    } else {
+                        log::info!("ASI driver disabled: {e}");
+                    }
+                });
                 Ok(vec![])
             }
         }
