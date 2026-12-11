@@ -744,6 +744,9 @@ pub struct Engine {
     /// Whether the driver reports its own site and clock: `None` until a read has answered on this connection, `Some(false)` for one that cannot
     /// (a Sky-Watcher board), which the automatic send then serves without comparing.
     mount_reports_site_time: Option<bool>,
+    /// When the Pi's site and time were last given to the mount on this connection (the Pi's Unix seconds): by the automatic send, the button,
+    /// a Go to, a Sync or a flip. What the Aim tab shows for a mount that cannot report its own.
+    site_time_sent: Option<i64>,
     last_site_time_read: Option<Instant>,
     /// The automatic site and time sync has been decided for this connection (sent, or not needed): it happens once per connection.
     auto_sync_done: bool,
@@ -1077,6 +1080,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         pointing_read_ms: None,
         mount_site_time: None,
         mount_reports_site_time: None,
+        site_time_sent: None,
         last_site_time_read: None,
         auto_sync_done: false,
         auto_sync_pref: crate::config::read(storage.config_file()).get("auto_sync_site_time").and_then(|v| v.as_bool()).unwrap_or(true),
@@ -2516,7 +2520,7 @@ impl Engine {
         self.status.seq += 1;
         self.last_publish = Instant::now();
         let ms = self.mount_state;
-        self.status.mount = self.mount.as_ref().map(|m| MountStatus { auto_sync_site_time: self.auto_sync_pref, info: m.info(), tracking: self.mount_tracking, slewing: ms.slewing, at_home: ms.at_home, park: ms.park, alt_az: ms.alt_az, link: m.link().map(|l| l.kind), link_up: m.link().map_or(true, |l| l.up), rate: self.mount_rate, slew_speeds: m.slew_speeds(), can_search_home: m.can_search_home(), can_sync: m.can_sync(), can_set_site_time: m.can_set_site_time(), site_time: self.mount_site_time.map(|(mst, pi_unix, read_at)| crate::sitetime::compare(mst, self.site.map(|s| (s.latitude, s.longitude)), pi_unix, local_offset_minutes(), read_at)), pointing: self.mount_pointing.map(|((ra, dec), at)| {
+        self.status.mount = self.mount.as_ref().map(|m| MountStatus { auto_sync_site_time: self.auto_sync_pref, info: m.info(), tracking: self.mount_tracking, slewing: ms.slewing, at_home: ms.at_home, park: ms.park, alt_az: ms.alt_az, link: m.link().map(|l| l.kind), link_up: m.link().map_or(true, |l| l.up), rate: self.mount_rate, slew_speeds: m.slew_speeds(), can_search_home: m.can_search_home(), can_sync: m.can_sync(), can_set_site_time: m.can_set_site_time(), site_time_sent_unix: self.site_time_sent, site_time: self.mount_site_time.map(|(mst, pi_unix, read_at)| crate::sitetime::compare(mst, self.site.map(|s| (s.latitude, s.longitude)), pi_unix, local_offset_minutes(), read_at)), pointing: self.mount_pointing.map(|((ra, dec), at)| {
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
             let sky = self.site.map(|s| {
                 let (alt, az) = rustflare_tracking::solar::alt_az(ra, dec, now, s.latitude, s.longitude);
@@ -3296,7 +3300,9 @@ impl Engine {
                 self.stop_guiding_quietly();
                 if let Some(st) = self.site {
                     let st = SiteTime { latitude_deg: st.latitude, longitude_east_deg: st.longitude, unix_secs: now_unix as i64, utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60 };
-                    let _ = self.mount.as_mut().ok_or("no mount connected")?.set_site_time(&st);
+                    if self.mount.as_mut().ok_or("no mount connected")?.set_site_time(&st).is_ok() {
+                        self.site_time_sent = Some(st.unix_secs);
+                    }
                 }
                 self.mount.as_mut().ok_or("no mount connected")?.goto_equatorial(target.0, target.1).map_err(s)?;
                 self.mount_tracking = false;
@@ -3453,6 +3459,8 @@ impl Engine {
                     _ => m.equatorial().ok().flatten(),
                 };
                 m.set_site_time(&st).map_err(s)?;
+                self.site_time_sent = Some(st.unix_secs);
+                let m = self.mount.as_mut().ok_or("no mount connected")?;
                 m.goto_equatorial(ra, dec).map_err(s)?;
                 self.mount_tracking = false; // the mount stops for the slew; tracking is switched on at arrival
                 if let Some(b) = body.filter(|b| *b != rustflare_tracking::bodies::Body::Moon) {
@@ -3513,6 +3521,8 @@ impl Engine {
                 // no limit on how far off the mount was: the owner centres the object by eye and the sync is the answer to "the mount is wrong" (a mount far off after a bad Go to, a wrong clock or epoch); the distance is reported instead
                 let st = SiteTime { latitude_deg: site.latitude, longitude_east_deg: site.longitude, unix_secs: now as i64, utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60 };
                 m.set_site_time(&st).map_err(s)?;
+                self.site_time_sent = Some(st.unix_secs);
+                let m = self.mount.as_mut().ok_or("no mount connected")?;
                 m.sync_equatorial(ra, dec).map_err(s)?;
                 self.sync_ha_ref = Some(ha_now);
                 std::thread::sleep(Duration::from_millis(400));
@@ -4463,6 +4473,7 @@ impl Engine {
         }
         self.mount_site_time = None;
         self.mount_reports_site_time = None;
+        self.site_time_sent = None;
         self.last_site_time_read = None;
         self.auto_sync_done = false;
         self.read_mount_site_time();
@@ -4483,6 +4494,7 @@ impl Engine {
         let st = SiteTime { latitude_deg: site.latitude, longitude_east_deg: site.longitude, unix_secs: now as i64, utc_offset_minutes: local_offset_minutes() };
         let before = self.mount_site_time.map(|(m, ..)| m);
         self.mount.as_mut().ok_or("no mount connected")?.set_site_time(&st).map_err(|e| e.to_string())?;
+        self.site_time_sent = Some(st.unix_secs);
         self.read_mount_site_time();
         self.event(if auto { "mount_site_time_auto_sync" } else { "mount_site_time_sync" }, json!({ "latitude": site.latitude, "longitude_east": site.longitude, "unix": st.unix_secs, "utc_offset_minutes": st.utc_offset_minutes,
             "mount_before": before.map(|m| json!({ "latitude": m.latitude_deg, "longitude_east": m.longitude_east_deg, "unix": m.unix_secs, "utc_offset_minutes": m.utc_offset_minutes })),

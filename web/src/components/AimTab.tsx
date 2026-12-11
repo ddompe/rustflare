@@ -8,7 +8,7 @@ import { useDatasheet } from '../datasheet'
 import { isSun, noun, profileForTarget, profileOf, PROFILES } from '../profile'
 import { locate, SiteChoices } from './SiteHelp'
 import { SyncPanel } from './SyncPanel'
-import { clockSummary, placeText, sendReason, spanWords, timeText } from '../mountclock'
+import { mountClockSummary, placeText, sendReason, spanWords, timeText } from '../mountclock'
 
 type Port = { path: string; label: string; driver?: string; model?: string }
 
@@ -288,7 +288,7 @@ function MountClock({ status, openMore, focus, onOpen }: { status: Status; openM
     <tr><th scope="row">{label}</th><td>{mine}</td><td>{pi}</td></tr>
   )
   return (
-    <Disclosure tour="clock" title="Mount time and place" open={open} onToggle={setOpen} summary={<span className="mc-sum">{clockSummary(st)}</span>}>
+    <Disclosure tour="clock" title="Mount time and place" open={open} onToggle={setOpen} summary={<span className="mc-sum">{mountClockSummary(status)}</span>}>
       <div className="mountclock">
         {!st ? (
           <p className="hint-text">This mount cannot report its site and time, so RustFlare cannot compare them with the Pi's.{m.can_set_site_time && ' It keeps the ones the Pi sends: after connecting (the switch below), at each Go to, or with the button.'}</p>

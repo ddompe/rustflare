@@ -346,6 +346,8 @@ impl Engine {
         let st = SiteTime { latitude_deg: site.latitude, longitude_east_deg: site.longitude, unix_secs: now as i64, utc_offset_minutes: chrono::Local::now().offset().local_minus_utc() / 60 };
         let m = self.mount.as_mut().ok_or("no mount connected")?;
         m.set_site_time(&st).map_err(s)?;
+        self.site_time_sent = Some(st.unix_secs);
+        let m = self.mount.as_mut().ok_or("no mount connected")?;
         let before_arcmin = before.map(|b| sep_arcmin(b, (ra, dec)));
         m.sync_equatorial(ra, dec).map_err(s)?;
         self.sync_ha_ref = Some(ha_now);

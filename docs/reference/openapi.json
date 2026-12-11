@@ -1824,6 +1824,14 @@
             ],
             "description": "The site and clock the mount itself holds against the Pi's (issue #104). `None` when the driver cannot read them or nothing was read yet."
           },
+          "site_time_sent_unix": {
+            "description": "When the Pi last gave the mount its site and time on this connection (Unix seconds): the automatic send, the button, a Go to, a Sync or a flip. `None` before the first. For a mount that cannot report its own (`site_time` null), the only sign that it has them.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "slew_speeds": {
             "description": "The manual slew speeds this mount offers (multiples of sidereal), from the driver: the UI builds its list from them.",
             "items": {
