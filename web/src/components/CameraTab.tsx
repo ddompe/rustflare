@@ -199,10 +199,28 @@ export function CameraTab({ status, region, next, setup, openOptics, openCalibra
   })
   useEffect(() => { refresh() }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // the filter wheel, the rotator and the flat cover connect on their own: they are shown with or without a camera
+  const devices = (
+    <>
+      <Disclosure tour="filter-wheel" title="Filter wheel" summary={status?.filter_wheel ? (status.filter_wheel.moving ? 'turning…' : status.filter_wheel.filter ?? '') : 'none'}>
+        <FilterWheelPanel status={status} />
+      </Disclosure>
+      <Disclosure tour="rotator" title="Rotator" summary={status?.rotator ? (status.rotator.moving ? 'turning…' : `${status.rotator.sky_pa_deg.toFixed(0)}°`) : 'none'}>
+        <RotatorPanel status={status} />
+      </Disclosure>
+      <Disclosure tour="flat-cover" title="Flat cover" summary={status?.flat_cover ? (status.flat_cover.cap === 'moving' || status.flat_cover.target_open != null ? 'moving…' : `${status.flat_cover.cap}${status.flat_cover.light_on ? ' · light on' : ''}`) : 'none'}>
+        <FlatCoverPanel status={status} />
+      </Disclosure>
+    </>
+  )
+
   if (!cam) {
     return (
+      <>
+      {setup}
+      <h2 className="sr-only">What are you imaging?</h2>
+      <ProfilePicker status={status} />
       <Section title="Open the camera" error={err}>
-        {setup}
         <div className="field">
           <label htmlFor="cam-pick">Camera</label>
           <select id="cam-pick" value={sel} onChange={(e) => setSel(e.target.value)}>
@@ -215,9 +233,9 @@ export function CameraTab({ status, region, next, setup, openOptics, openCalibra
           <button type="button" className="primary grow" disabled={!sel || busy} onClick={() => { const [driver, id] = sel.split('|'); run(() => api('POST', '/camera/open', { driver, id })) }}>Open camera</button>
         </div>
         {status?.startup.retrying && <p className="hint-text">Reconnecting {status.startup.camera ?? ''} {status.startup.mount ?? ''}… (mount tracking is never switched on automatically)</p>}
-        <h2 className="sr-only">What are you imaging?</h2>
-        <ProfilePicker status={status} />
       </Section>
+      {devices}
+      </>
     )
   }
 
@@ -251,15 +269,7 @@ export function CameraTab({ status, region, next, setup, openOptics, openCalibra
       <Disclosure tour="frame-size" title="Frame size" summary={((status?.camera?.binning_modes?.length ?? 0) > 1 ? `binning ${status?.camera?.binning && status.camera.binning > 1 ? `${status.camera.binning}×${status.camera.binning}` : 'off'} · ` : '') + (status?.roi ? regionLabel({ x: status.roi.x, y: status.roi.y, w: status.roi.width, h: status.roi.height }, { w: status.roi.sensor_width, h: status.roi.sensor_height }, status.roi.limits, status.camera?.binning ?? 1) : '')}>
         <RoiControl status={status} region={region} />
       </Disclosure>
-      <Disclosure tour="filter-wheel" title="Filter wheel" summary={status?.filter_wheel ? (status.filter_wheel.moving ? 'turning…' : status.filter_wheel.filter ?? '') : 'none'}>
-        <FilterWheelPanel status={status} />
-      </Disclosure>
-      <Disclosure tour="rotator" title="Rotator" summary={status?.rotator ? (status.rotator.moving ? 'turning…' : `${status.rotator.sky_pa_deg.toFixed(0)}°`) : 'none'}>
-        <RotatorPanel status={status} />
-      </Disclosure>
-      <Disclosure tour="flat-cover" title="Flat cover" summary={status?.flat_cover ? (status.flat_cover.cap === 'moving' || status.flat_cover.target_open != null ? 'moving…' : `${status.flat_cover.cap}${status.flat_cover.light_on ? ' · light on' : ''}`) : 'none'}>
-        <FlatCoverPanel status={status} />
-      </Disclosure>
+      {devices}
       <div className="cal-row" data-tour="flats-darks">
         <div className="cal-line"><b>Flats and darks</b><span className="hint-text" role="status">{calibrationLine(status)}</span></div>
         <button type="button" onClick={openCalibration}>Manage</button>
