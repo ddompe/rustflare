@@ -105,6 +105,11 @@
     "short": "A motorised wheel of filters in front of the camera. A recording or each HDR lane can name its filter: the wheel turns to it before the first frame, and a flat is taken, and used, per filter."
   },
   {
+    "id": "rotator",
+    "term": "Rotator",
+    "short": "A motorised ring that turns the camera around the optical axis (a camera angle adjuster such as the ZWO CAA), so the picture on the sensor turns with it. The angle is kept per rotator and written into every recording."
+  },
+  {
     "id": "flat-cover",
     "term": "Flat cover",
     "short": "A motorised cap over the front of the telescope, often with a flat light behind it (a flip-flat). Closed with the light on, it gives the evenly lit surface for flats."

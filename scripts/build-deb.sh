@@ -42,15 +42,16 @@ fi
 
 # --features eaf: ZWO EAF focusers, loads libEAFFocuser (bundled in /opt/rustflare/lib) at run time
 # --features efw: ZWO EFW filter wheels, loads libEFWFilter (bundled in /opt/rustflare/lib) at run time
+# --features caa: ZWO CAA rotators, loads libCAA (bundled in /opt/rustflare/lib) at run time
 # --features asi: ZWO ASI cameras, loads libASICamera2 (bundled in /opt/rustflare/lib, ADR 0043) at run time, ADR 0014
 # --features ble: Bluetooth mount link over BlueZ/D-Bus (pure Rust zbus, bluez is a Recommends), ADR 0015
 # --features toupcam: ToupTek cameras and EFW filter wheels, loads libtoupcam (INDI's libtoupcam package) at run time, ADR 0038
 # --features playerone: Player One camera support (bundles the vendor library, see ADR 0006)
-cargo zigbuild --release -p rustflare-server --features playerone,asi,eaf,efw,ble,toupcam --target "$TARGET.$GLIBC"
+cargo zigbuild --release -p rustflare-server --features playerone,asi,eaf,efw,caa,ble,toupcam --target "$TARGET.$GLIBC"
 # the stacker: no native dependencies, a separate low-priority program (docs/project/proposal-onboard-stacking.md)
 cargo zigbuild --release -p rustflare-stack --target "$TARGET.$GLIBC"
 
-# ZWO's libraries (camera, filter wheel, EAF) ship in the package, in /opt/rustflare/lib (ADR 0043). They are not in the repository: the fetch script
+# ZWO's libraries (camera, filter wheel, EAF, rotator) ship in the package, in /opt/rustflare/lib (ADR 0043). They are not in the repository: the fetch script
 # downloads them from the release named in vendor/sdk-manifest.json (or takes them from RUSTFLARE_VENDOR_DIR) and checks every sha256 (it skips
 # what is already in vendor/.cache, verified). Staged where the package's asset list looks for them.
 STAGE="${CARGO_TARGET_DIR:-target}/$TARGET/release/vendor-lib"

@@ -78,6 +78,55 @@
  },
  {
   "method": "GET",
+  "path": "/api/rotators",
+  "tag": "read",
+  "summary": "Lists the rotators found (a ZWO CAA, the simulator).",
+  "description": "Lists the rotators (camera angle adjusters) found: `driver`, `id`, `name`. The id the SDK gives changes when a rotator is plugged in again."
+ },
+ {
+  "method": "POST",
+  "path": "/api/rotator/open",
+  "tag": "session",
+  "summary": "Connects a rotator: {driver, id}.",
+  "description": "Connects a rotator `{\"driver\", \"id\"}`. It is remembered and reconnected by itself after a start or a USB drop, found again by its serial number when the SDK has renumbered it. Its sky angle offset, direction and name are kept per rotator (by serial number)."
+ },
+ {
+  "method": "POST",
+  "path": "/api/rotator/close",
+  "tag": "session",
+  "summary": "Disconnects the rotator.",
+  "description": "Disconnects the rotator and forgets it (it is not reconnected by itself until it is connected again)."
+ },
+ {
+  "method": "POST",
+  "path": "/api/rotator/move",
+  "tag": "moves",
+  "summary": "Turns the rotator: {to} a mechanical angle, {sky} a sky angle or {by} an amount in degrees; refused while a recording runs.",
+  "description": "Turns the rotator: to a mechanical angle `{\"to\": 120}`, to a sky position angle `{\"sky\": 30}` (the offset set by sync is applied) or by an amount from where it is, or was last sent, `{\"by\": -10}`; exactly one of the three. It returns at once and `status.rotator` follows the move. A CAA cannot turn through the end stop at 0/360: an angle outside its range is refused. Refused while a recording runs and while the rotator is turned with its hand control."
+ },
+ {
+  "method": "POST",
+  "path": "/api/rotator/halt",
+  "tag": "session",
+  "summary": "Stops the rotator where it is.",
+  "description": "Stops the rotator where it is. Allowed while a recording runs (a stop is never refused). A rotator turned with its hand control cannot be stopped from here."
+ },
+ {
+  "method": "PUT",
+  "path": "/api/rotator/settings",
+  "tag": "settings",
+  "summary": "The motor direction {reverse} and the owner's name {label} for the open rotator.",
+  "description": "The motor direction `{\"reverse\": true}` (written into the rotator and applied again every time it connects; refused while it moves) and the owner's name for it `{\"label\": \"Main\"}` (24 characters). Saved in the settings file under the rotator's serial number."
+ },
+ {
+  "method": "POST",
+  "path": "/api/rotator/sync",
+  "tag": "settings",
+  "summary": "Says the picture is at the sky angle {sky} now: the offset is kept per rotator.",
+  "description": "Says that the picture is NOW at the sky position angle `{\"sky\": 30}` (degrees): the difference to the rotator's angle is kept under its serial number and added to every sky angle shown or written (FITS `OBJCTROT`, the recording's note). Nothing moves. Refused while the rotator moves."
+ },
+ {
+  "method": "GET",
   "path": "/api/flat-covers",
   "tag": "read",
   "summary": "Lists the flat covers found (a Gemini flip-flat, the simulator).",

@@ -4,30 +4,32 @@
 # collects the release assets in vendor/.cache/upload-<tag>/. It uploads NOTHING: the last lines print the `gh release create` command
 # that the owner runs after reviewing the diff.
 #
-# Usage: scripts/update-vendor-sdks.sh [--tag vendor-sdks-YYYY-MM] --asi <dir|tarball> --efw <dir|tarball> --eaf <dir|tarball> [--poa-fw <dir|tarball>]
+# Usage: scripts/update-vendor-sdks.sh [--tag vendor-sdks-YYYY-MM] --asi <dir|tarball> --efw <dir|tarball> --eaf <dir|tarball> [--caa <dir|tarball>] [--poa-fw <dir|tarball>]
 #   --asi     ZWO ASI Camera SDK for Linux and macOS (ASI_linux_mac_SDK_V1.42/ : lib/armv8, lib/x64, include/, license.txt)
 #   --efw     ZWO EFW SDK (EFW_Linux_macOS_SDK_V1.8.6.tar.bz2, or its efw/ folder)
 #   --eaf     ZWO EAF SDK (EAF_Linux_macOS_SDK_V1.8.5.tar.bz2, or its eaf/ folder)
+#   --caa     ZWO CAA rotator SDK (CAA_Linux_macOS_SDK_V1.6.1.tar.bz2, or its caa/ folder; lib/x64 holds libCAA.so.1.6.1, no header copy is needed beyond CAA_API.h)
 #   --poa-fw  Player One filter wheel SDK (PlayerOne_FilterWheel_SDK_Linux_V1.2.3.tar): kept in the manifest, not packaged (no driver yet)
 # A tarball is unpacked into a scratch folder (set TMPDIR to a disk with room; it is removed at the end).
 # Then: update the version table in vendor/zwo/README.md and docs/reference/hardware.md, compare the declarations in
-# crates/*/src/{asi,efw,eaf}.rs with vendor/zwo/include/*.h, run the tests and scripts/build-deb.sh with RUSTFLARE_VENDOR_DIR set to the upload folder.
+# crates/*/src/{asi,efw,eaf,caa}.rs with vendor/zwo/include/*.h, run the tests and scripts/build-deb.sh with RUSTFLARE_VENDOR_DIR set to the upload folder.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-TAG="vendor-sdks-$(date +%Y-%m)"; ASI=""; EFW=""; EAF=""; POA=""
+TAG="vendor-sdks-$(date +%Y-%m)"; ASI=""; EFW=""; EAF=""; CAA=""; POA=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --tag) TAG="$2"; shift ;;
     --asi) ASI="$2"; shift ;;
     --efw) EFW="$2"; shift ;;
     --eaf) EAF="$2"; shift ;;
+    --caa) CAA="$2"; shift ;;
     --poa-fw) POA="$2"; shift ;;
-    *) sed -n 2,15p "$0" >&2; exit 2 ;;
+    *) sed -n 2,16p "$0" >&2; exit 2 ;;
   esac
   shift
 done
-[ -n "$ASI" ] && [ -n "$EFW" ] && [ -n "$EAF" ] || { sed -n 2,15p "$0" >&2; exit 2; }
+[ -n "$ASI" ] && [ -n "$EFW" ] && [ -n "$EAF" ] || { sed -n 2,16p "$0" >&2; exit 2; }
 
 SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/rf-vendor.XXXXXX")
 trap 'rm -rf "$SCRATCH"' EXIT
@@ -66,19 +68,22 @@ version_of() { basename "$1" | sed -E 's/.*\.so\.//'; }
 ZWO_URL="https://www.zwoastro.com/software/"
 ZWO_LIC="MIT (Copyright (c) 2015, ZWO Company), vendor/zwo/LICENSE-ZWO-SDK.txt"
 ASI_ROOT=$(root_of "$ASI" asi); EFW_ROOT=$(root_of "$EFW" efw); EAF_ROOT=$(root_of "$EAF" eaf)
+CAA_ROOT=""; [ -n "$CAA" ] && CAA_ROOT=$(root_of "$CAA" caa)
 for pair in "arm64:armv8" "amd64:x64"; do
   A=${pair%%:*}; S=${pair##*:}
   f=$(pick "$ASI_ROOT" "$S" libASICamera2); add ZWO "ASI Camera SDK" "$A" libASICamera2.so zwo "$f" "$ZWO_URL" "$ZWO_LIC" true "$(version_of "$f")"
   f=$(pick "$EFW_ROOT" "$S" libEFWFilter);  add ZWO "EFW filter wheel SDK" "$A" libEFWFilter.so zwo "$f" "$ZWO_URL" "$ZWO_LIC" true "$(version_of "$f")"
   f=$(pick "$EAF_ROOT" "$S" libEAFFocuser); add ZWO "EAF focuser SDK" "$A" libEAFFocuser.so zwo "$f" "$ZWO_URL" "$ZWO_LIC" true "$(version_of "$f")"
+  if [ -n "$CAA" ]; then f=$(pick "$CAA_ROOT" "$S" libCAA); add ZWO "CAA rotator SDK" "$A" libCAA.so zwo "$f" "$ZWO_URL" "$ZWO_LIC" true "$(version_of "$f")"; fi
 done
 # licence texts and headers stay in the repository (small, and the licence says to ship its notice)
 mkdir -p vendor/zwo/include
 cp "$ASI_ROOT/license.txt" vendor/zwo/LICENSE-ZWO-SDK.txt
-for l in "$EFW_ROOT/license.txt" "$EAF_ROOT/license.txt"; do
+for l in "$EFW_ROOT/license.txt" "$EAF_ROOT/license.txt" ${CAA_ROOT:+"$CAA_ROOT/license.txt"}; do
   cmp -s "$ASI_ROOT/license.txt" "$l" || echo "WARNING: $l differs from the ASI licence: read it before going on" >&2
 done
 cp "$ASI_ROOT/include/ASICamera2.h" "$EFW_ROOT/include/EFW_filter.h" "$EAF_ROOT/include/EAF_focuser.h" vendor/zwo/include/
+[ -z "$CAA_ROOT" ] || cp "$CAA_ROOT/include/CAA_API.h" vendor/zwo/include/
 
 if [ -n "$POA" ]; then
   POA_ROOT=$(root_of "$POA" poa)

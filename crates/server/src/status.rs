@@ -425,6 +425,37 @@ pub struct EclipseStatus {
     pub warning: Option<String>,
 }
 
+/// An open rotator (a camera angle adjuster): where it is, in its own (mechanical) degrees and as a sky position angle. See ADR 0045.
+#[derive(Clone, Serialize, schemars::JsonSchema)]
+pub struct RotatorStatus {
+    pub driver: String,
+    pub id: String,
+    pub name: String,
+    /// The name the owner gave it (saved under its identity); `null` when none.
+    pub label: Option<String>,
+    /// The rotator's own serial number (what its settings are saved under); `null` when it has none.
+    pub identity: Option<String>,
+    pub firmware: Option<String>,
+    /// Where it is in the rotator's own degrees (0 to 360 for a CAA).
+    pub angle_deg: f64,
+    /// The sky position angle the picture is at: the angle plus the offset the owner synced (`sync`), 0 to 360.
+    pub sky_pa_deg: f64,
+    /// Added to the angle to get the sky position angle.
+    pub offset_deg: f64,
+    /// Where it was last sent (in its own degrees), until it is there.
+    pub target_deg: Option<f64>,
+    pub moving: bool,
+    /// It is being turned with its hand control: it cannot be stopped from here.
+    pub hand_control: bool,
+    /// Moving for longer than it should (the limit grows with the distance): it may never say it arrived; disconnecting and connecting it again clears it.
+    pub stuck: bool,
+    /// The lowest and highest angle it can reach.
+    pub min_deg: f64,
+    pub max_deg: f64,
+    /// The motor runs the other way (`null`: this rotator has no such setting).
+    pub reverse: Option<bool>,
+}
+
 /// An open filter wheel: where it is and what is in it. Slots count from 0; the screen shows them from 1.
 #[derive(Clone, Serialize, schemars::JsonSchema)]
 pub struct FilterWheelStatus {
@@ -849,6 +880,8 @@ pub struct Status {
     pub focuser: Option<FocuserStatus>,
     /// The filter wheel, when one is open.
     pub filter_wheel: Option<FilterWheelStatus>,
+    /// The rotator (camera angle adjuster), when one is open.
+    pub rotator: Option<RotatorStatus>,
     /// The flat cover, when one is open.
     pub flat_cover: Option<FlatCoverStatus>,
     /// In an eclipse: the Moon's disc against the Sun (fitted from the bite while some of the Sun is lit, carried on at its speed in totality).
@@ -912,6 +945,7 @@ impl Default for Status {
             mount: None,
             focuser: None,
             filter_wheel: None,
+            rotator: None,
             flat_cover: None,
             occluder: None,
             eclipse: None,

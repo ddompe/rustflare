@@ -46,6 +46,20 @@
     },
     {
       "vendor": "ZWO",
+      "product": "CAA rotator SDK",
+      "sdk_version": "1.6.1",
+      "arch": "arm64",
+      "file": "libCAA.so",
+      "asset": "zwo-arm64-libCAA.so",
+      "size": 393248,
+      "sha256": "2226d48c9e66e63c2a7277bc45085d2c68af145f6cc3cb4ae8e93d9df8923d5f",
+      "origin_file": "libCAA.so.1.6.1",
+      "source": "https://www.zwoastro.com/software/",
+      "licence": "MIT (Copyright (c) 2015, ZWO Company), vendor/zwo/LICENSE-ZWO-SDK.txt",
+      "packaged": true
+    },
+    {
+      "vendor": "ZWO",
       "product": "ASI Camera SDK",
       "sdk_version": "1.42",
       "arch": "amd64",
@@ -82,6 +96,20 @@
       "size": 814064,
       "sha256": "8f3cca75603db8efb62d2b587629f4cfe26afdd31eb80293e93ed94b68f57e2c",
       "origin_file": "libEAFFocuser.so.1.8.5",
+      "source": "https://www.zwoastro.com/software/",
+      "licence": "MIT (Copyright (c) 2015, ZWO Company), vendor/zwo/LICENSE-ZWO-SDK.txt",
+      "packaged": true
+    },
+    {
+      "vendor": "ZWO",
+      "product": "CAA rotator SDK",
+      "sdk_version": "1.6.1",
+      "arch": "amd64",
+      "file": "libCAA.so",
+      "asset": "zwo-amd64-libCAA.so",
+      "size": 409304,
+      "sha256": "9a4d626a9a3d2f4229de0749b524533e0a59a6b78c4bf6f61ef76513d84d8218",
+      "origin_file": "libCAA.so.1.6.1",
       "source": "https://www.zwoastro.com/software/",
       "licence": "MIT (Copyright (c) 2015, ZWO Company), vendor/zwo/LICENSE-ZWO-SDK.txt",
       "packaged": true

@@ -1272,7 +1272,7 @@ button.rec-stop { cursor: pointer; }
 .rail-note { position: absolute; left: calc(100% + .4rem); top: 0; width: 13rem; z-index: 9; padding: .5rem .6rem; background: var(--surface); border: 1.5px solid var(--control-line); border-radius: var(--radius); font-size: .85rem; box-shadow: 0 8px 24px #0009; }
 .stage { position: absolute; inset: 0; pointer-events: none; z-index: 7; }
 .stage > * { pointer-events: auto; }
-.stage .solve-card { position: absolute; max-height: 100%; }
+.stage .solve-card { position: absolute; max-height: calc(100% - .5rem); }
 .stage .solve-card.pcard-left { left: .25rem; right: auto; bottom: .25rem; }
 .stage .solve-card.pcard-right { right: .25rem; bottom: .25rem; }
 .solve-head { cursor: grab; touch-action: none; gap: .4rem; } .solve-head:active { cursor: grabbing; }
@@ -1290,6 +1290,32 @@ button.rec-stop { cursor: pointer; }
 .solve-card.compact .goto-rows { margin: .2rem 0 .4rem; font-size: .85rem; }
 .solve-card.compact .solve-head { padding: .25rem 0; }
 .focus-pos { display: block; margin: .3rem 0; }
+/* The rotator card: a dial beside the angle, six step buttons, a Go to row. Compact (a phone) shrinks the dial and keeps every touch target 44 px high. */
+.rot-top { display: flex; align-items: center; gap: .6rem; margin: .3rem 0; }
+.rot-dial { width: 6.5rem; height: 6.5rem; flex: none; cursor: crosshair; touch-action: manipulation; }
+.rot-ring { fill: none; stroke: var(--line); stroke-width: 2; }
+.rot-tick { stroke: var(--muted); stroke-width: 1.5; }
+.rot-num { fill: var(--muted); font-size: 9px; }
+.rot-needle { fill: var(--accent, currentColor); }
+.rot-tail { fill: var(--muted); opacity: .5; }
+.rot-hub { fill: var(--surface); stroke: var(--muted); stroke-width: 1.5; }
+.rot-read { display: flex; flex-direction: column; font-size: 1.05rem; min-width: 0; }
+.rot-read b { font-size: 1.5rem; font-variant-numeric: tabular-nums; }
+.rot-sub { font-size: .8rem; }
+.rot-steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: .25rem; margin: .4rem 0; }
+.rot-steps button { min-height: 44px; padding: 0; font-variant-numeric: tabular-nums; }
+.rot-go { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .25rem .4rem; align-items: end; margin: .4rem 0; }
+.rot-go label { grid-column: 1 / -1; color: var(--muted); font-size: .85rem; font-weight: 600; }
+.rot-go input, .rot-sync input { min-width: 0; width: 100%; min-height: 44px; }
+.rot-go button { min-height: 44px; }
+.rot-sync { margin: .4rem 0 .1rem; }
+.rot-sync summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: var(--muted); font-size: .9rem; }
+.rot-sync label { display: block; color: var(--muted); font-size: .85rem; font-weight: 600; margin: .3rem 0; }
+.solve-card.compact .rot-dial { width: 4.2rem; height: 4.2rem; }
+.solve-card.compact .rot-read b { font-size: 1.25rem; }
+.solve-card.compact .rot-steps { margin: .25rem 0; }
+.solve-card.compact .rot-go { margin: .25rem 0; }
+.solve-card.compact .switch .hint-text { display: none; }
 .quick > .quick-rec { flex: 1 1 0; min-width: 0; overflow: hidden; }
 .quick-rec .qr-text { flex: 1 1 0; min-width: 0; overflow: hidden; }
 
