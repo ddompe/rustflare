@@ -34,11 +34,23 @@ export function clockSummary(st: MountSiteTime | null | undefined): string {
   return `${time} · ${place}`
 }
 
+/**
+ * The section's summary: the comparison for a mount that reports its site and time; for one that only takes them (a Sky-Watcher), when the Pi
+ * last gave them ("sent by the Pi at 10:09 · not reported by the mount", "not sent yet · not reported by the mount").
+ */
+export function mountClockSummary(status: Status): string {
+  const m = status.mount
+  if (m?.site_time || !m?.can_set_site_time) return clockSummary(m?.site_time)
+  const sent = m.site_time_sent_unix
+  const at = sent != null ? new Date(sent * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : null
+  return `${at ? `sent by the Pi at ${at}` : 'not sent yet'} · not reported by the mount`
+}
+
 /** Why the mount cannot be sent the Pi's site and time right now, or null. */
 export function sendReason(status: Status): string | null {
   const m = status.mount
   if (!m) return 'No mount is connected.'
-  if (!m.site_time) return 'This mount cannot report its site and time.'
+  if (!m.can_set_site_time) return 'This mount cannot be sent a site and time.'
   if (!status.site) return 'Save your site first: the Pi has nothing to send.'
   if (m.park === 'parked' || m.park === 'parking') return 'The mount is parked: unpark it first.'
   if (m.slewing || status.goto || status.flip) return 'The mount is moving: wait until it stops.'

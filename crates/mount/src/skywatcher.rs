@@ -546,6 +546,9 @@ impl<P: Port> Mount for SkyWatcher<P> {
         Ok(self.sky_position(c1, c2))
     }
 
+    /// Takes the site and time (kept here); cannot report them, as `read_site_time` stays at the trait's `None`.
+    fn can_set_site_time(&self) -> bool { true }
+
     /// The motor controller has no clock or site: the app's are kept here, and the pointing is worked out from them.
     fn set_site_time(&mut self, st: &SiteTime) -> Result<()> {
         self.site = Some((st.latitude_deg, st.longitude_east_deg));
@@ -820,6 +823,12 @@ mod tests {
         // without a site there is no pointing to give
         let mut m = mount(&format!("={}\r={}\r", enc_pos(0), enc_pos(0)));
         assert_eq!(m.equatorial().unwrap(), None);
+        // the board takes the site and time (the app offers to send them) but cannot report them, and keeping them writes nothing to it
+        assert!(m.can_set_site_time());
+        assert_eq!(m.read_site_time().unwrap(), None);
+        m.port.written.clear();
+        site(&mut m);
+        assert_eq!(m.port.written, "");
     }
 
     #[test]

@@ -8,7 +8,7 @@ import { useDatasheet } from '../datasheet'
 import { isSun, noun, profileForTarget, profileOf, PROFILES } from '../profile'
 import { locate, SiteChoices } from './SiteHelp'
 import { SyncPanel } from './SyncPanel'
-import { clockSummary, placeText, sendReason, spanWords, timeText } from '../mountclock'
+import { mountClockSummary, placeText, sendReason, spanWords, timeText } from '../mountclock'
 
 type Port = { path: string; label: string; driver?: string; model?: string }
 
@@ -288,10 +288,10 @@ function MountClock({ status, openMore, focus, onOpen }: { status: Status; openM
     <tr><th scope="row">{label}</th><td>{mine}</td><td>{pi}</td></tr>
   )
   return (
-    <Disclosure tour="clock" title="Mount time and place" open={open} onToggle={setOpen} summary={<span className="mc-sum">{clockSummary(st)}</span>}>
+    <Disclosure tour="clock" title="Mount time and place" open={open} onToggle={setOpen} summary={<span className="mc-sum">{mountClockSummary(status)}</span>}>
       <div className="mountclock">
         {!st ? (
-          <p className="hint-text">This mount cannot report its site and time, so RustFlare cannot compare them with the Pi's.</p>
+          <p className="hint-text">This mount cannot report its site and time, so RustFlare cannot compare them with the Pi's.{m.can_set_site_time && ' It keeps the ones the Pi sends: after connecting (the switch below), at each Go to, or with the button.'}</p>
         ) : (
           <>
             <table className="clocktable">
@@ -308,8 +308,8 @@ function MountClock({ status, openMore, focus, onOpen }: { status: Status; openM
         <button type="button" className="wide" disabled={busy || !!reason} aria-describedby={reason ? 'why-sendtime' : undefined} onClick={() => run(() => api('POST', '/mount/sync-site-time'))}>{busy ? 'Sending…' : 'Send site and time to the mount'}</button>
         {reason && <div className="gate-why hint-text" id="why-sendtime">{reason}</div>}
         <Switch label="Send them by themselves when connecting" checked={!!status.mount?.auto_sync_site_time} onChange={(on) => run(() => api('PUT', '/mount/auto-site-time', { enabled: on }))}
-          hint="For mounts without a clock battery. After connecting, the Pi sends its site and time if they differ, when its own clock is synchronised, a site is saved and the mount is not moving. It moves nothing." />
-        {st && !status.site && (
+          hint="For mounts without a clock battery. After connecting, the Pi sends its site and time if they differ (or always, to a mount that cannot report its own), when its own clock is synchronised, a site is saved and the mount is not moving. It moves nothing." />
+        {(st || m.can_set_site_time) && !status.site && (
           <div className="needs" role="note">
             <b>Set your site first.</b> The Pi sends its saved position and clock.
             <SiteChoices busy={busy} onUse={() => saveMyLocation(run)} onType={openMore && (() => openMore('site'))} />

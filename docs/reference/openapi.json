@@ -1954,6 +1954,10 @@
             "description": "Whether the driver can search for the mechanical home position (`POST /api/mount/search-home`).",
             "type": "boolean"
           },
+          "can_set_site_time": {
+            "description": "The driver can be sent the Pi's site and time (`POST /api/mount/sync-site-time`), whether or not it can report its own (`site_time`).",
+            "type": "boolean"
+          },
           "can_sync": {
             "description": "The driver can sync the mount's pointing model to a known object (the Aim tab's Sync).",
             "type": "boolean"
@@ -2011,6 +2015,14 @@
             ],
             "description": "The site and clock the mount itself holds against the Pi's (issue #104). `None` when the driver cannot read them or nothing was read yet."
           },
+          "site_time_sent_unix": {
+            "description": "When the Pi last gave the mount its site and time on this connection (Unix seconds): the automatic send, the button, a Go to, a Sync or a flip. `None` before the first. For a mount that cannot report its own (`site_time` null), the only sign that it has them.",
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "slew_speeds": {
             "description": "The manual slew speeds this mount offers (multiples of sidereal), from the driver: the UI builds its list from them.",
             "items": {
@@ -2033,6 +2045,7 @@
         "required": [
           "auto_sync_site_time",
           "can_search_home",
+          "can_set_site_time",
           "can_sync",
           "info",
           "link_up",
@@ -7396,7 +7409,7 @@
     },
     "/api/mount/auto-site-time": {
       "put": {
-        "description": "Mount: auto site time. Body: `{\"enabled\"}`: whether the Pi sends its site and time by itself once after connecting when they differ (default on; `status.mount.auto_sync_site_time`)",
+        "description": "Mount: auto site time. Body: `{\"enabled\"}`: whether the Pi sends its site and time by itself once after connecting when they differ, or always to a mount that can take them but cannot report them (a Sky-Watcher board) (default on; `status.mount.auto_sync_site_time`)",
         "operationId": "put_api_mount_auto_site_time",
         "requestBody": {
           "content": {
