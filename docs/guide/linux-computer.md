@@ -33,7 +33,24 @@ sudo apt install bluez               # a Bluetooth mount (the ZWO AM3 over Bluet
 sudo apt install libasi              # ZWO cameras and the ZWO EAF focuser: see the next paragraph
 ```
 
-**`libasi` is not in the default sources of Debian or Ubuntu.** It is in Debian's **non-free** section and Ubuntu's **multiverse** (Ubuntu 24.04 has version 1.27). Enable the section first (Ubuntu: `sudo add-apt-repository multiverse`; Debian: add `non-free` to your sources), then `sudo apt update && sudo apt install libasi`. Raspberry Pi OS has it enabled already. Without it a ZWO camera is not listed. Player One cameras need nothing: their library is part of the package.
+**`libasi` is not in the default sources of Debian or Ubuntu.** It is in Debian's **non-free** section and Ubuntu's **multiverse** (Ubuntu 24.04 has version 1.27). Enable the section first, then `sudo apt update && sudo apt install libasi`, and restart the app (`sudo systemctl restart rustflare`):
+
+```sh
+# Ubuntu
+sudo apt install software-properties-common   # gives the command add-apt-repository (a minimal install lacks it: "command not found")
+sudo add-apt-repository multiverse
+sudo apt update && sudo apt install libasi
+
+# Debian 12 (sources.list): append non-free to every deb line that lacks it
+sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sources.list
+sudo apt update && sudo apt install libasi
+
+# Debian 13 (deb822: /etc/apt/sources.list.d/debian.sources)
+sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources
+sudo apt update && sudo apt install libasi
+```
+
+The package prints these same steps when it is installed without `libasi`, the app's log and the camera self-test (`More > Send diagnostics`) repeat them when a ZWO camera is plugged in and the library is missing. Raspberry Pi OS has it enabled already. Without it a ZWO camera is not listed. Player One cameras need nothing: their library is part of the package.
 
 ## What is different from a Pi
 

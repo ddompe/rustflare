@@ -36,6 +36,12 @@ pub fn run() -> i32 {
             }
         };
         say(format!("driver {name}: {} camera(s) listed in {} ms", list.len(), t.elapsed().as_millis()));
+        // a ZWO camera that is plugged in and cannot be listed because the SDK is not installed: the commonest reason a ZWO camera is "not found"
+        #[cfg(feature = "asi")]
+        if name == "asi" && list.is_empty() && rustflare_camera::asi::zwo_device_on_usb() && !rustflare_camera::asi::sdk_present() {
+            say(format!("driver {name}: PROBLEM: a ZWO device is plugged in but the ZWO SDK is not installed, so no ZWO camera can be listed. {}", rustflare_camera::asi::install_hint()));
+            problems += 1;
+        }
         for info in list {
             found += 1;
             say(format!("camera {name}/{}: \"{}\": opening ...", info.id, info.name));

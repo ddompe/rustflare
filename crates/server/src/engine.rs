@@ -836,6 +836,8 @@ pub struct Engine {
     last_resume_save: Instant,
     /// Power: the sampler's snapshot, the settings, the awake lock and the state of the rules that read the battery and the supply (power.rs).
     power_src: Arc<Mutex<crate::power::Snapshot>>,
+    /// What the bus check says about cameras whose library is missing (the thread of `sdkcheck`).
+    sdk_src: Arc<Mutex<Vec<crate::sdkcheck::SdkProblem>>>,
     power_override: Option<crate::power::Snapshot>,
     power_settings: crate::power::PowerSettings,
     awake: Option<crate::power::AwakeLock>,
@@ -1125,6 +1127,7 @@ pub fn spawn_with_sky(storage: Arc<Storage>, stretch: Arc<std::sync::atomic::Ato
         resume_after_drop: load_resume(&storage),
         last_resume_save: Instant::now(),
         power_src: if cfg!(test) { Arc::new(Mutex::new(crate::power::Snapshot::default())) } else { crate::power::spawn() },
+        sdk_src: if cfg!(test) { Arc::new(Mutex::new(vec![])) } else { crate::sdkcheck::spawn() },
         power_override: None,
         power_settings: load_power_settings(&storage),
         awake: None,
@@ -5034,6 +5037,11 @@ impl Engine {
         self.last_power_step = Instant::now();
         let now = Instant::now();
         let snap = self.power_override.clone().unwrap_or_else(|| self.power_src.lock().map(|g| g.clone()).unwrap_or_default());
+        let sdk = self.sdk_src.lock().map(|g| g.clone()).unwrap_or_default();
+        if sdk != self.status.camera_sdk {
+            if let Some(p) = sdk.first() { self.event("camera_sdk_problem", json!({ "driver": p.driver, "kind": p.kind, "product": p.product })); }
+            self.status.camera_sdk = sdk;
+        }
         let recording = !matches!(self.job, Job::Idle);
 
         // the supply

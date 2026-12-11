@@ -2624,6 +2624,43 @@
         ],
         "type": "object"
       },
+      "SdkProblem": {
+        "description": "One camera that is on the USB bus and cannot be used for want of its vendor library.",
+        "properties": {
+          "detail": {
+            "description": "What to do, for the opened bar and the diagnostics.",
+            "type": "string"
+          },
+          "driver": {
+            "description": "The driver that would have listed it (`asi`).",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`missing` (no library found) or `cannot_load` (a library is there and could not be loaded).",
+            "type": "string"
+          },
+          "product": {
+            "description": "The product string the device reports (`ASI715MC`), or empty.",
+            "type": "string"
+          },
+          "text": {
+            "description": "One line, for the status bar.",
+            "type": "string"
+          },
+          "vendor": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail",
+          "driver",
+          "kind",
+          "product",
+          "text",
+          "vendor"
+        ],
+        "type": "object"
+      },
       "SessionLogStatus": {
         "properties": {
           "bytes": {
@@ -3078,6 +3115,13 @@
               }
             ]
           },
+          "camera_sdk": {
+            "description": "Cameras that are plugged in but cannot be used because the maker's library is not installed (or would not load), with what to do about it: said in the status bar instead of a camera that is silently not listed.",
+            "items": {
+              "$ref": "#/components/schemas/SdkProblem"
+            },
+            "type": "array"
+          },
           "capture": {
             "$ref": "#/components/schemas/CaptureStatus"
           },
@@ -3371,6 +3415,7 @@
         "required": [
           "after_burst",
           "auto_flip",
+          "camera_sdk",
           "capture",
           "clock",
           "colour",

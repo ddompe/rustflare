@@ -17,7 +17,11 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 const DRIVER: &str = "asi";
-const INSTALL_HINT: &str = "ZWO ASI SDK (libASICamera2) not found; install it with: sudo apt install libasi";
+const INSTALL_HINT: &str = "ZWO ASI SDK (libASICamera2) not found. Install the package `libasi` (it is in the section that is off by default: Ubuntu \"multiverse\", Debian \"non-free\"). \
+Ubuntu: sudo apt install software-properties-common && sudo add-apt-repository multiverse && sudo apt update && sudo apt install libasi. \
+Debian 12: sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sources.list && sudo apt update && sudo apt install libasi. \
+Debian 13: sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources && sudo apt update && sudo apt install libasi. \
+Then restart the app: sudo systemctl restart rustflare";
 
 // ASI_CONTROL_TYPE values (ASICamera2.h)
 const ASI_GAIN: c_int = 0;
@@ -335,6 +339,23 @@ fn sdk() -> std::result::Result<Arc<dyn Sdk>, String> {
 
 // ------------------------------------------------------------------ driver
 
+/// Is a USB device with ZWO's vendor id (03c3) on the bus? (Linux: read from /sys, no SDK and no `lsusb` needed.) With the SDK missing this is the
+/// difference between "nothing to do" and "a camera that is plugged in and cannot be used".
+pub fn zwo_device_on_usb() -> bool {
+    std::fs::read_dir("/sys/bus/usb/devices").map_or(false, |d| {
+        d.flatten().any(|e| std::fs::read_to_string(e.path().join("idVendor")).map_or(false, |v| v.trim().eq_ignore_ascii_case("03c3")))
+    })
+}
+
+/// Can the ZWO SDK (libASICamera2) be loaded?
+pub fn sdk_present() -> bool { sdk().is_ok() }
+
+/// Why the ZWO SDK could not be loaded (the result of the first try is kept for the life of the process), or None when it loaded.
+pub fn sdk_error() -> Option<String> { sdk().err() }
+
+/// The text that says how to get the SDK (the same as in the log and in the camera self-test).
+pub fn install_hint() -> &'static str { INSTALL_HINT }
+
 pub struct AsiDriver;
 
 impl CameraDriver for AsiDriver {
@@ -346,7 +367,13 @@ impl CameraDriver for AsiDriver {
             Err(e) => {
                 // Not an error for users without ZWO cameras: say it once, list nothing.
                 static WARNED: OnceLock<()> = OnceLock::new();
-                WARNED.get_or_init(|| log::info!("ASI driver disabled: {e}"));
+                WARNED.get_or_init(|| {
+                    if zwo_device_on_usb() {
+                        log::warn!("a ZWO device is plugged in but the ASI driver is disabled: {e}");
+                    } else {
+                        log::info!("ASI driver disabled: {e}");
+                    }
+                });
                 Ok(vec![])
             }
         }
