@@ -60,6 +60,19 @@ pub fn run() -> i32 {
                 problems += 1;
             }
         }
+        #[cfg(feature = "toupcam")]
+        if name == "toupcam" {
+            let st = rustflare_camera::toupcam::sdk_status();
+            match (&st.error, &st.path) {
+                (Some(e), _) => say(format!("driver toupcam: ToupTek SDK NOT LOADED: {e}")),
+                (None, p) => say(format!("driver toupcam: ToupTek SDK {} loaded from {}", st.version.as_deref().unwrap_or("(version unknown)"), p.as_deref().unwrap_or("?"))),
+            }
+            let on_bus = crate::sdkcheck::usb_devices(std::path::Path::new("/sys/bus/usb/devices")).iter().any(|d| d.vendor == crate::sdkcheck::TOUPTEK);
+            if st.error.is_some() && on_bus {
+                say("driver toupcam: PROBLEM: a ToupTek device (USB vendor 0547) is plugged in but libtoupcam could not be loaded, so no ToupTek camera or filter wheel can be listed (the line above says why and what to do)".to_string());
+                problems += 1;
+            }
+        }
         for info in list {
             found += 1;
             say(format!("camera {name}/{}: \"{}\": opening ...", info.id, info.name));

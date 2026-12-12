@@ -236,6 +236,10 @@ type FnPull = unsafe extern "C" fn(Handle, *mut c_void, c_int, c_int, *mut RawFr
 
 struct RealSdk {
     _lib: Library,
+    /// `Toupcam_Version()` (for example `60.32226.20260808`), when the library has it.
+    version: Option<String>,
+    /// The file that was loaded (from `/proc/self/maps`, else the name it was opened by).
+    path: String,
     enum_v2: FnEnum,
     open: FnOpen,
     close: FnClose,
@@ -274,27 +278,44 @@ fn hr(c: c_int) -> std::result::Result<(), i32> {
     if c >= 0 { Ok(()) } else { Err(c) }
 }
 
+/// The library names to try, in order: the override (`RUSTFLARE_TOUPCAM_LIB`), then the system's names. The macOS name only on macOS: on Linux
+/// a `.dylib` can never load, and as the last name tried its error ("libtoupcam.dylib: cannot open shared object file") was the one reported.
+fn candidate_names(over: Option<String>) -> Vec<String> {
+    let mut names: Vec<String> = over.into_iter().filter(|p| !p.trim().is_empty()).collect();
+    let system: &[&str] = if cfg!(target_os = "macos") { &["libtoupcam.dylib"] } else { &["libtoupcam.so", "libtoupcam.so.60", "libtoupcam.so.57", "libtoupcam.so.1"] };
+    names.extend(system.iter().map(|n| n.to_string()));
+    names
+}
+
 impl RealSdk {
     fn load() -> std::result::Result<RealSdk, String> {
-        let mut names: Vec<String> = Vec::new();
-        if let Ok(p) = std::env::var("RUSTFLARE_TOUPCAM_LIB") {
-            names.push(p);
-        }
-        for n in ["libtoupcam.so", "libtoupcam.so.60", "libtoupcam.so.57", "libtoupcam.so.1", "libtoupcam.dylib"] {
-            names.push(n.into());
-        }
-        let mut last = String::new();
+        let names = candidate_names(std::env::var("RUSTFLARE_TOUPCAM_LIB").ok());
+        // the FIRST failure is the one said: the override, else libtoupcam.so (the later names are fallbacks, and their errors hid the real one)
+        let mut first = String::new();
         for n in &names {
             // SAFETY: loading a vendor shared library runs its initialisers; that is the point.
             match unsafe { Library::new(n) } {
-                Ok(l) => return Self::bind(l),
-                Err(e) => last = e.to_string(),
+                Ok(l) => {
+                    let s = Self::bind(l, n)?;
+                    log::info!("ToupTek SDK {} loaded from {}", s.version.as_deref().unwrap_or("(version unknown)"), s.path);
+                    return Ok(s);
+                }
+                Err(e) => {
+                    if first.is_empty() { first = e.to_string(); }
+                }
             }
         }
-        Err(format!("{INSTALL_HINT} ({last})"))
+        Err(format!("{INSTALL_HINT} ({first})"))
     }
 
-    fn bind(lib: Library) -> std::result::Result<RealSdk, String> {
+    fn bind(lib: Library, name: &str) -> std::result::Result<RealSdk, String> {
+        type FnVersion = unsafe extern "C" fn() -> *const c_char;
+        // SAFETY: `const char* Toupcam_Version()` in toupcam.h, a static string.
+        let version = unsafe { lib.get::<FnVersion>(b"Toupcam_Version\0") }.ok().and_then(|f| {
+            let p = unsafe { f() };
+            (!p.is_null()).then(|| unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().trim().to_string()).filter(|v| !v.is_empty())
+        });
+        let path = loaded_path("toupcam").unwrap_or_else(|| name.to_string());
         macro_rules! sym {
             ($n:literal, $t:ty) => {
                 // SAFETY: the signatures match toupcam.h (Linux: char strings, no stdcall).
@@ -324,6 +345,8 @@ impl RealSdk {
             stop: sym!("Toupcam_Stop", FnStop),
             pull: sym!("Toupcam_PullImageWithRowPitchV2", FnPull),
             signals: Mutex::new(Vec::new()),
+            version,
+            path,
             _lib: lib,
         })
     }
@@ -431,11 +454,40 @@ impl Sdk for RealSdk {
 
 /// The loaded library (or the reason it could not be loaded), shared by the cameras and the filter wheels.
 pub(crate) fn sdk() -> std::result::Result<Arc<dyn Sdk>, String> {
-    static SDK: OnceLock<std::result::Result<Arc<RealSdk>, String>> = OnceLock::new();
-    match SDK.get_or_init(|| RealSdk::load().map(Arc::new)) {
+    match real() {
         Ok(s) => Ok(s.clone() as Arc<dyn Sdk>),
         Err(e) => Err(e.clone()),
     }
+}
+
+/// The library, loaded once for the whole process.
+fn real() -> &'static std::result::Result<Arc<RealSdk>, String> {
+    static SDK: OnceLock<std::result::Result<Arc<RealSdk>, String>> = OnceLock::new();
+    SDK.get_or_init(|| RealSdk::load().map(Arc::new))
+}
+
+/// What the self-test and the status bar say about the ToupTek SDK.
+pub struct SdkStatus {
+    pub version: Option<String>,
+    pub path: Option<String>,
+    /// Why it could not be loaded.
+    pub error: Option<String>,
+}
+
+pub fn sdk_status() -> SdkStatus {
+    match real() {
+        Ok(s) => SdkStatus { version: s.version.clone(), path: Some(s.path.clone()), error: None },
+        Err(e) => SdkStatus { version: None, path: None, error: Some(e.clone()) },
+    }
+}
+
+/// Why libtoupcam could not be loaded, or `None` when it was.
+pub fn sdk_error() -> Option<String> { real().as_ref().err().cloned() }
+
+/// The full path of a loaded library whose file name contains `part` (Linux: `/proc/self/maps`).
+fn loaded_path(part: &str) -> Option<String> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    maps.lines().filter_map(|l| l.split_whitespace().nth(5)).find(|p| p.rsplit('/').next().is_some_and(|f| f.contains(part)) && p.starts_with('/')).map(String::from)
 }
 
 /// The filter wheels the library lists, for the filter wheel driver.
@@ -460,7 +512,7 @@ impl CameraDriver for ToupcamDriver {
             Ok(s) => Ok(cameras_of(&s.enumerate())),
             Err(e) => {
                 static WARNED: OnceLock<()> = OnceLock::new();
-                WARNED.get_or_init(|| log::info!("ToupTek driver disabled: {e}"));
+                WARNED.get_or_init(|| log::warn!("ToupTek driver disabled: {e}"));
                 Ok(vec![])
             }
         }
@@ -748,7 +800,7 @@ impl rustflare_core::FilterWheelDriver for ToupWheelDriver {
             Ok(s) => Ok(wheel_infos(&s.enumerate())),
             Err(e) => {
                 static WARNED: OnceLock<()> = OnceLock::new();
-                WARNED.get_or_init(|| log::info!("ToupTek filter wheel driver disabled: {e}"));
+                WARNED.get_or_init(|| log::warn!("ToupTek filter wheel driver disabled: {e}"));
                 Ok(vec![])
             }
         }
@@ -835,6 +887,20 @@ impl rustflare_core::FilterWheel for ToupWheel {
         }
         // bit 8 clear: turn clockwise, as INDI does by default
         self.sdk.put_option(self.h, OPTION_FILTERWHEEL_POSITION, slot as i32).map_err(|c| err("filter wheel move", c))
+    }
+}
+
+#[cfg(test)]
+mod name_tests {
+    #[test]
+    fn the_override_comes_first_and_linux_never_tries_the_macos_name() {
+        let n = super::candidate_names(Some("/opt/sdk/libtoupcam.so".into()));
+        assert_eq!(n[0], "/opt/sdk/libtoupcam.so");
+        if cfg!(target_os = "linux") {
+            assert_eq!(n[1], "libtoupcam.so");
+            assert!(!n.iter().any(|x| x.ends_with(".dylib")), "{n:?}");
+        }
+        assert_eq!(super::candidate_names(Some("  ".into()))[0], if cfg!(target_os = "macos") { "libtoupcam.dylib" } else { "libtoupcam.so" }, "a blank override is none");
     }
 }
 

@@ -43,7 +43,8 @@ function stub<K extends DeviceKind>(kind: K, status: Status | null): Datasheets[
   const demo = new URLSearchParams(location.search).get('datasheet') === 'demo'
   if (kind === 'camera') {
     const c = status?.camera
-    const live: CameraLive = c ? { model: c.name, width: c.width, height: c.height, bits: c.bits, pixel_um: status?.optics.pixel_size_um ?? undefined } : {}
+    // bits is 0 until the first frame has come (a camera just opened, Still before its first exposure): unknown, not "0-bit"
+    const live: CameraLive = c ? { model: c.name, width: c.width, height: c.height, bits: c.bits || undefined, pixel_um: status?.optics.pixel_size_um ?? undefined } : {}
     return { live, catalog: demo ? DEMO.camera : null } as Datasheets[K]
   }
   if (kind === 'focuser') {

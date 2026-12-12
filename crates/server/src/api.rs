@@ -754,7 +754,7 @@ async fn datasheet(State(st): State<AppState>, axum::extract::Path(kind): axum::
     let (live, name, list) = match kind.as_str() {
         "camera" => {
             let Some(c) = &status.camera else { return (StatusCode::NOT_FOUND, Json(json!({ "error": "no camera open" }))).into_response() };
-            (json!({ "model": c.name, "width": c.width, "height": c.height, "bits": c.bits, "pixel_um": status.optics.pixel_size_um }), c.name.clone(), "cameras")
+            (json!({ "model": c.name, "width": c.width, "height": c.height, "bits": (c.bits > 0).then_some(c.bits), "pixel_um": status.optics.pixel_size_um }), c.name.clone(), "cameras")
         }
         "mount" => {
             let Some(m) = &status.mount else { return (StatusCode::NOT_FOUND, Json(json!({ "error": "no mount connected" }))).into_response() };
@@ -1334,6 +1334,17 @@ mod catalog_tests {
         assert_eq!(entry_for("ZWO ASI2600MC Pro")["model"], "ASI2600MC Pro");
         assert_eq!(entry_for("ZWO ASI462MM")["model"], "ASI462MM");
         assert_eq!(entry_for("ZWO ASI2600MM Pro")["qe_peak_pct"], 91);
+    }
+
+    /// The ToupTek camera tried on 2026-12-10 is known by the name libtoupcam gives it, with what the SDK reports (no guessed product name).
+    #[test]
+    fn the_touptek_camera_is_found_under_its_sdk_name() {
+        let e = entry_for("GPCMOS02000KMA");
+        assert_eq!((e["vendor"].as_str(), e["model"].as_str()), (Some("ToupTek"), Some("GPCMOS02000KMA")));
+        assert_eq!(e["pixel_um"], 2.9);
+        assert_eq!(e["resolution"], "1920 x 1080");
+        let c = crate::sampling::catalogue_cameras();
+        assert!(c.iter().any(|(n, px, sz)| n == "GPCMOS02000KMA" && *px == 2.9 && *sz == Some((1920, 1080))), "the suggestions list it too");
     }
 
     fn mount_for(info: &str) -> Value {

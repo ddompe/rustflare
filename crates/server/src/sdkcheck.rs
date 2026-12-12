@@ -60,6 +60,22 @@ Debian 12: sudo sed -i -E '/^deb /{/non-free( |$)/!s/$/ non-free/}' /etc/apt/sou
 Debian 13: sudo sed -i 's/^Components: .*/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources && sudo apt update && sudo apt install libasi. \
 Or set RUSTFLARE_ASI_LIB (RUSTFLARE_EFW_LIB) to ZWO's library. Then: sudo systemctl restart rustflare. (An old copy of the SDK put in /usr/lib by hand is not used first any more, but a copy named by RUSTFLARE_ASI_LIB is: unset it if it is too old for a recent camera.)";
 
+/// USB vendor id 0547. ToupTek's cameras and EFW use it (a 290M answers `0547:1368` "USB2.0 Camera", the EFW `0547:bf10` "FILTERWHEEL", both
+/// made by "TT"), but it was first Anchor Chips', now Cypress's: a Cypress EZ-USB development board has it too, which is why the message says
+/// "a ToupTek device (USB vendor 0547)" and names what it saw rather than asserting a camera.
+pub(crate) const TOUPTEK: u16 = 0x0547;
+
+/// How to get libtoupcam. ToupTek's SDK carries no licence text that lets RustFlare ship it, so the package cannot.
+const TOUPTEK_STEPS: &str = "RustFlare does not ship ToupTek's library (its SDK has no licence text that lets us pass it on). \
+Ubuntu: install the package libtoupcam of the INDI drivers: sudo apt install software-properties-common && sudo add-apt-repository ppa:mutlaqja/ppa && sudo apt update && sudo apt install libtoupcam. \
+Debian, Raspberry Pi OS or any other system: download ToupTek's SDK (toupcamsdk, from touptek-astro.com), copy its libtoupcam.so for this computer (linux/x64, or linux/arm64 on a Raspberry Pi) to /usr/local/lib and run sudo ldconfig, and install the udev rule that comes with it (99-toupcam.rules, in /etc/udev/rules.d); or leave the file where it is and name it in the service: sudo systemctl edit rustflare, then add [Service] and Environment=RUSTFLARE_TOUPCAM_LIB=/full/path/libtoupcam.so. \
+Then: sudo systemctl restart rustflare.";
+
+/// A ToupTek device that is a filter wheel (the EFW reports "FILTERWHEEL").
+fn is_toup_wheel(d: &UsbDevice) -> bool {
+    d.product.to_lowercase().contains("filterwheel") || d.product.to_lowercase().contains("filter wheel")
+}
+
 /// A ZWO device that is a filter wheel (the EFW lists itself as "EFW" or "ZWO EFW"; the product string is the only thing read, as for cameras).
 /// Not confirmed on a real EFW; if the string differs the wheel is counted with the cameras, as before.
 fn is_efw(d: &UsbDevice) -> bool {
@@ -67,7 +83,28 @@ fn is_efw(d: &UsbDevice) -> bool {
 }
 
 /// The problems the devices on the bus and the state of the ZWO SDKs add up to. One entry per vendor and library (several cameras of one maker say it once).
-pub fn problems(devices: &[UsbDevice], zwo: &SdkState, efw: &SdkState) -> Vec<SdkProblem> {
+pub fn problems(devices: &[UsbDevice], zwo: &SdkState, efw: &SdkState, toup: &SdkState) -> Vec<SdkProblem> {
+    let mut out = zwo_problems(devices, zwo, efw);
+    let toup_devices: Vec<&UsbDevice> = devices.iter().filter(|d| d.vendor == TOUPTEK).collect();
+    if let (SdkState::Failed(why), false) = (toup, toup_devices.is_empty()) {
+        // one message for the cameras and the wheels: both go through libtoupcam
+        let product = toup_devices.iter().map(|d| d.product.trim()).filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
+        let wheel = toup_devices.iter().any(|d| is_toup_wheel(d));
+        let camera = toup_devices.iter().any(|d| !is_toup_wheel(d));
+        let kind_word = match (camera, wheel) { (true, true) => "camera or filter wheel", (false, true) => "filter wheel", _ => "camera" };
+        let what = if product.is_empty() { format!("A ToupTek {kind_word} (USB vendor 0547)") } else { format!("A ToupTek {kind_word} (USB vendor 0547: {product})") };
+        let missing = why.contains("not found");
+        let (kind, text, detail) = if missing {
+            ("missing", format!("{what} is plugged in, but the ToupTek SDK (libtoupcam) is not installed"), format!("{what} is on the USB bus, but the ToupTek library (libtoupcam) was not found, so it cannot be listed or used. {TOUPTEK_STEPS}"))
+        } else {
+            ("cannot_load", format!("{what} is plugged in, but the ToupTek SDK (libtoupcam) would not load"), format!("{what} is on the USB bus, but the ToupTek library (libtoupcam) could not be loaded: {why}. A library for another architecture, or one too old for the app (it needs Toupcam_EnumV2 and the pull mode of SDK 50 or later), are the usual reasons. {TOUPTEK_STEPS}"))
+        };
+        out.push(SdkProblem { driver: "toupcam".into(), vendor: "ToupTek".into(), product, kind: kind.into(), text, detail });
+    }
+    out
+}
+
+fn zwo_problems(devices: &[UsbDevice], zwo: &SdkState, efw: &SdkState) -> Vec<SdkProblem> {
     let mut out = vec![];
     let zwo_devices: Vec<&UsbDevice> = devices.iter().filter(|d| d.vendor == ZWO && !is_efw(d)).collect();
     let efw_devices: Vec<&UsbDevice> = devices.iter().filter(|d| d.vendor == ZWO && is_efw(d)).collect();
@@ -125,6 +162,21 @@ fn efw_state() -> SdkState {
     SdkState::Loaded
 }
 
+/// The state of ToupTek's `libtoupcam` (cameras and EFW).
+#[cfg(feature = "toupcam")]
+fn toup_state() -> SdkState {
+    match rustflare_camera::toupcam::sdk_error() {
+        None => SdkState::Loaded,
+        Some(e) => SdkState::Failed(e),
+    }
+}
+
+/// Without the `toupcam` feature the app has no ToupTek driver: nothing to say.
+#[cfg(not(feature = "toupcam"))]
+fn toup_state() -> SdkState {
+    SdkState::Loaded
+}
+
 /// Starts the thread that looks at the bus every 5 s and returns what it publishes.
 pub fn spawn() -> Arc<Mutex<Vec<SdkProblem>>> {
     let shared: Arc<Mutex<Vec<SdkProblem>>> = Arc::new(Mutex::new(vec![]));
@@ -132,7 +184,7 @@ pub fn spawn() -> Arc<Mutex<Vec<SdkProblem>>> {
     let _ = std::thread::Builder::new().name("sdkcheck".into()).spawn(move || loop {
         let dir = Path::new("/sys/bus/usb/devices");
         if dir.is_dir() {
-            let found = problems(&usb_devices(dir), &zwo_state(), &efw_state());
+            let found = problems(&usb_devices(dir), &zwo_state(), &efw_state(), &toup_state());
             if let Ok(mut g) = out.lock() {
                 if *g != found {
                     *g = found;
@@ -155,20 +207,20 @@ mod tests {
     #[test]
     fn a_zwo_camera_without_its_library_is_said_and_without_a_zwo_camera_nothing_is() {
         let missing = SdkState::Failed("ZWO ASI SDK (libASICamera2) not found. Install the package `libasi` ...".into());
-        let p = problems(&[dev(0x1d6b, "xHCI Host Controller"), dev(ZWO, "ASI715MC")], &missing, &SdkState::Loaded);
+        let p = zwo_problems(&[dev(0x1d6b, "xHCI Host Controller"), dev(ZWO, "ASI715MC")], &missing, &SdkState::Loaded);
         assert_eq!(p.len(), 1);
         assert_eq!((p[0].driver.as_str(), p[0].kind.as_str(), p[0].product.as_str()), ("asi", "missing", "ASI715MC"));
         assert!(p[0].text.contains("ASI715MC") && p[0].detail.contains("/opt/rustflare/lib") && p[0].detail.contains("multiverse") && p[0].detail.contains("non-free") && p[0].detail.contains("systemctl restart"), "{:?}", p[0]);
         // no ZWO device: a machine without a ZWO camera is not told about a library it does not need
-        assert!(problems(&[dev(0x1d6b, "hub")], &missing, &SdkState::Loaded).is_empty());
+        assert!(zwo_problems(&[dev(0x1d6b, "hub")], &missing, &SdkState::Loaded).is_empty());
         // the library loaded: nothing to say
-        assert!(problems(&[dev(ZWO, "ASI715MC")], &SdkState::Loaded, &SdkState::Loaded).is_empty());
+        assert!(zwo_problems(&[dev(ZWO, "ASI715MC")], &SdkState::Loaded, &SdkState::Loaded).is_empty());
     }
 
     #[test]
     fn a_library_that_is_there_but_would_not_load_says_why_and_two_cameras_are_one_message() {
         let bad = SdkState::Failed("libASICamera2.so: wrong ELF class: ELFCLASS32".into());
-        let p = problems(&[dev(ZWO, "ASI533MC Pro"), dev(ZWO, "ASI120MM Mini")], &bad, &SdkState::Loaded);
+        let p = zwo_problems(&[dev(ZWO, "ASI533MC Pro"), dev(ZWO, "ASI120MM Mini")], &bad, &SdkState::Loaded);
         assert_eq!(p.len(), 1);
         assert_eq!(p[0].kind, "cannot_load");
         assert_eq!(p[0].product, "ASI533MC Pro, ASI120MM Mini");
@@ -179,20 +231,20 @@ mod tests {
     fn a_zwo_filter_wheel_without_libefwfilter_is_said_separately_from_the_camera_library() {
         let missing = SdkState::Failed("ZWO's filter wheel library (libEFWFilter.so) was not found: install the package libasi (tried libEFWFilter.so: cannot open shared object file)".into());
         // a wheel alone: one message, about the wheel; the camera library being fine says nothing
-        let p = problems(&[dev(ZWO, "EFW")], &SdkState::Loaded, &missing);
+        let p = zwo_problems(&[dev(ZWO, "EFW")], &SdkState::Loaded, &missing);
         assert_eq!(p.len(), 1);
         assert_eq!((p[0].driver.as_str(), p[0].kind.as_str(), p[0].product.as_str()), ("efw", "missing", "EFW"));
         assert!(p[0].text.contains("filter wheel") && p[0].detail.contains("libEFWFilter") && p[0].detail.contains("multiverse"), "{:?}", p[0]);
         // a wheel and a camera, both libraries missing: two messages
         let both = SdkState::Failed("ZWO ASI SDK (libASICamera2) not found".into());
-        let p = problems(&[dev(ZWO, "ASI533MC Pro"), dev(ZWO, "EFW")], &both, &missing);
+        let p = zwo_problems(&[dev(ZWO, "ASI533MC Pro"), dev(ZWO, "EFW")], &both, &missing);
         assert_eq!(p.iter().map(|x| x.driver.as_str()).collect::<Vec<_>>(), vec!["asi", "efw"]);
         assert_eq!(p[0].product, "ASI533MC Pro");
         // a wheel that is not plugged in, or a library that loaded: nothing
-        assert!(problems(&[dev(ZWO, "ASI533MC Pro")], &SdkState::Loaded, &missing).is_empty());
-        assert!(problems(&[dev(ZWO, "EFW")], &SdkState::Loaded, &SdkState::Loaded).is_empty());
+        assert!(zwo_problems(&[dev(ZWO, "ASI533MC Pro")], &SdkState::Loaded, &missing).is_empty());
+        assert!(zwo_problems(&[dev(ZWO, "EFW")], &SdkState::Loaded, &SdkState::Loaded).is_empty());
         let bad = SdkState::Failed("libEFWFilter.so: wrong ELF class".into());
-        assert_eq!(problems(&[dev(ZWO, "EFW")], &SdkState::Loaded, &bad)[0].kind, "cannot_load");
+        assert_eq!(zwo_problems(&[dev(ZWO, "EFW")], &SdkState::Loaded, &bad)[0].kind, "cannot_load");
     }
 
     #[test]
@@ -209,5 +261,31 @@ mod tests {
         found.sort_by_key(|x| x.vendor);
         assert_eq!(found, vec![dev(0x03c3, "ASI715MC"), dev(0x1d6b, "")]);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn a_touptek_device_without_libtoupcam_is_said_once_for_the_camera_and_the_wheel_with_the_install_steps() {
+        let missing = SdkState::Failed("ToupTek SDK (libtoupcam) not found. RustFlare does not ship it ... (libtoupcam.so: cannot open shared object file)".into());
+        let ok = SdkState::Loaded;
+        // the camera and the EFW seen on a real bus (2026-12-11): one message, naming both
+        let p = problems(&[dev(TOUPTEK, "USB2.0 Camera"), dev(TOUPTEK, "FILTERWHEEL  "), dev(0x1d6b, "hub")], &ok, &ok, &missing);
+        assert_eq!(p.len(), 1);
+        assert_eq!((p[0].driver.as_str(), p[0].vendor.as_str(), p[0].kind.as_str()), ("toupcam", "ToupTek", "missing"));
+        assert_eq!(p[0].product, "USB2.0 Camera, FILTERWHEEL");
+        assert!(p[0].text.contains("ToupTek camera or filter wheel (USB vendor 0547") && p[0].text.contains("libtoupcam"), "{}", p[0].text);
+        assert!(p[0].detail.contains("ppa:mutlaqja/ppa") && p[0].detail.contains("RUSTFLARE_TOUPCAM_LIB") && p[0].detail.contains("99-toupcam.rules") && p[0].detail.contains("systemctl restart"), "{}", p[0].detail);
+        // the wheel alone is called a wheel
+        assert!(problems(&[dev(TOUPTEK, "FILTERWHEEL")], &ok, &ok, &missing)[0].text.starts_with("A ToupTek filter wheel"));
+        // a library there that would not load says why
+        let bad = SdkState::Failed("libtoupcam is missing Toupcam_EnumV2 (too old?)".into());
+        let p = problems(&[dev(TOUPTEK, "USB2.0 Camera")], &ok, &ok, &bad);
+        assert_eq!(p[0].kind, "cannot_load");
+        assert!(p[0].detail.contains("Toupcam_EnumV2"));
+        // no ToupTek device, or the library loaded: nothing; a ZWO problem is still said beside it
+        assert!(problems(&[dev(ZWO, "ASI715MC")], &ok, &ok, &missing).is_empty());
+        assert!(problems(&[dev(TOUPTEK, "USB2.0 Camera")], &ok, &ok, &ok).is_empty());
+        let zwo_missing = SdkState::Failed("ZWO ASI SDK (libASICamera2) not found".into());
+        let both = problems(&[dev(ZWO, "ASI715MC"), dev(TOUPTEK, "USB2.0 Camera")], &zwo_missing, &ok, &missing);
+        assert_eq!(both.iter().map(|x| x.driver.as_str()).collect::<Vec<_>>(), vec!["asi", "toupcam"]);
     }
 }
