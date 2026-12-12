@@ -9,6 +9,8 @@ const ICON = {
   solve: I(<><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 17l.7 1.8 1.8.7-1.8.7L19 22l-.7-1.8-1.8-.7 1.8-.7z" /></>),
   goto: I(<><circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2" /><path d="M12 2v3M12 19v3M2 12h3M19 12h3" /></>),
   focus: I(<><circle cx="12" cy="12" r="3" /><path d="M4 8V4h4M20 8V4h-4M4 16v4h4M20 16v4h-4" /></>),
+  filterwheel: I(<><circle cx="12" cy="12" r="8" /><circle cx="12" cy="5.5" r="1.6" /><circle cx="17.6" cy="15.2" r="1.6" /><circle cx="6.4" cy="15.2" r="1.6" /></>),
+  flatcover: I(<><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M4 12h16" /><path d="M9 8h6M9 16h6" opacity=".6" /></>),
   rotator: I(<><circle cx="12" cy="12" r="7.5" /><path d="M12 4.5V8M12 12l3.2-3.2" /><path d="M19.5 4.5v3.2h-3.2" /></>),
   zin: I(<><circle cx="11" cy="11" r="6.5" /><path d="M16 16l5 5M11 8v6M8 11h6" /></>),
   zout: I(<><circle cx="11" cy="11" r="6.5" /><path d="M16 16l5 5M8 11h6" /></>),
@@ -28,7 +30,7 @@ interface Item { key: string; label: string; name?: string; icon: ReactNode; tes
  * When the rail is taller than its room it scrolls, and an arrow at the edge says that there is more.
  */
 export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, prominence, overlays, toggleOverlays, region }: { status: Status | null; zoom: number; zoomIn: () => void; zoomOut: () => void; stretch: boolean; toggleStretch: () => void; prominence: { on: boolean; why: string | null; toggle: () => void }; overlays: boolean; toggleOverlays: () => void; region: { why: string | null; start: () => void } }) {
-  const [displayOpen] = useCard('display'), [slewOpen] = useCard('slew'), [solveOpen] = useCard('solve'), [gotoOpen] = useCard('goto'), [focusOpen] = useCard('focus'), [widgetsOpen] = useCard('widgets'), [rotatorOpen] = useCard('rotator')
+  const [displayOpen] = useCard('display'), [slewOpen] = useCard('slew'), [solveOpen] = useCard('solve'), [gotoOpen] = useCard('goto'), [focusOpen] = useCard('focus'), [widgetsOpen] = useCard('widgets'), [rotatorOpen] = useCard('rotator'), [wheelOpen] = useCard('filterwheel'), [coverOpen] = useCard('flatcover')
   const [note, setNote] = useState<string | null>(null)
   useEffect(() => { if (!note) return; const t = setTimeout(() => setNote(null), 5000); return () => clearTimeout(t) }, [note])
   const m = status?.mount
@@ -42,6 +44,8 @@ export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, pr
     { key: 'focus', label: 'Focus', icon: ICON.focus, testId: 'focus-open', tour: 'focuser-rail', on: focusOpen, why: status?.focuser ? null : 'No focuser (ZWO EAF) is connected: Focus tab.', badge: status?.focuser?.moving ? '…' : null, press: toggle('focus', focusOpen) },
     // only while a rotator is connected: absent, not greyed, so the rail stays short for everyone else (the connection is on the Camera tab)
     { key: 'rotator', label: 'Rotator', icon: ICON.rotator, testId: 'rotator-open', tour: 'rotator-rail', on: rotatorOpen, hidden: !status?.rotator, badge: status?.rotator?.moving ? '…' : null, why: null, press: toggle('rotator', rotatorOpen) },
+    { key: 'filterwheel', label: 'Filters', name: 'Filter wheel', icon: ICON.filterwheel, testId: 'filterwheel-open', tour: 'filterwheel-rail', on: wheelOpen, hidden: !status?.filter_wheel, badge: status?.filter_wheel?.moving ? '…' : null, why: null, press: toggle('filterwheel', wheelOpen) },
+    { key: 'flatcover', label: 'Cover', name: 'Flat cover', icon: ICON.flatcover, testId: 'flatcover-open', tour: 'flatcover-rail', on: coverOpen, hidden: !status?.flat_cover, badge: status?.flat_cover && (status.flat_cover.cap === 'moving' || status.flat_cover.target_open != null) ? '…' : null, why: null, press: toggle('flatcover', coverOpen) },
     { key: 'zin', label: 'Zoom +', name: 'Zoom in', icon: ICON.zin, press: zoomIn },
     { key: 'zout', label: 'Zoom −', name: 'Zoom out', icon: ICON.zout, why: zoom <= 1 ? 'The picture is not zoomed in.' : null, press: zoomOut },
     { key: 'stretch', label: 'Stretch', icon: ICON.stretch, on: stretch, press: toggleStretch },
@@ -61,7 +65,7 @@ export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, pr
     const ro = new ResizeObserver(measure)
     ro.observe(e)
     return () => ro.disconnect()
-  }, [solveApplies(status), !!status?.rotator]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [solveApplies(status), !!status?.rotator, !!status?.filter_wheel, !!status?.flat_cover]) // eslint-disable-line react-hooks/exhaustive-deps
   const scrollBy = (dy: number) => box.current?.scrollBy({ top: dy, behavior: 'smooth' })
   return (
     <nav className="rail" aria-label="Picture panels and tools">
@@ -75,7 +79,7 @@ export function Rail({ status, zoom, zoomIn, zoomOut, stretch, toggleStretch, pr
             data-testid={i.testId}
             data-tour={i.tour}
             aria-label={i.key === 'slew' ? 'Slew pad' : i.key === 'solve' ? 'Plate solve' : (i.name ?? i.label)}
-            aria-pressed={['slew', 'solve', 'goto', 'focus', 'rotator', 'stretch', 'widgets', 'prominence', 'overlays'].includes(i.key) ? !!i.on : undefined}
+            aria-pressed={['slew', 'solve', 'goto', 'focus', 'rotator', 'filterwheel', 'flatcover', 'stretch', 'widgets', 'prominence', 'overlays'].includes(i.key) ? !!i.on : undefined}
             aria-disabled={i.why ? true : undefined}
             title={i.why ? `${i.label}: ${i.why}` : i.label}
             onClick={() => (i.why ? setNote(`${i.label} is off: ${i.why}`) : i.press())}

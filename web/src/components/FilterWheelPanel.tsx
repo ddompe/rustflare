@@ -5,14 +5,12 @@ import { ErrorLine, useAction } from './ui'
 interface Found { driver: string; id: string; name: string }
 
 /**
- * The filter wheel on the Camera tab: connect one, choose the filter (one button per slot, named as the owner named them), and name the
- * filters. It never turns by itself, and it does not turn while a recording runs (a frame taken during the turn is spoiled): the buttons are
- * greyed with the reason written under them.
+ * The filter wheel on the Camera tab: connect one, name the filters and say how many slots it has. The filter buttons are on the picture: once a wheel is connected a Filter wheel
+ * button appears in the rail (FilterWheelCard). It never turns by itself.
  */
 export function FilterWheelPanel({ status }: { status: Status | null }) {
   const w = status?.filter_wheel ?? null
   const { err, run } = useAction()
-  const recording = !!status && status.capture.state !== 'idle'
   const [list, setList] = useState<Found[]>([])
   const [sel, setSel] = useState('')
   const [names, setNames] = useState<string[]>([])
@@ -47,19 +45,13 @@ export function FilterWheelPanel({ status }: { status: Status | null }) {
     )
   }
 
-  const off = recording ? 'The filter wheel does not turn while a recording runs: it would spoil the frames being taken. Stop the recording first.' : null
   return (
     <div className="filterwheel">
       {w.driver === 'toupcam' && <p className="hint-text" role="note">This driver for the ToupTek filter wheel has not been tried on many units yet. Watch the first turns and tell us how it went.</p>}
       <p className="hint-text" aria-live="polite" title={w.identity ? `Serial ${w.identity}: the filter names are kept for this wheel, on any USB port` : undefined}>
         {w.moving ? <>Turning{w.target != null ? <> to <b>{w.filters[w.target]}</b></> : ''}…</> : <>In the light path: <b>{w.filter ?? '?'}</b> (slot {(w.position ?? 0) + 1} of {w.slots})</>}
       </p>
-      <div className="btnrow tight wrap" role="group" aria-label="Filters">
-        {w.filters.map((f, i) => (
-          <button key={i} type="button" className={w.position === i ? 'primary' : undefined} aria-pressed={w.position === i} disabled={!!off || w.moving} aria-describedby={off ? 'efw-why' : undefined} onClick={() => run(() => api('POST', '/filter-wheel/select', { slot: i }))}>{f}</button>
-        ))}
-      </div>
-      {off && <p className="gate-why hint-text" id="efw-why" role="note">{off}</p>}
+      <p className="hint-text">The filter buttons are in the rail beside the picture (Filter wheel).</p>
       {w.stuck && (
         <div role="alert">
           <p className="hint-text">The wheel has not said it arrived after 15 s. Reconnect it: it turns to find its reference, then the filters can be chosen again.</p>
