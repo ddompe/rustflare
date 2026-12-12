@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, reportError, Status } from '../api'
-import { applySetting, cameraKey, remember, settingFor, useExposureMode } from '../exposureMode'
+import { adoptMode, applySetting, cameraKey, remember, settingFor, useExposureMode } from '../exposureMode'
 import { useStretch } from '../stretch'
 import { ErrorLine, Segmented, useAction } from './ui'
 
@@ -64,24 +64,36 @@ export function ModeSwitch({ status }: { status: Status | null }) {
   const [stretch] = useStretch()
   const exp = status?.camera?.controls.find((c) => c.id === 'exposure_us')
   const idle = status?.capture.state === 'idle'
-  // the server follows this browser's choice (it is off after a camera is opened, and another browser may have changed it)
+  // The server has one mode. This page sends its own when it loads (or a camera is opened: the server starts in Video) and when the user presses a
+  // button; any other difference means another page changed it, and this page follows (sending it back made two pages in different modes take
+  // turns every 2 s, #358).
   const want = mode === 'long'
   const have = status?.camera?.manual_exposure
   const sent = useRef<boolean | null>(null)
   const tries = useRef(0)
+  const pushWanted = useRef(false)
+  const pushedAt = useRef(0)
+  const synced = useRef<string | null>(null)
   const [retry, setRetry] = useState(0)
+  const camId = cameraKey(status?.camera)
   useEffect(() => {
-    if (!status?.camera || have === undefined || have === want || !idle) { if (have === want) sent.current = null; return }
+    if (!status?.camera || have === undefined) return
+    if (have === want) { sent.current = null; pushWanted.current = false; synced.current = camId; return }
+    if (!idle) return
+    // just sent: the status has not caught up yet (and if the other page then overrides it, this page follows once the wait is over)
+    if (!pushWanted.current && Date.now() - pushedAt.current < 2500) return
+    if (synced.current !== camId) { synced.current = camId; pushWanted.current = true }
+    if (!pushWanted.current) { adoptMode(have ? 'long' : 'video'); return }
     if (sent.current === want) return
     sent.current = want
     // a refusal (the camera busy while the page reloads) is not a change of mind: the mode stays what the user chose, and the server is asked again
     // a few times; if it stays refused the screen says so (the choice is still kept)
-    api('PUT', '/camera/manual-exposure', { enabled: want }).then(() => { tries.current = 0 }).catch((e) => {
+    api('PUT', '/camera/manual-exposure', { enabled: want }).then(() => { tries.current = 0; pushWanted.current = false; pushedAt.current = Date.now(); setTimeout(() => setRetry((n) => n + 1), 2600) }).catch((e) => {
       sent.current = null
       if (tries.current++ >= 4) reportError(e, want ? 'Switching to Still (the camera was busy; it stays on Still and tries again)' : 'Switching to Video')
       setTimeout(() => setRetry((n) => n + 1), 2000)
     })
-  }, [want, have, idle, !!status?.camera, retry]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [want, have, idle, camId, retry]) // eslint-disable-line react-hooks/exhaustive-deps
   // each mode keeps its own exposure and stretch for this camera: a change made while in the mode is remembered, and when the mode and the server agree
   // (a camera just opened, a page just loaded) the mode's own setting is put back once
   const camKey = cameraKey(status?.camera)
@@ -105,7 +117,7 @@ export function ModeSwitch({ status }: { status: Status | null }) {
   }, [camKey, mode, exp?.value, stretch, inSync, idle]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!exp) return null
   const opt = (id: 'video' | 'long', text: string, name: string) => (
-    <button type="button" role="radio" aria-checked={mode === id} aria-label={name} className={mode === id ? 'on' : ''} disabled={!idle} onClick={() => setMode(id, { exposureUs: exp.value, stretch }, camKey)}>{text}</button>
+    <button type="button" role="radio" aria-checked={mode === id} aria-label={name} className={mode === id ? 'on' : ''} disabled={!idle} onClick={() => { pushWanted.current = true; setMode(id, { exposureUs: exp.value, stretch }, camKey) }}>{text}</button>
   )
   return (
     <div className="seg mode-seg" role="radiogroup" aria-label="Exposure mode" data-tour="exposure-mode">

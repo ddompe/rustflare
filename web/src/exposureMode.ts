@@ -3,8 +3,9 @@ import { api, reportError } from './api'
 
 /**
  * Video or Still. Video is the live view as it always was: short exposures, many pictures a second. Still is for finding stars (plate solving,
- * framing a dim object): the camera rests until Expose, one long exposure, stretched so faint things show. It is a screen choice, kept in this
- * browser; the server follows it (`PUT /api/camera/manual-exposure`).
+ * framing a dim object): the camera rests until Expose, one long exposure, stretched so faint things show. It is kept in this browser, and the server has ONE mode
+ * (`PUT /api/camera/manual-exposure`): a page sends its mode when it loads (or the camera is opened) and when the user presses Video or Still, and
+ * otherwise follows the server, so two pages in different modes settle on one instead of taking turns (issue #358).
  *
  * Each mode has its own exposure and stretch, **remembered per camera** (an ASI533 and a Player One do not share them): switching puts back what that
  * camera used last time in that mode, and every change made while in a mode is remembered for it.
@@ -39,6 +40,14 @@ export const settingFor = (cam: string, m: ExposureMode): ModeSetting | null => 
 export function applySetting(s: ModeSetting, now: { exposureUs: number; stretch: boolean }, force = false) {
   if (force || Math.abs(s.exposureUs - now.exposureUs) > 0.5) api('PUT', '/camera/control', { id: 'exposure_us', value: s.exposureUs }).catch((e) => reportError(e, 'Setting the exposure'))
   if (force || s.stretch !== now.stretch) api('PUT', '/preview', { stretch: s.stretch }).catch((e) => reportError(e, 'Changing auto-stretch'))
+}
+
+/** The server's mode, taken over by this page (another page changed it): no exposure is put back here and nothing is sent. */
+export function adoptMode(m: ExposureMode) {
+  if (mode === m) return
+  mode = m
+  localStorage.setItem(KEY, m)
+  emit()
 }
 
 export function useExposureMode(): [ExposureMode, (m: ExposureMode, now?: { exposureUs: number; stretch: boolean }, camera?: string | null) => void] {
