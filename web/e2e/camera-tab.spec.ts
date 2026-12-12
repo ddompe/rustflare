@@ -8,9 +8,9 @@ const status = async (page: Page) => (await page.request.get('/api/status')).jso
 
 test.beforeEach(async ({ page }) => {
   await resetSimulators(page)
-  await post(page, '/filter-wheel/close'); await post(page, '/rotator/close')
+  await post(page, '/filter-wheel/close'); await post(page, '/rotator/close'); await post(page, '/flat-cover/disconnect')
 })
-test.afterEach(async ({ page }) => { await post(page, '/filter-wheel/close'); await post(page, '/rotator/close') })
+test.afterEach(async ({ page }) => { await post(page, '/filter-wheel/close'); await post(page, '/rotator/close'); await post(page, '/flat-cover/disconnect') })
 
 test('with no camera the Camera tab still offers the filter wheel, the rotator and the flat cover', async ({ page }) => {
   expect((await post(page, '/camera/close')).ok()).toBe(true)
@@ -44,4 +44,31 @@ test('the profile picker sits in the same place with and without a camera', asyn
   await expect.poll(async () => (await status(page)).camera?.name, { timeout: 15_000 }).toBeTruthy()
   const open = await offset()
   expect(Math.abs(open - closed)).toBeLessThan(6)
+})
+
+test('the rail has Filter wheel and Flat cover buttons only while those devices are connected, and the cards hold the controls', async ({ page }) => {
+  await post(page, '/flat-cover/disconnect')
+  await page.goto('/')
+  await expect(page.getByTestId('filterwheel-open')).toHaveCount(0)
+  await expect(page.getByTestId('flatcover-open')).toHaveCount(0)
+  expect((await post(page, '/filter-wheel/open', { driver: 'simulator', id: '0' })).ok()).toBe(true)
+  expect((await post(page, '/flat-cover/connect', { driver: 'simulator', id: '0' })).ok()).toBe(true)
+  await expect(page.getByTestId('filterwheel-open')).toBeVisible()
+  await expect(page.getByTestId('flatcover-open')).toBeVisible()
+  await page.getByTestId('filterwheel-open').click()
+  const card = page.getByTestId('filterwheel-card')
+  await expect(card).toBeVisible()
+  const slot2 = card.getByRole('group', { name: 'Filters' }).getByRole('button').nth(1)
+  await slot2.click()
+  await expect(slot2).toHaveAttribute('aria-pressed', 'true', { timeout: 15_000 })
+  await page.getByTestId('flatcover-open').click() // one card at a time
+  await expect(card).toHaveCount(0)
+  const cover = page.getByTestId('flatcover-card')
+  await expect(cover.getByRole('button', { name: 'Open cap' })).toBeVisible()
+  await cover.getByRole('button', { name: 'Open cap' }).click()
+  await expect.poll(async () => (await status(page)).flat_cover?.cap, { timeout: 20_000 }).toBe('open')
+  // disconnecting takes the buttons away
+  await post(page, '/filter-wheel/close'); await post(page, '/flat-cover/disconnect')
+  await expect(page.getByTestId('filterwheel-open')).toHaveCount(0)
+  await expect(page.getByTestId('flatcover-open')).toHaveCount(0)
 })
